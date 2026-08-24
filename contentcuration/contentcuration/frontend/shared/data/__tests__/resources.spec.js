@@ -1,7 +1,12 @@
 import { UpdatedDescendantsChange } from '../changes';
-import { ViewerM2M, ChannelUser, Channel, ContentNode } from '../resources';
+import { ViewerM2M, ChannelUser, Channel, ContentNode, TreeResource } from '../resources';
 import db from 'shared/data/db';
-import { CHANGE_TYPES, TABLE_NAMES } from 'shared/data/constants';
+import {
+  CHANGE_TYPES,
+  PAGINATION_TABLE,
+  RELATIVE_TREE_POSITIONS,
+  TABLE_NAMES,
+} from 'shared/data/constants';
 import { ContentKindsNames } from 'shared/leUtils/ContentKinds';
 import { mockChannelScope, resetMockChannelScope } from 'shared/utils/testing';
 import client from 'shared/client';
@@ -172,6 +177,276 @@ describe('Resources', () => {
         expect(change.mods).toEqual(changes);
       });
     });
+    it('should place a new last child after children that are not loaded yet', async () => {
+      const rootId = 'test-partly-loaded-root-id';
+      const parent = {
+        id: 'test-partly-loaded-parent-id',
+        root_id: rootId,
+        lft: 1,
+        total_count: 10,
+        title: 'test-parent',
+        kind: ContentKindsNames.TOPIC,
+      };
+      const loadedChildren = [2, 4].map(lft => ({
+        id: `${parent.id}-child-${lft}`,
+        parent: parent.id,
+        root_id: rootId,
+        lft,
+        title: `test-child-${lft}`,
+        kind: ContentKindsNames.TOPIC,
+      }));
+      await db[TABLE_NAMES.CONTENTNODE].bulkPut([parent, ...loadedChildren]);
+
+      const lft = await ContentNode.resolveTreeInsert(
+        {
+          id: 'test-new-folder-id',
+          target: parent.id,
+          position: RELATIVE_TREE_POSITIONS.LAST_CHILD,
+          isCreate: true,
+        },
+        ({ payload }) => payload.lft,
+      );
+
+      // The server places it after all 10 descendants, whose lft values all end below 21
+      expect(lft).toBeGreaterThan(20);
+    });
+
+    describe('Paginated where', () => {
+      const maxResults = 3;
+
+      const makePage = parent => {
+        const results = [1, 2, 3].map(lft => ({
+          id: `${parent}-child-${lft}`,
+          parent,
+          lft,
+          title: `test-child-${lft}`,
+          kind: ContentKindsNames.TOPIC,
+        }));
+        return {
+          results,
+          more: { parent, max_results: maxResults, ordering: 'lft', lft__gt: maxResults },
+        };
+      };
+
+      const mockPage = (parent, { hasMore = true } = {}) => {
+        const page = makePage(parent);
+        const more = hasMore ? page.more : null;
+        jest
+          .spyOn(client, 'get')
+          .mockResolvedValue({ data: { results: page.results, more, count: 10 } });
+        return { ...page, more };
+      };
+
+      // Loads a page the way loadChildren does, without an explicit ordering
+      const loadPage = parent =>
+        ContentNode.where({ parent, max_results: maxResults, ordering: null });
+
+      beforeEach(async () => {
+        await db[PAGINATION_TABLE].clear();
+        // Test setup stubs out fetching for every resource, but saving pagination only happens
+        // inside the real fetchCollection
+        jest
+          .spyOn(ContentNode, 'fetchCollection')
+          .mockImplementation(params =>
+            TreeResource.prototype.fetchCollection.call(ContentNode, params),
+          );
+        ContentNode._requests = {};
+      });
+
+      afterEach(() => {
+        // Restore by registry, since a failure in the hook above could leave a spy uninstalled
+        jest.restoreAllMocks();
+        ContentNode._requests = {};
+      });
+
+      it('should return the server "more" object when nothing is cached locally', async () => {
+        const parent = 'test-uncached-parent-id';
+        const { more } = mockPage(parent);
+
+        const response = await ContentNode.where({ parent, max_results: maxResults });
+
+        expect(response.more).toEqual(more);
+      });
+
+      it('should return the saved more obj when the cache holds exactly one full page', async () => {
+        const parent = 'test-cached-parent-id';
+        const { more } = mockPage(parent);
+
+        await loadPage(parent);
+
+        // One cached page is indistinguishable from a complete list locally, so the saved
+        // pagination has to supply the more obj
+        const response = await loadPage(parent);
+
+        expect(response.results.map(node => node.id)).toEqual([
+          `${parent}-child-1`,
+          `${parent}-child-2`,
+          `${parent}-child-3`,
+        ]);
+        expect(response.more).toEqual(more);
+      });
+
+      it('should not invent a more object when the server said there was nothing more', async () => {
+        const parent = 'test-final-page-parent-id';
+        mockPage(parent, { hasMore: false });
+
+        await loadPage(parent);
+        const response = await loadPage(parent);
+
+        expect(response.results).toHaveLength(maxResults);
+        expect(response.more).toBeNull();
+      });
+
+      it('should return the saved more obj even once children have been removed since it was saved', async () => {
+        const parent = 'test-shrunken-parent-id';
+        const { more } = mockPage(parent);
+
+        await loadPage(parent);
+        // Nothing invalidates saved pagination when children leave the parent. A more obj that
+        // fetches nothing beats hiding children that are still there, so it stands until the
+        // next fetch replaces it.
+        await db[TABLE_NAMES.CONTENTNODE].delete(`${parent}-child-2`);
+        await db[TABLE_NAMES.CONTENTNODE].delete(`${parent}-child-3`);
+
+        const response = await loadPage(parent);
+
+        expect(response.results).toHaveLength(1);
+        expect(response.more).toEqual(more);
+      });
+
+      it('should share saved pagination between equivalent params built in a different order', async () => {
+        const more = { parent: 'p', max_results: maxResults, ordering: 'lft', lft__gt: 3 };
+        await ContentNode.savePagination(
+          { ordering: 'lft', parent: 'p', max_results: maxResults },
+          more,
+        );
+
+        const pagination = await ContentNode.loadPagination({
+          parent: 'p',
+          max_results: maxResults,
+          ordering: 'lft',
+        });
+
+        expect(pagination.more).toEqual(more);
+      });
+
+      describe('when a cursor page has never been fetched but a later child is cached', () => {
+        const parent = 'test-cursor-parent-id';
+        const cursorParams = { parent, max_results: maxResults, ordering: 'lft', lft__gt: 3 };
+        const serverResults = [4, 5, 6].map(lft => ({
+          id: `${parent}-child-${lft}`,
+          parent,
+          lft,
+          title: `test-child-${lft}`,
+          kind: ContentKindsNames.TOPIC,
+        }));
+        const serverMore = { ...cursorParams, lft__gt: 6 };
+
+        beforeEach(async () => {
+          // e.g. a deep-linked node, or one the user just created
+          await db[TABLE_NAMES.CONTENTNODE].put(serverResults[1]);
+          jest
+            .spyOn(client, 'get')
+            .mockResolvedValue({ data: { results: serverResults, more: serverMore } });
+        });
+
+        afterEach(async () => {
+          await db[TABLE_NAMES.CHANGES_TABLE].clear();
+        });
+
+        it('should return the server page instead of ending the list', async () => {
+          const response = await ContentNode.where(cursorParams);
+
+          expect(response.results.map(node => node.id)).toEqual(serverResults.map(n => n.id));
+          expect(response.more).toEqual(serverMore);
+        });
+
+        it('should return the server page even with a pending change under the parent', async () => {
+          await db[TABLE_NAMES.CHANGES_TABLE].add({
+            table: TABLE_NAMES.CONTENTNODE,
+            type: CHANGE_TYPES.CREATED,
+            key: 'test-new-folder-id',
+            obj: { id: 'test-new-folder-id', parent },
+          });
+
+          const response = await ContentNode.where(cursorParams);
+
+          expect(response.more).toEqual(serverMore);
+        });
+
+        it('should keep a node created locally under the parent in the page', async () => {
+          const created = {
+            id: 'test-new-folder-id',
+            parent,
+            lft: 4.5,
+            title: 'test-new-folder',
+            kind: ContentKindsNames.TOPIC,
+          };
+          await db[TABLE_NAMES.CONTENTNODE].put(created);
+          await db[TABLE_NAMES.CHANGES_TABLE].add({
+            table: TABLE_NAMES.CONTENTNODE,
+            type: CHANGE_TYPES.CREATED,
+            key: created.id,
+            obj: created,
+          });
+
+          const response = await ContentNode.where(cursorParams);
+
+          expect(response.results.map(node => node.id)).toEqual([
+            serverResults[0].id,
+            created.id,
+            serverResults[1].id,
+          ]);
+        });
+
+        it('should leave out a node moved away locally that the server still lists', async () => {
+          const target = {
+            id: 'test-move-target-id',
+            title: 'target',
+            kind: ContentKindsNames.TOPIC,
+            lft: 1,
+          };
+          const moved = { ...serverResults[0], parent: target.id };
+          await db[TABLE_NAMES.CONTENTNODE].bulkPut([target, moved]);
+          await db[TABLE_NAMES.CHANGES_TABLE].add({
+            table: TABLE_NAMES.CONTENTNODE,
+            type: CHANGE_TYPES.MOVED,
+            key: moved.id,
+            target: target.id,
+            position: RELATIVE_TREE_POSITIONS.LAST_CHILD,
+            parent: target.id,
+          });
+
+          const response = await ContentNode.where(cursorParams);
+
+          expect(response.results.map(node => node.id)).toEqual([
+            serverResults[1].id,
+            serverResults[2].id,
+          ]);
+        });
+
+        it('should return the local page if the server page cannot be fetched', async () => {
+          client.get.mockRejectedValue(new Error('Network Error'));
+
+          const response = await ContentNode.where(cursorParams);
+
+          expect(response.results.map(node => node.id)).toEqual([serverResults[1].id]);
+          expect(response.more).toBeNull();
+        });
+      });
+
+      it('should send one request for equivalent params built in a different order', async () => {
+        const parent = 'test-request-cache-parent-id';
+        mockPage(parent);
+        client.get.mockClear();
+
+        await ContentNode.fetchCollection({ parent, max_results: maxResults, ordering: 'lft' });
+        await ContentNode.fetchCollection({ ordering: 'lft', max_results: maxResults, parent });
+
+        expect(client.get).toHaveBeenCalledTimes(1);
+      });
+    });
+
     describe('ChannelUser resource', () => {
       const testChannelId = 'test-channel-id';
       const testUserId = 'test-user-id';
