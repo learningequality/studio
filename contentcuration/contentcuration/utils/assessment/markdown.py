@@ -16,6 +16,7 @@ from markdown_it.utils import EnvType
 from markdown_it.utils import OptionsDict
 
 from contentcuration.utils.assessment.qti.base import ElementTreeBase
+from contentcuration.utils.assessment.qti.constants import MATHML_NAMESPACE
 from contentcuration.utils.assessment.qti.mathml.core import Annotation
 from contentcuration.utils.assessment.qti.mathml.core import Semantics
 
@@ -279,17 +280,16 @@ def _latex_to_element(latex, inline):
     latex = MATHNORMAL.sub(r"\1\\mathit", latex)
     converter = Converter(display="inline" if inline else "block")
     converter.macros = _BoundedMacros(latex)
-    # Remove the namespace declaration for cleaner output
-    markup = converter.convert(latex).replace(
-        ' xmlns="http://www.w3.org/1998/Math/MathML"', ""
-    )
+    # ElementTree serializes a parsed default namespace as ns0: prefixes, so parse
+    # without it and declare it on the root afterwards.
+    markup = converter.convert(latex).replace(f' xmlns="{MATHML_NAMESPACE}"', "")
     markup = PREFIXED_HEX_REFERENCE.sub("&#x", markup)
     # By default latex2mathml encodes operators that don't need to be encoded
     # so we parse it with ElementTree, which decodes them.
     return ET.fromstring(markup)
 
 
-def _convert(latex, inline=True):
+def latex_to_mathml(latex, inline=True):
     try:
         math_element = _latex_to_element(latex, inline)
     # latex2mathml's exceptions share no base class, and it also leaks StopIteration,
@@ -311,6 +311,7 @@ def _convert(latex, inline=True):
         semantics_element.append(child)
     semantics_element.append(latex_annotation_element)
     math_element.append(semantics_element)
+    math_element.attrib = {"xmlns": MATHML_NAMESPACE, **math_element.attrib}
 
     return ET.tostring(math_element, encoding="unicode")
 
@@ -323,7 +324,7 @@ def render_math_inline(
     env: EnvType,
 ) -> str:
     """Render inline math to MathML"""
-    return _convert(tokens[idx].content)
+    return latex_to_mathml(tokens[idx].content)
 
 
 def render_math_block(
@@ -334,7 +335,7 @@ def render_math_block(
     env: EnvType,
 ) -> str:
     """Render block math to MathML"""
-    return _convert(tokens[idx].content, inline=False)
+    return latex_to_mathml(tokens[idx].content, inline=False)
 
 
 def texmath_to_mathml_plugin(md: MarkdownIt) -> None:
