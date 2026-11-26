@@ -8,7 +8,9 @@ from django.db.models import F
 from django.db.models import Q
 from django.utils import timezone
 from kolibri_public.models import ChannelMetadata
-from kolibri_public.utils import export_channel_to_kolibri_public
+from kolibri_public.utils.export_channel_to_kolibri_public import (
+    export_channel_to_kolibri_public,
+)
 
 from contentcuration.models import Channel
 from contentcuration.models import User
