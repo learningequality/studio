@@ -5,7 +5,9 @@ import { parseItem } from '../serialization/parseItem';
 import { textEntryInteractionDescriptor } from '../interactions/textEntry/Descriptor';
 import { validateTextEntryInteraction } from '../interactions/textEntry/validation';
 import {
+  CHOICE_ITEM_DOCUMENT_WITH_CATALOG_REFERENCE,
   VALID_CHOICE_ITEM_DOCUMENT,
+  NUMERIC_ITEM_DOCUMENT,
   CHOICE_ITEM_DOCUMENT_NO_PROMPT,
   CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER,
   CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER_WITH_STIMULUS,
@@ -15,6 +17,8 @@ import {
   NO_INTERACTION_ITEM_DOCUMENT,
   INLINE_CHOICE_ITEM_DOCUMENT,
   VALID_MATCH_ITEM_DOCUMENT,
+  VALID_ASSOCIATE_ITEM_DOCUMENT,
+  ORDERING_ITEM_DOCUMENT_NO_PROMPT,
   MATCH_THREE_SETS_XML,
   MATCH_XML,
   MULTI_TEXT_ENTRY_ITEM_DOCUMENT,
@@ -22,6 +26,7 @@ import {
   MULTI_INTERACTION_ITEM_DOCUMENT,
   UNRECOGNIZED_INTERACTION_ITEM_DOCUMENT,
 } from '../utils/testingFixtures';
+import { XSI_NS } from '../serialization/xml';
 
 const codesOf = errors => errors.map(error => error.code);
 
@@ -339,6 +344,49 @@ describe('validateQtiItem on numeric answers typed in a language', () => {
 
 describe('isEditableItem', () => {
   const isEditable = xml => isEditableItem(parseItem(xml), xml);
+
+  it('rejects MathML cross-references to prompt IDs lost on rebuild', () => {
+    const xml = VALID_CHOICE_ITEM_DOCUMENT.replace(
+      '<qti-prompt>Pick one.',
+      '<qti-prompt id="worked">Pick <math xmlns="http://www.w3.org/1998/Math/MathML"><mi xref="worked">x</mi></math>.',
+    );
+    expect(isEditable(xml.replace(' xref="worked"', ''))).toBe(true);
+    expect(isEditable(xml)).toBe(false);
+  });
+
+  it.each([
+    [
+      'an associate pair',
+      VALID_ASSOCIATE_ITEM_DOCUMENT.replace('>Antonio<', '><span title="Name">Antonio</span><'),
+    ],
+    [
+      'an associate distractor',
+      VALID_ASSOCIATE_ITEM_DOCUMENT.replace(
+        '</qti-associate-interaction>',
+        '<qti-simple-associable-choice identifier="extra" match-max="1"><span title="Name">Pericles</span></qti-simple-associable-choice></qti-associate-interaction>',
+      ),
+    ],
+    [
+      'a match distractor',
+      VALID_MATCH_ITEM_DOCUMENT.replace(
+        '<qti-value>row_frog choice_amphibian</qti-value>',
+        '<qti-value>row_frog choice_mammal</qti-value>',
+      ).replace('>Reptile<', '><span title="Animal">Reptile</span><'),
+    ],
+    [
+      'an ordering option',
+      ORDERING_ITEM_DOCUMENT_NO_PROMPT.replace('>Mercury<', '><span lang="fr">Mercure</span><'),
+    ],
+    ['a match row', VALID_MATCH_ITEM_DOCUMENT.replace('>Dog<', '><span lang="fr">Chien</span><')],
+    [
+      'a matched answer',
+      VALID_MATCH_ITEM_DOCUMENT.replace('>Mammal<', '><span lang="fr">Mammifère</span><'),
+    ],
+  ])('is false when %s holds markup TipTap drops', (_, xml) => {
+    expect(xml).toContain('<span ');
+    expect(isEditable(xml)).toBe(false);
+  });
+
   const withRoot = attrs =>
     CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace('xml:lang="en"', `xml:lang="en" ${attrs}`);
   const withScoring = (outcomeDeclarations, responseProcessing = '') =>
@@ -408,11 +456,78 @@ describe('isEditableItem', () => {
       'an empty hint card',
       withHintCard('<qti-card support="ext:kolibri-hint"><qti-html-content/></qti-card>'),
     ],
+    [
+      'indented inline choice options',
+      INLINE_CHOICE_ITEM_DOCUMENT.replace(/<qti-inline-choice /g, '\n        $&').replace(
+        /<\/qti-inline-choice-interaction>/g,
+        '\n      $&',
+      ),
+    ],
   ])('is true for an item with %s', (_, xml) => {
     expect(isEditable(xml)).toBe(true);
   });
 
   it.each([
+    [
+      'audio in a prompt',
+      CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER.replace(
+        '</qti-prompt>',
+        '<audio src="clip.mp3"/></qti-prompt>',
+      ),
+    ],
+    [
+      'video in a choice',
+      CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER.replace(
+        '</qti-simple-choice>',
+        '<video src="clip.mp4"/></qti-simple-choice>',
+      ),
+    ],
+    [
+      'a table in a passage',
+      INLINE_CHOICE_ITEM_DOCUMENT.replace(
+        '<qti-inline-choice-interaction',
+        '<table><tr><td>Context</td></tr></table><qti-inline-choice-interaction',
+      ),
+    ],
+    [
+      'a printed variable in a passage',
+      INLINE_CHOICE_ITEM_DOCUMENT.replace(
+        '<qti-inline-choice-interaction',
+        '<qti-printed-variable identifier="SCORE"/><qti-inline-choice-interaction',
+      ),
+    ],
+    [
+      'a newline between two dropdowns',
+      INLINE_CHOICE_ITEM_DOCUMENT.replace(' and grass is ', '\n'),
+    ],
+  ])('locks %s without suppressing rule errors', (_name, xml) => {
+    expect(isEditable(xml)).toBe(false);
+    expect(codesOf(validateQtiItem(xml))).toContain(ValidationError.NO_CORRECT_ANSWER);
+  });
+
+  it.each([
+    ['a catalog reference in the prompt', CHOICE_ITEM_DOCUMENT_WITH_CATALOG_REFERENCE],
+    [
+      'a catalog reference in a choice',
+      CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
+        '>A</qti-simple-choice>',
+        '><span data-catalog-idref="g1">A</span></qti-simple-choice>',
+      ),
+    ],
+    [
+      'a catalog reference on a choice',
+      CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
+        '<qti-simple-choice ',
+        '<qti-simple-choice data-catalog-idref="g1" ',
+      ),
+    ],
+    [
+      'a catalog reference in a hint',
+      CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
+        '<p>test</p>',
+        '<p><span data-catalog-idref="g1">test</span></p>',
+      ),
+    ],
     [
       'hint cards in a catalog by another id',
       CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
@@ -550,4 +665,200 @@ describe('validateItemShape', () => {
       }),
     ).toEqual([{ code: ValidationError.FREE_RESPONSE_NOT_ALLOWED }]);
   });
+});
+
+const orderPrompt = '<qti-prompt>Sort these.</qti-prompt>';
+const completeOrder = ORDERING_ITEM_DOCUMENT_NO_PROMPT.replace(
+  '<qti-simple-choice',
+  `${orderPrompt}<qti-simple-choice`,
+);
+
+it.each(['0', '+00', '-00'])('allows the default ordering minimum written as %s', minimum => {
+  const xml = completeOrder.replace(
+    '<qti-order-interaction ',
+    `<qti-order-interaction min-choices="${minimum}" `,
+  );
+  expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+});
+
+it.each([
+  ['order', 'min-choices', completeOrder, orderPrompt, ValidationError.PROMPT_REQUIRED],
+  ['order', 'max-choices', completeOrder, orderPrompt, ValidationError.PROMPT_REQUIRED],
+  [
+    'match',
+    'min-associations',
+    VALID_MATCH_ITEM_DOCUMENT,
+    '<qti-value>row_dog choice_mammal</qti-value>',
+    ValidationError.ROW_WITHOUT_MATCH,
+  ],
+  [
+    'associate',
+    'min-associations',
+    VALID_ASSOCIATE_ITEM_DOCUMENT,
+    'Antonio',
+    ValidationError.EMPTY_CHOICE_CONTENT,
+  ],
+])(
+  'keeps publish validation for read-only %s with %s',
+  (type, attribute, original, removed, error) => {
+    expect(isEditableItem(parseItem(original), original)).toBe(true);
+    expect(validateQtiItem(original)).toEqual([]);
+    const xml = original.replace(
+      `<qti-${type}-interaction `,
+      `<qti-${type}-interaction ${attribute}="1" `,
+    );
+    expect(isEditableItem(parseItem(xml), xml)).toBe(false);
+    expect(codesOf(validateQtiItem(xml.replace(removed, '')))).toContain(error);
+  },
+);
+
+it.each(['0', ' +00 '])('allows the default association minimum written as %j', minimum => {
+  const xml = VALID_ASSOCIATE_ITEM_DOCUMENT.replace(
+    '<qti-associate-interaction ',
+    `<qti-associate-interaction min-associations="${minimum}" `,
+  );
+  expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+});
+
+const math = contents => `<math xmlns="http://www.w3.org/1998/Math/MathML">${contents}</math>`;
+
+it.each([
+  ['inline choice passage', INLINE_CHOICE_ITEM_DOCUMENT, '<p>The sky is ', 'The sky is '],
+  ['match row', VALID_MATCH_ITEM_DOCUMENT, '>Dog</qti-simple-associable-choice>', 'Dog'],
+  ['ordering option', completeOrder, '>Mercury</qti-simple-choice>', 'Mercury'],
+])('allows a local MathML namespace declaration in the %s', (_name, source, before, text) => {
+  const formula = '<m:math><m:mi>x</m:mi></m:math>';
+  const declaration = 'xmlns:m="http://www.w3.org/1998/Math/MathML"';
+  const paragraph = `<p ${declaration}>${text}${formula}`;
+  const xml = source.replace(
+    before,
+    before.startsWith('<p>') ? paragraph : before.replace(text, `${paragraph}</p>`),
+  );
+  expect(xml).toContain(formula);
+  expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+});
+
+it.each([XSI_NS, 'http://www.w3.org/2001/XInclude'])(
+  'keeps a prompt that declares an unused %s prefix editable',
+  namespace => {
+    const xml = VALID_CHOICE_ITEM_DOCUMENT.replace(
+      'Pick one.',
+      `<p xmlns:unused="${namespace}">Pick one.</p>`,
+    );
+    expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+  },
+);
+
+it('opens a converted code block read-only when HTML parsing strips its leading newline', () => {
+  const xml = VALID_CHOICE_ITEM_DOCUMENT.replace('Pick one.', '<pre>\n\nA\n</pre><p>Pick one.</p>');
+  expect(isEditableItem(parseItem(xml), xml)).toBe(false);
+  const wrapped = xml.replace('<pre>\n\nA\n</pre>', '<pre><code>\n\nA\n</code></pre>');
+  expect(isEditableItem(parseItem(wrapped), wrapped)).toBe(true);
+});
+
+it.each([
+  ['xml:id', '<qti-choice-interaction ', '<qti-choice-interaction aria-describedby="worked" '],
+  ['id', '<m:mi>', '<m:mi xlink:href="#worked">'],
+  ['id', '<m:mi>', '<m:mi href="#worked">'],
+])('rejects a reference to a prompt %s lost on rebuild', (idAttr, before, after) => {
+  const xml = VALID_CHOICE_ITEM_DOCUMENT.replace(
+    '<qti-prompt>Pick one.',
+    `<qti-prompt ${idAttr}="worked">Worked example <m:math xmlns:m="http://www.w3.org/1998/Math/MathML" xmlns:xlink="http://www.w3.org/1999/xlink"><m:mi>x</m:mi></m:math>`,
+  );
+  expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+  const referenced = xml.replace(before, after);
+  expect(isEditableItem(parseItem(referenced), referenced)).toBe(false);
+});
+
+it.each([
+  [
+    'an inherited xsi:type prefix',
+    xml =>
+      xml
+        .replace(
+          '<qti-assessment-item\n',
+          `<qti-assessment-item xmlns:q="http://www.imsglobal.org/xsd/imsqtiasi_v3p0" xmlns:xsi="${XSI_NS}"\n`,
+        )
+        .replace(
+          '<qti-choice-interaction ',
+          '<qti-choice-interaction xsi:type="q:ChoiceInteractionDType" ',
+        ),
+  ],
+  [
+    'foreign MathML annotation content',
+    xml =>
+      xml.replace(
+        'Pick one.',
+        math(
+          '<semantics><mi>x</mi><annotation-xml><foreign xmlns="urn:foreign"/></annotation-xml></semantics>',
+        ),
+      ),
+  ],
+  ['an id in MathML', xml => xml.replace('Pick one.', math('<mi id="formula">x</mi>'))],
+  [
+    'a link on prefixed MathML',
+    xml =>
+      xml.replace(
+        'Pick one.',
+        '<m:math xmlns:m="http://www.w3.org/1998/Math/MathML" href="#worked"><m:mi>x</m:mi></m:math>',
+      ),
+  ],
+  [
+    'an xml:id on MathML',
+    xml =>
+      xml.replace('Pick one.', math('<mi>x</mi>').replace('<math ', '<math xml:id="formula" ')),
+  ],
+  [
+    'a stored MathML carrier',
+    xml =>
+      xml.replace(
+        'Pick one.',
+        '<span data-mathml="&lt;math xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;&gt;&lt;mi&gt;x&lt;/mi&gt;&lt;/math&gt;"/>',
+      ),
+  ],
+  [
+    'a reference to the hint catalog',
+    () =>
+      CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
+        '<qti-choice-interaction ',
+        '<qti-choice-interaction aria-controls="kolibri-hints" ',
+      ),
+  ],
+])('opens an item with %s read-only without suppressing publish validation', (_, change) => {
+  const xml = change(VALID_CHOICE_ITEM_DOCUMENT);
+  expect(isEditableItem(parseItem(xml), xml)).toBe(false);
+  const noAnswer = xml.replace(/<qti-correct-response>[\s\S]*?<\/qti-correct-response>/, '');
+  expect(codesOf(validateQtiItem(noAnswer))).toContain(ValidationError.NO_CORRECT_ANSWER);
+});
+
+it.each(['id=" kolibri-hints "', 'xml:id="kolibri-hints"'])(
+  'rejects %s when the item writes a hint catalog without suppressing publish validation',
+  attribute => {
+    const xml = CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
+      '<qti-choice-interaction ',
+      `<qti-choice-interaction ${attribute} `,
+    );
+    expect(isEditableItem(parseItem(xml), xml)).toBe(false);
+    const noAnswer = xml.replace(/<qti-correct-response>[\s\S]*?<\/qti-correct-response>/, '');
+    expect(codesOf(validateQtiItem(noAnswer))).toContain(ValidationError.NO_CORRECT_ANSWER);
+  },
+);
+
+it('allows the hint catalog ID on a prompt, which a save drops', () => {
+  const xml = CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
+    '<qti-prompt>',
+    '<qti-prompt id="kolibri-hints">',
+  );
+  expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+});
+
+it('opens a masked numeric item read-only without suppressing publish validation', () => {
+  const xml = NUMERIC_ITEM_DOCUMENT.replace(
+    '<qti-text-entry-interaction ',
+    '<qti-text-entry-interaction pattern-mask="[0-9.]+" ',
+  );
+  expect(isEditableItem(parseItem(xml), xml)).toBe(false);
+  expect(codesOf(validateQtiItem(xml.replace('<p>Combien ?</p>', '')))).toContain(
+    ValidationError.PROMPT_REQUIRED,
+  );
 });

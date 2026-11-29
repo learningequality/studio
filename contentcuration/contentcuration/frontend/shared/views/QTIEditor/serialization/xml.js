@@ -1,3 +1,5 @@
+import { MATHML_NS, mathMLLatex, parseMathML } from '../../TipTapEditor/TipTapEditor/utils/mathml';
+
 /**
  * DOM helpers for reading and building QTI XML.
  *
@@ -83,6 +85,31 @@ const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 const DROPPED_ELEMENTS = new Set(['noscript', 'script', 'style']);
 const RAW_TEXT_ELEMENTS = new Set(['iframe', 'noembed', 'noframes', 'plaintext', 'xmp']);
 
+function normalizeMathML(node, legacyNamespace) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return xmlDoc.importNode(node, true);
+
+  const isMathML = node.namespaceURI === MATHML_NS || node.namespaceURI === legacyNamespace;
+  const element = isMathML
+    ? xmlDoc.createElementNS(MATHML_NS, node.localName)
+    : xmlDoc.createElementNS(node.namespaceURI, node.tagName);
+  for (const attr of attributesOf(node)) {
+    element.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+  }
+  for (const child of node.childNodes) {
+    element.appendChild(normalizeMathML(child, legacyNamespace));
+  }
+  return element;
+}
+
+function mathPlaceholder(node, doc, namespace) {
+  const math = normalizeMathML(node, node.namespaceURI === MATHML_NS ? undefined : namespace);
+  const latex = mathMLLatex(math);
+  const span = doc.createElement('span');
+  if (latex) span.setAttribute('data-latex', latex);
+  span.setAttribute('data-mathml', new XMLSerializer().serializeToString(math));
+  return span;
+}
+
 /**
  * Re-create a node parsed from HTML inside the XML document.
  *
@@ -91,13 +118,16 @@ const RAW_TEXT_ELEMENTS = new Set(['iframe', 'noembed', 'noframes', 'plaintext',
  * The QTI schema rejects that: inline content belongs to the QTI namespace the item root
  * declares, so these elements have to be namespace-less in order to inherit it. Foreign
  * subtrees (MathML, SVG) keep their own namespace, which QTI does expect declared.
- * serializeAsHtml uses it the other way round, from XML into an HTML document.
+ * serializeAsHtml uses it the other way round, from XML into an HTML document, where each
+ * `<math>` becomes a `span[data-mathml]` carrier; re-creating into XML turns a carrier back
+ * into its `<math>`.
  *
  * @param {Node} node
  * @param {Document} [doc] - Document to re-create the node in
  * @param {string|null} [plainNamespace] - Namespace whose elements become the document's
  *   default ones; any other is kept
- * @returns {Node|null} null for node types that carry no content (comments, etc.) and, when
+ * @returns {Node|null} null for node types that carry no content (comments, etc.); for an
+ *   empty span whose only attribute is a `data-mathml` that doesn't parse; and, when
  *   re-creating into an HTML document, for noscript, script and style elements
  */
 function adoptNode(node, doc = xmlDoc, plainNamespace = XHTML_NS) {
@@ -109,6 +139,24 @@ function adoptNode(node, doc = xmlDoc, plainNamespace = XHTML_NS) {
   }
 
   const namespace = node.namespaceURI;
+  if (
+    doc !== xmlDoc &&
+    node.localName === 'math' &&
+    (namespace === MATHML_NS || namespace === plainNamespace)
+  ) {
+    return mathPlaceholder(node, doc, plainNamespace);
+  }
+  if (
+    doc === xmlDoc &&
+    namespace === XHTML_NS &&
+    node.localName === 'span' &&
+    node.hasAttribute('data-mathml')
+  ) {
+    const math = parseMathML(node.getAttribute('data-mathml'));
+    if (math) return doc.importNode(math, true);
+    node.removeAttribute('data-mathml');
+    if (!node.hasAttributes() && !node.hasChildNodes()) return null;
+  }
   const el =
     !namespace || namespace === plainNamespace
       ? doc.createElement(node.localName)
@@ -128,7 +176,10 @@ function adoptNode(node, doc = xmlDoc, plainNamespace = XHTML_NS) {
 
   for (const attr of node.attributes) {
     // A literal xmlns attribute would re-introduce the namespace we just dropped.
-    if (attr.name !== 'xmlns') {
+    if (
+      attr.name !== 'xmlns' &&
+      !(namespace === plainNamespace && attr.namespaceURI === XMLNS_NS)
+    ) {
       el.setAttribute(attr.name, attr.value);
     }
   }
@@ -159,6 +210,21 @@ export const XML_NS = 'http://www.w3.org/XML/1998/namespace';
  */
 export function attributesOf(el) {
   return [...el.attributes].filter(attr => attr.namespaceURI !== XMLNS_NS);
+}
+
+export const xmlTokens = value => (value ?? '').split(/[ \t\r\n]+/).filter(Boolean);
+
+export function isXmlTrue(value) {
+  return /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/.test(value);
+}
+
+export function extraAttributesOf(el, ownNames) {
+  const extras = attributesOf(el).filter(
+    ({ namespaceURI, name }) => namespaceURI || !ownNames.includes(name),
+  );
+  if (extras.length) {
+    return extras.map(({ namespaceURI, name, value }) => ({ namespaceURI, name, value }));
+  }
 }
 
 /**
@@ -202,8 +268,8 @@ export function contentChildrenOf(node) {
  * XMLSerializer writes an empty element as `<x/>`, and the HTML parser does not treat `/>` as
  * self-closing on non-void elements such as `<span>` or QTI's, so the following siblings end up
  * nested inside it. It also writes `xmlns` on elements in the item's namespace. Re-creating the
- * nodes in an HTML document gives every element an explicit end tag and no `xmlns`; foreign
- * subtrees (MathML, SVG) keep their namespace.
+ * nodes in an HTML document gives every element an explicit end tag and no `xmlns`. SVG keeps
+ * its namespace; MathML becomes a `span[data-mathml]` carrier that buildXmlNode restores.
  *
  * @param {Node[]} nodes
  * @param {string|null} [namespace] - Namespace of the plain elements, e.g. the item's QTI one
@@ -227,18 +293,24 @@ export function serializeAsHtml(nodes, namespace = null) {
  * @param {string}            options.tag - Element tag name (e.g. 'qti-response-declaration')
  * @param {Object.<string,*>}  [options.attrs]    - Attribute name→value pairs;
  *                                                  null/undefined values are skipped
+ * @param {Array.<{namespaceURI: string|null, name: string, value: string}>}
+ *                             [options.extraAttributes] - Attributes to copy; `attrs` overrides
+ *                                                  them
  * @param {Array.<Node|string>} [options.children] - Child nodes or plain strings; mutually
  *                                                  exclusive with innerHTML
  * @param {string}             [options.innerHTML] - Raw HTML/XML string to parse and append
  *                                                  as children; mutually exclusive with children
  * @returns {Element}
  */
-export function buildXmlNode({ tag, attrs = {}, children, innerHTML }) {
+export function buildXmlNode({ tag, attrs = {}, extraAttributes = [], children, innerHTML }) {
   if (children !== undefined && innerHTML !== undefined) {
     throw new Error('buildXmlNode: "children" and "innerHTML" are mutually exclusive');
   }
 
   const el = xmlDoc.createElement(tag);
+  for (const { namespaceURI, name, value } of extraAttributes) {
+    el.setAttributeNS(namespaceURI, name, value);
+  }
 
   for (const [name, value] of Object.entries(attrs)) {
     if (value !== null && value !== undefined) {

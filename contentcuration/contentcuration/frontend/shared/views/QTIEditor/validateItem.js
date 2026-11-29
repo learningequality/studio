@@ -1,5 +1,7 @@
-import { QuestionType, ValidationError } from './constants';
-import { holdsOnlyHints } from './serialization/hints';
+import { MATHML_NS } from '../TipTapEditor/TipTapEditor/utils/mathml';
+import { schemaKeepsAllContent } from '../TipTapEditor/TipTapEditor/utils/schemaPass';
+import { QtiInteraction, QuestionType, ValidationError } from './constants';
+import { HINT_CATALOG_ID, holdsOnlyHints } from './serialization/hints';
 import { parseItem } from './serialization/parseItem';
 import {
   XML_NS,
@@ -8,8 +10,14 @@ import {
   contentChildrenOf,
   isChildElement,
   parseXML,
+  xmlTokens,
 } from './serialization/xml';
-import { isSupportedItem, resolveDescriptor } from './interactions/resolveDescriptor';
+import { registry } from './interactions/descriptors';
+import {
+  isSupportedItem,
+  resolveDescriptor,
+  supportedItemDescriptor,
+} from './interactions/resolveDescriptor';
 
 /**
  * Validate what is wrong with an item as a whole, rather than with one of its interactions:
@@ -93,16 +101,82 @@ function readsOutcome(root) {
   return root.querySelector('[outcome-identifier], qti-printed-variable') !== null;
 }
 
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+const ID_REFERENCE_ATTRIBUTES = [
+  'aria-activedescendant',
+  'aria-controls',
+  'aria-describedby',
+  'aria-details',
+  'aria-errormessage',
+  'aria-flowto',
+  'aria-labelledby',
+  'aria-owns',
+];
+const REBUILT_INTERACTIONS = Object.keys(registry)
+  .filter(type => type !== QtiInteraction.INLINE_CHOICE)
+  .join(', ');
+
+function losesInteractionReference(root) {
+  const droppedIds = new Set(
+    [...root.querySelectorAll('*')]
+      .filter(el => !el.matches(REBUILT_INTERACTIONS))
+      .flatMap(el => [el.getAttribute('id'), el.getAttributeNS(XML_NS, 'id')])
+      .filter(Boolean)
+      .map(id => xmlTokens(id).join(' ')),
+  );
+  return [...root.querySelectorAll(`${REBUILT_INTERACTIONS}, [xref]`)].some(
+    el =>
+      (el.namespaceURI === MATHML_NS && droppedIds.has(el.getAttribute('xref')?.trim())) ||
+      (el.matches(REBUILT_INTERACTIONS) &&
+        ID_REFERENCE_ATTRIBUTES.some(name =>
+          xmlTokens(el.getAttribute(name)).some(id => droppedIds.has(id)),
+        )),
+  );
+}
+
+function losesPreformattedNewline(el, namespace) {
+  if (el.localName !== 'pre' || el.namespaceURI !== namespace) return false;
+  const first = [...el.childNodes].find(
+    node =>
+      node.nodeType === Node.ELEMENT_NODE ||
+      (node.nodeValue &&
+        (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE)),
+  );
+  return /^[\n\r]/.test(first?.nodeValue ?? '');
+}
+
+function hasUnsupportedMarkup(root, canWriteHints) {
+  return [...root.querySelectorAll('*')].some(el => {
+    const id = el.getAttribute('id');
+    const xmlId = el.getAttributeNS(XML_NS, 'id');
+    return (
+      el.hasAttributeNS(XSI_NS, 'type') ||
+      losesPreformattedNewline(el, root.namespaceURI) ||
+      (canWriteHints &&
+        el.matches(REBUILT_INTERACTIONS) &&
+        [id, xmlId].some(value => value?.trim() === HINT_CATALOG_ID)) ||
+      ((id !== null ||
+        xmlId !== null ||
+        el.hasAttribute('href') ||
+        el.hasAttributeNS(XLINK_NS, 'href')) &&
+        el.closest('math') !== null) ||
+      (el.localName === 'annotation-xml' &&
+        el.closest('math') !== null &&
+        [...el.querySelectorAll('*')].some(child => child.namespaceURI !== MATHML_NS))
+    );
+  });
+}
+
 /**
  * Whether this item holds outside its body only what the editor writes or regenerates.
  * Response processing and outcome declarations belong to the editor, which regenerates
  * them on every save.
  *
- * @param {string} rawData - The item's XML
+ * @param {Element} root
  * @returns {boolean}
  */
-function keepsItemContent(rawData) {
-  const root = parseXML(rawData).documentElement;
+function keepsItemContent(root) {
   return (
     attributesOf(root).every(isEditorRootAttribute) &&
     contentChildrenOf(root).every(
@@ -114,16 +188,51 @@ function keepsItemContent(rawData) {
   );
 }
 
+export function isDisplayableItem({ interactions, itemBodyXml }, rawData) {
+  return (
+    isSupportedItem(interactions, itemBodyXml) &&
+    keepsItemContent(parseXML(rawData).documentElement)
+  );
+}
+
+const everyIsZero = (root, tag, attribute) =>
+  [...root.querySelectorAll(`${tag}[${attribute}]`)].every(el =>
+    /^[+-]?0+$/.test(el.getAttribute(attribute).trim()),
+  );
+
+function keepsItemStructure(rawData, hints) {
+  const root = parseXML(rawData).documentElement;
+  return (
+    keepsItemContent(root) &&
+    !hasUnsupportedMarkup(root, hints.length > 0) &&
+    !losesInteractionReference(root) &&
+    !root.querySelector(
+      '[data-catalog-idref], [data-mathml], ' +
+        'qti-text-entry-interaction[string-identifier], qti-text-entry-interaction[pattern-mask], ' +
+        'qti-order-interaction[max-choices], qti-inline-choice > *',
+    ) &&
+    everyIsZero(root, 'qti-order-interaction', 'min-choices') &&
+    everyIsZero(root, 'qti-match-interaction', 'min-associations') &&
+    everyIsZero(root, 'qti-associate-interaction', 'min-associations')
+  );
+}
+
 /**
  * Whether the editor can edit this parsed, non-blank item faithfully; it shows any other
  * item read-only.
  *
- * @param {{ interactions: Array, itemBodyXml: string }} item - The parsed item
+ * @param {{ interactions: Array, itemBodyXml: string, hints: Array }} item - The parsed item
  * @param {string} rawData - The item's XML
  * @returns {boolean}
  */
-export function isEditableItem({ interactions, itemBodyXml }, rawData) {
-  return isSupportedItem(interactions, itemBodyXml) && keepsItemContent(rawData);
+export function isEditableItem({ interactions, itemBodyXml, hints }, rawData) {
+  const descriptor = supportedItemDescriptor(interactions, itemBodyXml);
+  if (!descriptor || !keepsItemStructure(rawData, hints)) return false;
+  const { bodyXml, responseDeclarations } = interactions[0];
+  return schemaKeepsAllContent([
+    ...descriptor.richTextFields(descriptor.parse(bodyXml, responseDeclarations)),
+    ...hints.map(({ content }) => ({ html: content })),
+  ]);
 }
 
 /**

@@ -13,6 +13,20 @@ import {
 const hintContents = doc => parseHints(parseXML(doc)).map(h => h.content);
 
 describe('parseHints', () => {
+  it('reads hints from a nested QTI catalog', () => {
+    const doc = `<qti-assessment-item><qti-modal-feedback><qti-catalog-info><qti-catalog>
+      <qti-card support="${HINT_SUPPORT}"><qti-html-content><p>Nested hint</p></qti-html-content></qti-card>
+      </qti-catalog></qti-catalog-info></qti-modal-feedback></qti-assessment-item>`;
+    expect(hintContents(doc)).toEqual(['<p>Nested hint</p>']);
+  });
+
+  it('reads a hint inside a card entry', () => {
+    const doc = `<qti-assessment-item><qti-catalog-info><qti-catalog>
+      <qti-card support="${HINT_SUPPORT}"><qti-card-entry xml:lang="en"><qti-html-content><p>Divide by two first</p></qti-html-content></qti-card-entry></qti-card>
+      </qti-catalog></qti-catalog-info></qti-assessment-item>`;
+    expect(hintContents(doc)).toEqual(['<p>Divide by two first</p>']);
+  });
+
   it('reads every hint card, in document order', () => {
     expect(hintContents(CHOICE_ITEM_DOCUMENT_WITH_HINTS)).toEqual([
       '<p>test</p>',

@@ -2,8 +2,10 @@ import { QTIDeclaration } from '../../serialization/qti/QTIDeclaration';
 import CorrectResponse from '../../serialization/qti/declarations/correctResponse';
 import {
   buildXmlNode,
+  extraAttributesOf,
   getContentHTML,
   getPromptHTML,
+  hasNonNamespaceAttributes,
   isContentNode,
   parseHTMLBody,
   parseXML,
@@ -128,6 +130,7 @@ export function parseGapMatchInteraction(bodyXml, responseDeclarations) {
   const isEmptyParagraph =
     passageNodes.length === 1 &&
     passageNodes[0].localName === 'p' &&
+    !hasNonNamespaceAttributes(passageNodes[0]) &&
     !passageNodes[0].hasChildNodes();
 
   const gapTextById = new Map();
@@ -160,6 +163,11 @@ export function parseGapMatchInteraction(bodyXml, responseDeclarations) {
   }
 
   return {
+    extraAttributes: extraAttributesOf(root, [
+      'response-identifier',
+      'shuffle',
+      'max-associations',
+    ]),
     responseIdentifier: root.getAttribute('response-identifier') || RESPONSE_IDENTIFIER,
     prompt: getPromptHTML(root),
     passage: isEmptyParagraph ? '' : serializeAsHtml(passageNodes, root.namespaceURI),
@@ -276,6 +284,7 @@ export function buildGapMatchInteractionXML(state, _questionType, declarationSch
 
   const interactionEl = buildXmlNode({
     tag: 'qti-gap-match-interaction',
+    extraAttributes: state.extraAttributes,
     attrs: {
       'response-identifier': responseIdentifier,
       shuffle: 'true',

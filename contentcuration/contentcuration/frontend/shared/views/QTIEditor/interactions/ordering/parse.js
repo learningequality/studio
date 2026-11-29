@@ -1,5 +1,11 @@
 import { QTIDeclaration } from '../../serialization/qti/QTIDeclaration';
-import { buildXmlNode, getContentHTML, getPromptHTML, parseXML } from '../../serialization/xml';
+import {
+  buildXmlNode,
+  getContentHTML,
+  getPromptHTML,
+  parseXML,
+  extraAttributesOf,
+} from '../../serialization/xml';
 import CorrectResponse from '../../serialization/qti/declarations/correctResponse';
 import { generateRandomSlug } from '../../utils/generateRandomSlug';
 import { Orientation, RESPONSE_IDENTIFIER } from '../../constants';
@@ -109,6 +115,7 @@ export function parseOrderingInteraction(bodyXml, responseDeclarations) {
   }
 
   return {
+    extraAttributes: extraAttributesOf(root, ['response-identifier', 'shuffle', 'orientation']),
     responseIdentifier,
     prompt,
     items,
@@ -152,7 +159,12 @@ export function buildOrderingInteractionXML(state, _questionType, declarationSch
     );
   }
 
-  const interactionEl = buildXmlNode({ tag: 'qti-order-interaction', attrs, children });
+  const interactionEl = buildXmlNode({
+    tag: 'qti-order-interaction',
+    extraAttributes: state.extraAttributes,
+    attrs,
+    children,
+  });
   const bodyXml = serializer.serializeToString(interactionEl);
 
   const { cardinality, baseType } = declarationSchema;

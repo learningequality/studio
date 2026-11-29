@@ -74,11 +74,17 @@ function editableDescriptor(interactions) {
  * @returns {boolean}
  */
 export function isSupportedItem(interactions, itemBodyXml) {
+  return supportedItemDescriptor(interactions, itemBodyXml) !== null;
+}
+
+export function supportedItemDescriptor(interactions, itemBodyXml) {
   const descriptor = editableDescriptor(interactions);
   if (descriptor === null) {
-    return false;
+    return null;
   }
   const bodyEl = parseXML(itemBodyXml).documentElement;
   // The builders write a bare <qti-item-body>, so any attribute would be dropped.
-  return !hasNonNamespaceAttributes(bodyEl) && descriptor.isSupportedBody(bodyEl);
+  return !hasNonNamespaceAttributes(bodyEl) && descriptor.isSupportedBody(bodyEl)
+    ? descriptor
+    : null;
 }

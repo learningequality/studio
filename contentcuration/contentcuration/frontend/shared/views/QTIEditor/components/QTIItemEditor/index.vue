@@ -117,7 +117,12 @@
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { AssessmentItemTypes, QuestionType } from '../../constants';
   import useQtiItem from '../../composables/useQtiItem';
-  import { isEditableItem, validateItemShape, validateQtiItem } from '../../validateItem';
+  import {
+    isDisplayableItem,
+    isEditableItem,
+    validateItemShape,
+    validateQtiItem,
+  } from '../../validateItem';
   import InteractionSection from '../InteractionSection/index.vue';
   import HintsSection from '../HintsSection/index.vue';
 
@@ -157,27 +162,38 @@
 
       const isQti = computed(() => props.item.type === AssessmentItemTypes.QTI);
 
+      const sourceXml = props.item.raw_data;
+      const isPreviewOnly = computed(() => props.mode === 'view' && !listeners.open);
+      const sourceHints = hints.value;
+      const sourcePasses = check =>
+        computed(
+          () =>
+            !parseError.value &&
+            (!sourceXml ||
+              check(
+                {
+                  interactions: interactions.value,
+                  itemBodyXml: itemBodyXml.value,
+                  hints: sourceHints,
+                },
+                sourceXml,
+              )),
+        );
       /**
        * Whether this editor can edit the item's XML faithfully: it is readable, and it is
        * either blank or holds exactly one interaction this editor knows, in the body shape its
-       * builder writes, and nothing outside the body that an edit would drop.
+       * builder writes, and no rich text the editor's schema would drop.
        */
-      const sourceXml = props.item.raw_data;
-      const isEditableQti = computed(
-        () =>
-          !parseError.value &&
-          (!sourceXml ||
-            isEditableItem(
-              { interactions: interactions.value, itemBodyXml: itemBodyXml.value },
-              sourceXml,
-            )),
-      );
+      const isEditableQti = sourcePasses(isEditableItem);
+      const isDisplayableQti = sourcePasses(isDisplayableItem);
 
       /**
        * Items authored outside this editor (e.g. Perseus questions) and QTI it cannot edit
        * faithfully are shown as read-only cards.
        */
-      const isUnsupported = computed(() => !isQti.value || !isEditableQti.value);
+      const isUnsupported = computed(
+        () => !isQti.value || !(isPreviewOnly.value ? isDisplayableQti : isEditableQti).value,
+      );
 
       /*
        * Seed the editor refs from the parsed item's first block, which for an inline
@@ -260,8 +276,8 @@
         emit('update:rawData', newVal);
       });
 
-      function onUpdateInteraction({ bodyXml, responseDeclarations }) {
-        editedHere = props.mode === 'edit';
+      function onUpdateInteraction({ bodyXml, responseDeclarations }, { stored = false } = {}) {
+        if (!stored) editedHere = props.mode === 'edit';
         currentBodyXml.value = bodyXml;
         currentResponseDeclarations.value = responseDeclarations;
       }
