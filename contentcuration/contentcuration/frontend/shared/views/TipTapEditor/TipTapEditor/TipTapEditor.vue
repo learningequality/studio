@@ -89,6 +89,7 @@
     provide,
     watch,
     computed,
+    inject,
     ref,
     toRef,
     nextTick,
@@ -186,6 +187,8 @@
       // detect when an incoming prop.value is just our own emitted value echoed
       // back, so we can skip unnecessary re-rendering of the editor content.
       let lastEmittedMarkdown = null;
+      let syncedDocument;
+      const requireDocumentChange = inject('tipTapRequireDocumentChange', false);
 
       /**
        * Focus the content once it is in the page. TipTap puts it there only when the editor is
@@ -247,12 +250,14 @@
               extensions: props.extensions,
               inlineOnly,
             });
+            syncedDocument = editor.value.state.doc;
             return;
           }
 
           if (getContent() !== newValue) {
             editor.value.commands.setContent(processedContent, false);
           }
+          syncedDocument = editor.value.state.doc;
         },
         { immediate: true },
       );
@@ -263,6 +268,9 @@
           return;
         }
 
+        const document = editor.value.state.doc;
+        if (requireDocumentChange && document.eq(syncedDocument)) return;
+        syncedDocument = document;
         const content = getContent();
         if (content !== props.value) {
           lastEmittedMarkdown = content;

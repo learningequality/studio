@@ -8,10 +8,17 @@
   -->
   <KPageContainer
     ref="card"
+    tabindex="-1"
+    supports-modality="keyboard"
+    role="group"
+    :aria-labelledby="headingId"
     noPadding
     :topMargin="0"
     class="item question-card"
-    :class="{ 'is-clickable': canOpen }"
+    :class="[
+      { 'is-clickable': canOpen },
+      $computedClass({ ':focus': { ...$coreOutline, outlineOffset: 0 } }),
+    ]"
     @click.native="onCardClick"
   >
     <div
@@ -19,6 +26,7 @@
       :style="{ borderBottom: mode === 'edit' ? `1px solid ${$themeTokens.fineLine}` : 'none' }"
     >
       <h3
+        :id="headingId"
         class="question-card-title"
         :style="{ color: $themePalette.grey.v_800 }"
       >
@@ -64,6 +72,7 @@
       <InteractionSection
         v-else-if="interactions.length > 0"
         ref="interactionSection"
+        :key="revision"
         :interaction="currentInteraction"
         :mode="mode"
         :showAnswers="showAnswers"
@@ -83,7 +92,7 @@
       <!-- .stop: expanding or collapsing the hints must not open the card -->
       <HintsSection
         v-if="showHints"
-        :hints="hints"
+        :hints="mode === 'edit' ? hints : savedHints"
         :mode="mode"
         @update:hints="onUpdateHints"
         @click.native.stop
@@ -113,12 +122,14 @@
 
 <script>
 
-  import { computed, nextTick, onMounted, ref, watch } from 'vue';
+  import { computed, nextTick, onMounted, provide, ref, shallowRef, watch } from 'vue';
+  import { v4 as uuidv4 } from 'uuid';
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { AssessmentItemTypes, QuestionType } from '../../constants';
   import useQtiItem from '../../composables/useQtiItem';
   import { isEditableItem, validateItemShape, validateQtiItem } from '../../validateItem';
   import InteractionSection from '../InteractionSection/index.vue';
+  import { hintHasContent } from '../../serialization/hints';
   import HintsSection from '../HintsSection/index.vue';
 
   export default {
@@ -127,6 +138,8 @@
     components: { InteractionSection, HintsSection },
 
     setup(props, { emit, listeners }) {
+      const headingId = `question-heading-${uuidv4()}`;
+      provide('tipTapRequireDocumentChange', true);
       const {
         questionNumberLabel$,
         questionNumberAndTypeLabel$,
@@ -150,26 +163,92 @@
       // Parse the item XML. rawData is a computed inside useQtiItem that
       // re-assembles the full XML whenever identifier/title/language or the
       // editor refs change — no need to duplicate assembleItemXml here.
-      const { interactions, itemBodyXml, hints, parseError, rawData } = useQtiItem(
-        props.item.raw_data,
-        { bodyXml: currentBodyXml, responseDeclarations: currentResponseDeclarations },
-      );
+      const {
+        interactions,
+        itemBodyXml,
+        hints,
+        parseError,
+        rawData,
+        load: parse,
+      } = useQtiItem(null, {
+        bodyXml: currentBodyXml,
+        responseDeclarations: currentResponseDeclarations,
+      });
 
-      const isQti = computed(() => props.item.type === AssessmentItemTypes.QTI);
+      const loaded = shallowRef({});
+      const revision = ref(0);
+      /**
+       * Tracks the current question type (a QuestionType value).
+       * Initialized to null — populated via the update:questionType event
+       * emitted by InteractionSection once the XML is parsed.
+       */
+      const currentQuestionType = ref(null);
+      /** Errors the interaction editor reports about the state it holds. */
+      const errors = ref([]);
+      /**
+       * Whether this question offers hints at all, which is settled by what the item arrived
+       * with: only a question that already has them shows the section (product decision).
+       *
+       * Read from the loaded item rather than from the live list, so removing the last
+       * hint does not take the section away while the author is still working in it.
+       */
+      const hadHints = ref(false);
+      /**
+       * Whether the change the watcher below is about to report came from an edit in this
+       * card. Recorded as the change happens rather than read from `mode` when the watcher
+       * flushes: closing the card sets the parent's active item to none, and that re-render
+       * lands first, so a change made just before the close would look like it came from a
+       * card nobody was editing.
+       */
+      let editedHere = false;
+      const lastReportedXml = ref(null);
+      let lastLocalSave;
+
+      function load() {
+        const { raw_data, type } = props.item;
+        const previousType = loaded.value.type;
+        loaded.value = { raw_data, type };
+        parse(raw_data);
+        hadHints.value =
+          lastLocalSave && lastLocalSave.xml === raw_data
+            ? lastLocalSave.hadHints
+            : hints.value.length > 0;
+        /*
+         * Seed the editor refs from the parsed item's first block, which for an inline
+         * passage holds every declaration.
+         */
+        const [first] = interactions.value;
+        const bodyXml = first?.bodyXml ?? '';
+        const declarations = first?.responseDeclarations ?? [];
+        if (
+          previousType !== type ||
+          bodyXml !== currentBodyXml.value ||
+          JSON.stringify(declarations) !== JSON.stringify(currentResponseDeclarations.value)
+        ) {
+          currentBodyXml.value = bodyXml;
+          currentResponseDeclarations.value = declarations;
+          currentQuestionType.value = null;
+          errors.value = [];
+          revision.value += 1;
+        }
+        if (isUnsupported.value) currentQuestionType.value = null;
+        editedHere = false;
+        lastReportedXml.value = null;
+      }
+      const isQti = computed(() => loaded.value.type === AssessmentItemTypes.QTI);
 
       /**
        * Whether this editor can edit the item's XML faithfully: it is readable, and it is
        * either blank or holds exactly one interaction this editor knows, in the body shape its
        * builder writes, and nothing outside the body that an edit would drop.
        */
-      const sourceXml = props.item.raw_data;
       const isEditableQti = computed(
         () =>
           !parseError.value &&
-          (!sourceXml ||
+          (!loaded.value.raw_data ||
             isEditableItem(
               { interactions: interactions.value, itemBodyXml: itemBodyXml.value },
-              sourceXml,
+              loaded.value.raw_data,
             )),
       );
 
@@ -178,15 +257,7 @@
        * faithfully are shown as read-only cards.
        */
       const isUnsupported = computed(() => !isQti.value || !isEditableQti.value);
-
-      /*
-       * Seed the editor refs from the parsed item's first block, which for an inline
-       * passage holds every declaration.
-       */
-      if (interactions.value.length > 0) {
-        currentBodyXml.value = interactions.value[0].bodyXml;
-        currentResponseDeclarations.value = interactions.value[0].responseDeclarations;
-      }
+      load();
 
       const currentInteraction = computed(() => ({
         bodyXml: currentBodyXml.value,
@@ -199,13 +270,6 @@
           total: props.total,
         }),
       );
-
-      /**
-       * Tracks the current question type (a QuestionType value).
-       * Initialized to null — populated via the update:questionType event
-       * emitted by InteractionSection once the XML is parsed on mount.
-       */
-      const currentQuestionType = ref(null);
 
       const interactionTypeLabel = computed(() => {
         const type = currentQuestionType.value;
@@ -233,32 +297,46 @@
         }),
       );
 
-      /**
-       * Whether the change the watcher below is about to report came from an edit in this
-       * card. Recorded as the change happens rather than read from `mode` when the watcher
-       * flushes: closing the card sets the parent's active item to none, and that re-render
-       * lands first, so a change made just before the close would look like it came from a
-       * card nobody was editing.
-       */
-      let editedHere = false;
-      let lastReported = null;
-
-      // Watch the inputs, not rawData: watching the computed would assemble it for every card
-      // on screen, logging assembly warnings for items nobody is saving.
-      // Emit only when the assembled XML actually changes after initial mount.
-      watch([currentBodyXml, currentResponseDeclarations, hints], () => {
-        if (!editedHere) return;
+      function reportEdit() {
+        if (!editedHere) return false;
         editedHere = false;
         const newVal = rawData.value;
-        if (newVal === lastReported) return;
-        lastReported = newVal;
+        if (newVal === lastReportedXml.value) return false;
+        lastReportedXml.value = newVal;
+        lastLocalSave = { xml: newVal, hadHints: hadHints.value };
         if (process.env.NODE_ENV === 'development') {
           // debug to help devs understand what the editor is sending to the parent
           // eslint-disable-next-line no-console
           console.debug('[QTIItemEditor] assembled XML:\n', newVal);
         }
         emit('update:rawData', newVal);
+        return true;
+      }
+      watch([() => props.item.raw_data, () => props.item.type, () => props.mode], () => {
+        if (props.mode === 'edit') return;
+        const reported = reportEdit();
+        if (reported) return;
+        const held = lastReportedXml.value ?? loaded.value.raw_data;
+        if (props.item.raw_data === held && props.item.type === loaded.value.type) return;
+        const element = card.value?.$el;
+        const focused = document.activeElement;
+        load();
+        if (element?.contains(focused)) {
+          nextTick(() => {
+            if (
+              (!focused.isConnected || focused.disabled) &&
+              (document.activeElement === document.body || document.activeElement === focused)
+            ) {
+              element.focus();
+            }
+          });
+        }
       });
+
+      // Watch the inputs, not rawData: watching the computed would assemble it for every card
+      // on screen, logging assembly warnings for items nobody is saving.
+      // Emit only when the assembled XML actually changes after initial mount.
+      watch([currentBodyXml, currentResponseDeclarations, hints], reportEdit);
 
       function onUpdateInteraction({ bodyXml, responseDeclarations }) {
         editedHere = props.mode === 'edit';
@@ -266,17 +344,14 @@
         currentResponseDeclarations.value = responseDeclarations;
       }
 
-      /**
-       * Whether this question offers hints at all, which is settled by what the item arrived
-       * with: only a question that already has them shows the section (product decision).
-       *
-       * Read once from the parsed item rather than from the live list, so removing the last
-       * hint does not take the section away while the author is still working in it.
-       */
-      const hasHints = hints.value.length > 0;
+      const savedHints = computed(() =>
+        lastReportedXml.value === null ? hints.value : hints.value.filter(hintHasContent),
+      );
 
-      const showHints = computed(
-        () => hasHints && (props.mode === 'edit' ? !isUnsupported.value : props.showAnswers),
+      const showHints = computed(() =>
+        props.mode === 'edit'
+          ? hadHints.value && !isUnsupported.value
+          : props.showAnswers && savedHints.value.length > 0,
       );
 
       function onUpdateHints(newHints) {
@@ -329,9 +404,6 @@
         { flush: 'post' },
       );
 
-      /** Errors the interaction editor reports about the state it holds. */
-      const errors = ref([]);
-
       function onUpdateErrors(newErrors) {
         errors.value = newErrors;
       }
@@ -376,7 +448,9 @@
       });
 
       return {
+        headingId,
         card,
+        revision,
         interactionSection,
         currentQuestionType,
         interactions,
@@ -394,6 +468,7 @@
         onUpdateInteraction,
         onUpdateErrors,
         hints,
+        savedHints,
         showHints,
         onUpdateHints,
       };
