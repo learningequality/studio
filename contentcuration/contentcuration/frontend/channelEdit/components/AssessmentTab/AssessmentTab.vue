@@ -1,22 +1,24 @@
 <template>
 
   <div>
-    <div
-      v-if="invalidItemsCount"
-      class="incomplete-banner"
-      role="status"
-      :style="bannerStyle"
-    >
-      <KIcon
-        icon="error"
-        :color="$themeTokens.error"
-      />
-      <span :style="{ color: $themeTokens.error }">
-        {{ $tr('incompleteItemsCountMessage', { invalidItemsCount }) }}
-      </span>
+    <div role="status">
+      <div
+        v-if="invalidItemsCount"
+        class="incomplete-banner"
+        :style="bannerStyle"
+      >
+        <KIcon
+          icon="error"
+          :color="$themeTokens.error"
+        />
+        <span :style="{ color: $themeTokens.error }">
+          {{ $tr('incompleteItemsCountMessage', { invalidItemsCount }) }}
+        </span>
+      </div>
     </div>
 
     <QTIEditor
+      :key="nodeId"
       :assessments="assessmentItems"
       :allowFreeResponse="allowFreeResponse"
       :language="language"
