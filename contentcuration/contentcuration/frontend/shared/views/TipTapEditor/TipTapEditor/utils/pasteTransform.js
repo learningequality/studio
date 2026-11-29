@@ -1,4 +1,5 @@
 import { flattenBlocks } from './inlineContent';
+import { mathMLLatex, mathMLText, parseMathML } from './mathml';
 
 function stripMsoConditionalComments(html) {
   return html.replace(/<!--\[if.*?endif\]-->/gis, '');
@@ -61,6 +62,23 @@ function stripImages(doc) {
   doc.querySelectorAll('img').forEach(el => el.remove());
 }
 
+function stripMathMLCarriers(doc) {
+  const fallbacks = new Map();
+  for (const span of doc.querySelectorAll('span[data-mathml]')) {
+    const markup = span.getAttribute('data-mathml');
+    span.removeAttribute('data-mathml');
+    if (span.getAttribute('data-latex')?.trim() || span.textContent.trim()) continue;
+    if (!fallbacks.has(markup)) {
+      const math = parseMathML(markup);
+      const latex = math && mathMLLatex(math);
+      fallbacks.set(markup, { latex, text: math && !latex ? mathMLText(math) : '' });
+    }
+    const { latex, text } = fallbacks.get(markup);
+    if (latex) span.setAttribute('data-latex', latex);
+    else if (text) span.textContent = text;
+  }
+}
+
 const STRING_TRANSFORMS = [stripMsoConditionalComments, stripOfficeNamespacedTags];
 
 const DOM_TRANSFORMS = [
@@ -68,6 +86,7 @@ const DOM_TRANSFORMS = [
   filterMsoClasses,
   hoistListsOutOfStrike,
   reparentNestedListsInLi,
+  stripMathMLCarriers,
   stripImages,
 ];
 

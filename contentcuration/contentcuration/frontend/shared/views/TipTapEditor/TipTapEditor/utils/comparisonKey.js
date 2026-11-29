@@ -2,6 +2,7 @@ import omit from 'lodash/omit';
 import { getSchema } from '@tiptap/core';
 import { DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { editorExtensions } from '../extensions';
+import { mathMLComparisonKey, parseMathML } from './mathml';
 
 // The full schema, so inline and block content of the same text read the same.
 const schema = getSchema(editorExtensions());
@@ -31,7 +32,7 @@ function toText(document) {
   return document.body.textContent.trim();
 }
 
-function hasContent(document) {
+function hasTextOrEmbeddedMedia(document) {
   return Boolean(document.querySelector(EMBEDDED_MEDIA)) || toText(document).length > 0;
 }
 
@@ -49,8 +50,15 @@ function hasContent(document) {
  * @param {string} content - HTML fragment from a TipTap editor
  * @returns {boolean}
  */
-export function hasRichTextContent(content) {
-  return hasContent(parseHTML(content));
+export function hasRichTextContent(content, { includeHorizontalRules = false } = {}) {
+  const document = parseHTML(content);
+  return (
+    (includeHorizontalRules && Boolean(document.querySelector('hr'))) ||
+    hasTextOrEmbeddedMedia(document) ||
+    [...document.querySelectorAll('span[data-mathml]')].some(el =>
+      parseMathML(el.getAttribute('data-mathml')),
+    )
+  );
 }
 
 /**
@@ -65,17 +73,28 @@ export function hasRichTextContent(content) {
  */
 export function richTextComparisonKey(html) {
   const document = parseHTML(html);
-  if (!hasContent(document)) return '';
   // A formula stands in for each, so parsing keeps its place. HTML parsing turns NUL
   // into U+FFFD, so no stored formula has this LaTeX.
   const unparsed = new Map();
-  for (const element of document.body.querySelectorAll(UNPARSED_MEDIA)) {
+  for (const element of document.body.querySelectorAll(`${UNPARSED_MEDIA}, span[data-mathml]`)) {
+    const markup = element.getAttribute('data-mathml');
+    const math = parseMathML(markup);
+    if (markup !== null && !math) {
+      element.removeAttribute('data-mathml');
+      continue;
+    }
     const latex = `\0${unparsed.size}`;
-    unparsed.set(latex, ['html', element.outerHTML.replace(/\s+/g, ' ').replace(/>\s+</g, '><')]);
+    unparsed.set(
+      latex,
+      markup === null
+        ? ['html', element.outerHTML.replace(/\s+/g, ' ').replace(/>\s+</g, '><')]
+        : ['mathml', mathMLComparisonKey(math)],
+    );
     const placeholder = document.createElement('span');
     placeholder.setAttribute('data-latex', latex);
     element.replaceWith(placeholder);
   }
+  if (!hasTextOrEmbeddedMedia(document)) return '';
   const parts = [];
   let text = '';
   let script = null;
@@ -117,7 +136,8 @@ export function richTextComparisonKey(html) {
       }
       text += value;
     } else if (node.type.name === 'math') {
-      pushAtom(unparsed.get(node.attrs.latex) ?? ['latex', node.attrs.latex]);
+      const { latex } = node.attrs;
+      pushAtom(unparsed.get(latex) ?? ['latex', latex]);
     } else if (node.type.name === 'image') {
       // A block, so it starts a line.
       breakLine();

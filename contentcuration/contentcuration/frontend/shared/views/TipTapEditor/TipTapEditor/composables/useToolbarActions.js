@@ -135,9 +135,10 @@ export function useToolbarActions(emit) {
         container.appendChild(range.cloneContents());
 
         // Process math elements specifically
-        const mathFields = container.querySelectorAll('math-field');
+        const mathFields = container.querySelectorAll('math-field, [data-latex]');
         mathFields.forEach(mathField => {
-          const latex = mathField.getAttribute('value') || '';
+          const latex =
+            mathField.getAttribute('data-latex') ?? mathField.getAttribute('value') ?? '';
           const span = document.createElement('span');
           span.className = 'math-inline';
           span.setAttribute('data-latex', latex);
