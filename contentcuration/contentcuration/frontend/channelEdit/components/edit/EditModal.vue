@@ -113,7 +113,10 @@
                   <p>{{ $tr('loadErrorText') }}</p>
                 </VFlex>
               </VLayout>
-              <LoadingText v-else-if="loading" />
+              <LoadingText
+                v-else-if="loading"
+                aria-hidden="true"
+              />
               <FileUploadDefault
                 v-else-if="showFileUploadDefault"
                 :parentTitle="parentTitle"
@@ -200,6 +203,8 @@
 
 <script>
 
+  import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
+
   import { mapActions, mapGetters, mapMutations, mapState } from 'vuex';
   import FileUploadDefault from '../../views/files/FileUploadDefault';
   import { RouteNames, TabNames } from '../../constants';
@@ -212,6 +217,7 @@
   import FileStorage from 'shared/views/files/FileStorage';
   import ResizableNavigationDrawer from 'shared/views/ResizableNavigationDrawer';
   import Uploader from 'shared/views/files/Uploader';
+  import logger from 'shared/logging';
   import LoadingText from 'shared/views/LoadingText';
   import FormatPresets from 'shared/leUtils/FormatPresets';
   import OfflineText from 'shared/views/OfflineText';
@@ -240,6 +246,10 @@
       BottomBar,
     },
     mixins: [fileSizeMixin, routerMixin],
+    setup() {
+      const { sendPoliteMessage } = useKLiveRegion();
+      return { sendPoliteMessage };
+    },
     props: {
       detailNodeIds: {
         type: String,
@@ -274,6 +284,12 @@
       };
     },
     computed: {
+      loadingAnnouncement() {
+        if (this.loadError) {
+          return this.$tr('loadErrorText');
+        }
+        return this.loading ? this.$tr('loadingContent') : '';
+      },
       ...mapGetters('contentNode', ['getContentNode', 'getContentNodeIsValid']),
       // Read through `vm` in the route guard below, which the lint rule cannot see.
       // eslint-disable-next-line vue/no-unused-properties
@@ -353,6 +369,13 @@
         },
       },
     },
+    watch: {
+      loadingAnnouncement(message) {
+        if (message) {
+          this.sendPoliteMessage(message);
+        }
+      },
+    },
     beforeRouteEnter(to, from, next) {
       if (
         to.name === RouteNames.CONTENTNODE_DETAILS ||
@@ -397,16 +420,15 @@
               vm.updateTitleForPage();
               vm.loading = false;
             })
-            .catch(() => {
-              vm.loading = false;
-              vm.loadError = true;
-            })
             .then(() => {
               // self-healing of nodes' validation status
               // in case we receive incorrect data from backend
               const validationPromises = [];
               allNodesIds.forEach(nodeId => {
                 const node = vm.getContentNode(nodeId);
+                if (!node) {
+                  return;
+                }
                 const completeCheck = isNodeComplete({
                   nodeDetails: node,
                   assessmentItems: vm.getAssessmentItems(nodeId),
@@ -424,6 +446,14 @@
                 }
               });
               return Promise.all(validationPromises);
+            })
+            .catch(error => {
+              if (!vm.loading) {
+                logger.error(error);
+                return;
+              }
+              vm.loading = false;
+              vm.loadError = true;
             });
         });
       }
@@ -628,6 +658,7 @@
       },
     },
     $trs: {
+      loadingContent: 'Loading content',
       editingDetailsHeader: 'Edit details',
       uploadFilesHeader: 'Upload files',
       editFilesHeader: 'Edit files',
