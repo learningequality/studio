@@ -45,6 +45,7 @@ import {
   PublishedNextChange,
 } from './changes';
 import urls from 'shared/urls';
+import logger from 'shared/logging';
 import { currentLanguage } from 'shared/i18n';
 import client, { paramsSerializer } from 'shared/client';
 import { fileErrors, NEW_OBJECT } from 'shared/constants';
@@ -851,16 +852,22 @@ class Resource extends mix(APIResource, IndexedDBResource) {
       [LAST_FETCHED]: now,
       promise,
     };
+    promise.catch(() => {
+      if (this._requests[queryString]?.promise === promise) {
+        delete this._requests[queryString];
+      }
+    });
     return promise;
   }
 
-  conditionalFetch(objs, params, doRefresh) {
+  conditionalFetch(objs, params, doRefresh, onCacheMiss) {
     if (objs === EMPTY_ARRAY) {
       return [];
     }
+    const cacheMiss = !objs.length && !objs.results?.length;
     // if there are no objects, and it's also not an empty paginated response (objs.results),
     // or we mean to refresh
-    if ((!objs.length && !objs.results?.length) || doRefresh) {
+    if (cacheMiss || doRefresh) {
       let refresh = Promise.resolve(true);
       // ContentNode tree operations are the troublemakers causing the logic below
       if (this.tableName === TABLE_NAMES.CONTENTNODE) {
@@ -888,12 +895,20 @@ class Resource extends mix(APIResource, IndexedDBResource) {
 
       const fetch = refresh.then(shouldFetch => {
         const emptyResults = isArray(objs) ? [] : { results: [] };
-        return shouldFetch ? this.fetchCollection(params) : emptyResults;
+        if (!shouldFetch) {
+          return emptyResults;
+        }
+        return cacheMiss && onCacheMiss ? onCacheMiss() : this.fetchCollection(params);
       });
       // Be sure to return the fetch promise to relay fetched objects in this condition
-      if (!objs.length && !objs.results?.length) {
+      if (cacheMiss) {
         return fetch;
       }
+      fetch.catch(error => {
+        if (!error?.isAxiosError) {
+          logger.error(error);
+        }
+      });
     }
     return objs;
   }
@@ -903,7 +918,7 @@ class Resource extends mix(APIResource, IndexedDBResource) {
    * @param {Boolean} [doRefresh=true] -- Whether or not to refresh async from server
    * @return {Promise<Object[]>}
    */
-  where(params = {}, doRefresh = true) {
+  where(params = {}, doRefresh = true, onCacheMiss) {
     if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
       /* eslint-disable no-console */
       console.groupCollapsed(`Getting data for ${this.tableName} table with params: `, params);
@@ -915,7 +930,7 @@ class Resource extends mix(APIResource, IndexedDBResource) {
       ? this.loadPagination(paramsSerializer(params))
       : Promise.resolve(null);
     return Promise.all([super.where(params), paginationLoadPromise]).then(([objs, more]) => {
-      objs = this.conditionalFetch(objs, params, doRefresh);
+      objs = this.conditionalFetch(objs, params, doRefresh, onCacheMiss);
       if (!isArray(objs) && !objs.more && more) {
         objs.more = more;
       }
