@@ -28,6 +28,34 @@ describe('gapAnswerText', () => {
     expect(gapAnswerText(node)).toBe('area spoken x^2');
   });
 
+  it.each([
+    [
+      '<math xmlns="http://www.w3.org/1998/Math/MathML" alttext="one half"><mfrac><mn>1</mn><mn>2</mn></mfrac></math>',
+      'one half',
+    ],
+    [
+      '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="text/plain">one half</annotation></semantics></math>',
+      '12',
+    ],
+  ])(
+    'reuses the formula fallback when the containing gap changes: %s',
+    async (mathml, expected) => {
+      const { editor } = await renderPassage({ value: '<p>a</p>' });
+      const { schema } = editor;
+      const formula = schema.nodes.math.create({ mathml });
+      const parse = jest.spyOn(DOMParser.prototype, 'parseFromString');
+      try {
+        const gap = schema.nodes.gap.create({ identifier: 'gap_m' }, [formula]);
+        const updated = schema.nodes.gap.create(gap.attrs, [formula, schema.text(' plus x')]);
+        expect(gapAnswerText(gap)).toBe(expected);
+        expect(gapAnswerText(updated)).toBe(expected + ' plus x');
+        expect(parse).toHaveBeenCalledTimes(1);
+      } finally {
+        parse.mockRestore();
+      }
+    },
+  );
+
   describe('after a failed MathLive load', () => {
     const RETRY_WAIT = 10000;
     let now;

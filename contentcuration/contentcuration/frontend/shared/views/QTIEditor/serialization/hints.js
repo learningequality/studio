@@ -30,25 +30,42 @@ export const HINT_CATALOG_ID = 'kolibri-hints';
 /** The support value that marks a card as a hint. Mirrors qti/catalog.py. */
 export const HINT_SUPPORT = 'ext:kolibri-hint';
 
-/**
- * Read the item's hints, in document order.
- *
- * Cards are matched on their support value rather than the catalog they sit in, the same
- * way the publish-side derivation does — a catalog id is a name, the support value is the
- * contract. `id` is generated here for list keys and is not part of the XML.
- *
- * @param {Document} doc - Parsed assessment item document
- * @returns {Array<{ id: string, content: string }>}
- */
-export function parseHints(doc) {
-  const cards = [...doc.querySelectorAll(`qti-card[support="${HINT_SUPPORT}"]`)];
+const isHint = card =>
+  card.localName === 'qti-card' && card.getAttribute('support') === HINT_SUPPORT;
+
+const directHtmlContent = card =>
+  [...card.children].find(child => child.localName === 'qti-html-content');
+
+export function hasForeignHintContent(card, itemNamespace) {
+  if (!isHint(card)) return false;
+  const content = directHtmlContent(card);
+  return (
+    Boolean(content?.hasChildNodes()) &&
+    (card.namespaceURI !== itemNamespace || content.namespaceURI !== itemNamespace)
+  );
+}
+
+export function parseHints(doc, { preview = false } = {}) {
+  const childrenNamed = (parent, name) =>
+    [...parent.children].filter(child => isChildElement(child, name));
+  const cards = [...doc.querySelectorAll(`[support="${HINT_SUPPORT}"]`)].filter(
+    card =>
+      isHint(card) &&
+      (preview ||
+        (card.namespaceURI === doc.documentElement.namespaceURI &&
+          isChildElement(card, 'qti-card') &&
+          card.parentElement.localName === 'qti-catalog' &&
+          !card.closest('math'))),
+  );
 
   return cards.map(card => {
-    const htmlContent = card.querySelector('qti-html-content');
+    const htmlContent =
+      (preview ? directHtmlContent(card) : childrenNamed(card, 'qti-html-content')[0]) ??
+      childrenNamed(card, 'qti-card-entry').flatMap(entry =>
+        childrenNamed(entry, 'qti-html-content'),
+      )[0];
     return {
       id: generateRandomSlug('hint'),
-      // Pretty-printed XML puts the card's indentation inside the element, and the
-      // editor would otherwise open on a stray blank line.
       content: htmlContent ? getContentHTML(htmlContent).trim() : '',
     };
   });
@@ -108,5 +125,5 @@ export function holdsOnlyHints(catalogInfo) {
  * @returns {boolean}
  */
 export function hintHasContent(hint) {
-  return hasRichTextContent(hint.content);
+  return hasRichTextContent(hint.content, { includeHorizontalRules: true });
 }

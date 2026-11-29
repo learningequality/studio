@@ -553,3 +553,41 @@ describe('convertInteraction', () => {
     );
   });
 });
+
+it.each([QuestionType.TEXT_ENTRY, QuestionType.NUMERIC])(
+  'reports a MathML-only distractor removed by conversion to %s',
+  toType => {
+    const fromType = QuestionType.SINGLE_SELECT;
+    const interaction = descriptorFor(fromType).buildXML(
+      {
+        prompt: '<p>Q</p>',
+        choices: [
+          { id: 'a', content: '<p>2</p>', correct: true },
+          { id: 'b', content: '<p><math><mn>3</mn></math></p>', correct: false },
+        ],
+      },
+      fromType,
+    );
+    const result = convertInteraction({ interaction, fromType, toType });
+    expect(result.losses).toContain(ConversionLoss.INCORRECT_ANSWERS_REMOVED);
+    expect(reopen(result.interaction, toType).answers.map(({ value }) => value)).toEqual(['2']);
+  },
+);
+
+it('omits stored MathML from a choice converted to a plain text answer', () => {
+  const fromType = QuestionType.SINGLE_SELECT;
+  const toType = QuestionType.TEXT_ENTRY;
+  const source = descriptorFor(fromType).buildXML(
+    {
+      prompt: '<p>Q</p>',
+      choices: [
+        { id: 'a', content: '<p>A <math><mi>y</mi></math></p>', correct: true },
+        { id: 'b', content: '<p>B</p>', correct: false },
+      ],
+    },
+    fromType,
+  );
+  const { interaction, losses } = convertInteraction({ interaction: source, fromType, toType });
+  expect(reopen(interaction, toType).answers.map(({ value }) => value)).toEqual(['A']);
+  expect(losses).toContain(ConversionLoss.FORMATTING_REMOVED);
+});

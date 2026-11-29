@@ -109,7 +109,7 @@ describe('Mapping', () => {
         <qti-response-declaration identifier="RESPONSE" base-type="string" cardinality="single">
           <qti-mapping default-value="0">
             <qti-map-entry map-key="hello" mapped-value="1" case-sensitive="${off}"/>
-            <qti-map-entry map-key="world" mapped-value="1" case-sensitive="${on}"/>
+            <qti-map-entry map-key="world" mapped-value="1" case-sensitive=" ${on} "/>
           </qti-mapping>
         </qti-response-declaration>
       `);

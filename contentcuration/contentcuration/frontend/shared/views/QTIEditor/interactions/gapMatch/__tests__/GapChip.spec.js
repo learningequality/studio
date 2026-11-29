@@ -35,6 +35,64 @@ describe('GapChip', () => {
     ).toBeInTheDocument();
   });
 
+  it('reveals a formula using its alternative text instead of its tokens', async () => {
+    const math =
+      '<math xmlns="http://www.w3.org/1998/Math/MathML" alttext="one divided by two" dir="rtl"><mfrac><mn>1</mn><mn>2</mn></mfrac></math>';
+    await renderPassage({
+      value: `<p>${gap('gap_m', `<span data-mathml='${math}'></span>`)}</p>`,
+      mode: 'view',
+      showAnswers: true,
+    });
+    const chip = await screen.findByRole('group', {
+      name: gapWithAnswer$({ answer: 'one divided by two', number: 1 }),
+    });
+    const fallback = await screen.findByText('one divided by two');
+    expect(chip).toContainElement(fallback);
+    expect(fallback).toHaveAttribute('dir', 'rtl');
+    expect(chip).not.toHaveTextContent(errorEmptyChoiceContent$());
+  });
+
+  it('announces the MathML answer when a TeX annotation contains only whitespace', async () => {
+    const math =
+      '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>x</mi><mn>2</mn></msup><annotation encoding="application/x-tex">&#160;</annotation></semantics></math>';
+    await renderPassage({
+      value: `<p>${gap('gap_m', `<span data-mathml='${math}'></span>`)}</p>`,
+      mode: 'view',
+      showAnswers: true,
+    });
+    expect(
+      await screen.findByRole('group', {
+        name: gapWithAnswer$({ answer: 'x2', number: 1 }),
+      }),
+    ).toHaveTextContent('x2');
+  });
+
+  it('reveals presentation text when the MathML alternative is blank', async () => {
+    const math =
+      '<math xmlns="http://www.w3.org/1998/Math/MathML" alttext="&#160;"><mi>x</mi></math>';
+    await renderPassage({
+      value: `<p>${gap('gap_m', `<span data-mathml='${math}'></span>`)}</p>`,
+      mode: 'view',
+      showAnswers: true,
+    });
+    const chip = await screen.findByRole('group', {
+      name: gapWithAnswer$({ answer: 'x', number: 1 }),
+    });
+    expect(chip).toHaveTextContent('x');
+    expect(chip).not.toHaveTextContent(errorEmptyChoiceContent$());
+  });
+
+  it('treats whitespace-only TeX as an empty answer', async () => {
+    await renderPassage({
+      value: `<p>${gap('gap_m', '<span data-latex="  "></span>')}</p>`,
+      mode: 'view',
+      showAnswers: true,
+    });
+    expect(await screen.findByRole('group', { name: gapEmpty$({ number: 1 }) })).toHaveTextContent(
+      errorEmptyChoiceContent$(),
+    );
+  });
+
   it('renames a gap as its answer is typed', async () => {
     const { editor } = await renderPassage({ value: PASSAGE });
 
