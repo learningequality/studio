@@ -1,6 +1,8 @@
 import Vue, { set } from 'vue';
+import { Dexie } from 'dexie';
+import cloneDeep from 'lodash/cloneDeep';
+import isEqual from 'lodash/isEqual';
 import { mergeMapItem } from 'shared/vuex/utils';
-import { applyMods } from 'shared/data/applyRemoteChanges';
 
 export function UPDATE_ASSESSMENTITEM(state, assessmentItem) {
   if (!assessmentItem.assessment_id) {
@@ -33,16 +35,35 @@ export function INSERT_ASSESSMENTITEM(state, { item, positions }) {
   set(state.assessmentItemsMap, item.contentnode, items);
 }
 
-export function UPDATE_ASSESSMENTITEM_FROM_INDEXEDDB(state, { id, ...mods }) {
-  const [contentnode, assessment_id] = id || [null, null];
+const KEY = 'contentnode,assessment_id';
+
+export function ADD_ASSESSMENTITEM_FROM_INDEXEDDB(
+  state,
+  { [KEY]: [contentnode, assessment_id], ...assessmentItem },
+) {
+  UPDATE_ASSESSMENTITEM(state, { ...assessmentItem, contentnode, assessment_id });
+}
+
+export function UPDATE_ASSESSMENTITEM_FROM_INDEXEDDB(
+  state,
+  { [KEY]: [contentnode, assessment_id], resultingRow, ...mods },
+) {
   if (
-    id &&
     state.assessmentItemsMap[contentnode] &&
     state.assessmentItemsMap[contentnode][assessment_id]
   ) {
-    set(state.assessmentItemsMap[contentnode], assessment_id, {
-      ...applyMods(state.assessmentItemsMap[contentnode][assessment_id], mods),
-    });
+    const current = state.assessmentItemsMap[contentnode][assessment_id];
+    const patches = Object.keys(mods)
+      .map(key => [key, Dexie.getByKeyPath(resultingRow, key)])
+      .filter(([key, value]) => !isEqual(Dexie.getByKeyPath(current, key), value));
+
+    if (patches.length) {
+      const updated = cloneDeep(current);
+      for (const [key, value] of patches) {
+        Dexie.setByKeyPath(updated, key, value);
+      }
+      set(state.assessmentItemsMap[contentnode], assessment_id, updated);
+    }
   }
 }
 
@@ -50,4 +71,11 @@ export function DELETE_ASSESSMENTITEM(state, assessmentItem) {
   if (state.assessmentItemsMap[assessmentItem.contentnode]) {
     Vue.delete(state.assessmentItemsMap[assessmentItem.contentnode], assessmentItem.assessment_id);
   }
+}
+
+export function DELETE_ASSESSMENTITEM_FROM_INDEXEDDB(
+  state,
+  { [KEY]: [contentnode, assessment_id] },
+) {
+  DELETE_ASSESSMENTITEM(state, { contentnode, assessment_id });
 }
