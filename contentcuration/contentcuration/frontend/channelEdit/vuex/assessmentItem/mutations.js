@@ -21,6 +21,18 @@ export function UPDATE_ASSESSMENTITEM(state, assessmentItem) {
   );
 }
 
+export function INSERT_ASSESSMENTITEM(state, { item, positions }) {
+  const items = { ...state.assessmentItemsMap[item.contentnode] };
+  for (const { assessment_id, order } of positions) {
+    const visible = items[assessment_id];
+    if (visible && visible.order !== order) {
+      items[assessment_id] = { ...visible, order };
+    }
+  }
+  items[item.assessment_id] = { ...items[item.assessment_id], ...item };
+  set(state.assessmentItemsMap, item.contentnode, items);
+}
+
 export function UPDATE_ASSESSMENTITEM_FROM_INDEXEDDB(state, { id, ...mods }) {
   const [contentnode, assessment_id] = id || [null, null];
   if (
