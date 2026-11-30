@@ -49,6 +49,7 @@ const Host = {
         @add-chip="html => chips.push({ id: 'choice_new', content: html })"
         @update-chip="(index, html) => chips.splice(index, 1, { ...chips[index], content: html })"
         @remove-chip="index => chips.splice(index, 1)"
+        @leave="$emit('leave')"
       />
       <ul v-else aria-label="Saved">
         <li v-for="chip in chips" :key="chip.id" v-html="chip.content" />
@@ -60,6 +61,7 @@ const Host = {
     addMode: { type: String, default: 'button' },
     initialChips: { type: Array, default: () => CHIPS },
   },
+  emits: ['leave'],
   data() {
     return { chips: [...this.initialChips], labels: LABELS, shown: true };
   },
@@ -239,6 +241,24 @@ describe('EditableChipList with the real TipTapEditor', () => {
       expect(openEditor()).toBeNull();
       expect(chipTexts()).toEqual(['Antonio', 'Prospero']);
     });
+  });
+
+  it("does not report leaving while focus is in an open chip's toolbar menu", async () => {
+    const user = userEvent.setup();
+    const { emitted } = render(Host, { routes: new VueRouter() });
+    await writeIn(user, editButton(2));
+    const formatButton = within(openEditor()).getByRole('button', {
+      name: textFormatOptionsWithCurrent$({ format: formatNormal$() }),
+    });
+    await user.click(formatButton);
+    await waitFor(() => expect(formatButton).toHaveAttribute('aria-expanded', 'true'));
+
+    // The menu renders its items in an overlay outside the list, which jsdom leaves empty;
+    // a button outside the list stands in for them.
+    button('Close question').focus();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    expect(emitted().leave).toBeUndefined();
   });
 
   it('adds a region-mode draft on save without opening another', async () => {

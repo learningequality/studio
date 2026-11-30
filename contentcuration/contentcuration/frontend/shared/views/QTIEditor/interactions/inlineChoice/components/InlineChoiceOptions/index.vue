@@ -84,16 +84,11 @@
                     </div>
                   </DraggableHandle>
 
-                  <!-- An invalid option shows the error icon in place of its selection control -->
+                  <!-- An invalid option shows the error icon after its selection control, which
+                     stays: the author may be clicking it, or have tabbed onto it, as their
+                     leaving reveals the error -->
                   <div class="option-selection">
-                    <KIcon
-                      v-if="hasError(option.id)"
-                      icon="error"
-                      class="option-error-icon"
-                      :color="$themeTokens.error"
-                    />
                     <KRadioButton
-                      v-else
                       class="margin-0"
                       :currentValue="dropdown.correctId || ''"
                       :buttonValue="option.id"
@@ -102,6 +97,12 @@
                       :style="{ width: 'auto' }"
                       :color="$themePalette.green.v_600"
                       @change="$emit('update', { correctId: option.id })"
+                    />
+                    <KIcon
+                      v-if="hasError(option.id)"
+                      icon="error"
+                      class="option-error-icon"
+                      :color="$themeTokens.error"
                     />
                   </div>
 
@@ -118,6 +119,7 @@
                       })
                     "
                     dir="auto"
+                    @blur="$emit('leave-option', option.id)"
                     @beforeinput="onBeforeInput"
                     @input="setOptionText(option.id, $event.target.value)"
                   >
@@ -228,7 +230,8 @@
         count: RECOMMENDED_MAX_OPTIONS,
       });
       const panelMessages = computed(() => {
-        const shown = dropdownProblems(props.dropdown).map(text => ({ text, warning: false }));
+        const problems = props.showsProblems ? dropdownProblems(props.dropdown) : [];
+        const shown = problems.map(text => ({ text, warning: false }));
         if (props.dropdown.options.length > RECOMMENDED_MAX_OPTIONS) {
           shown.push({ text: tooManyOptionsWarning, warning: true });
         }
@@ -342,6 +345,7 @@
       async function addOption() {
         const option = { id: generateRandomSlug('choice'), text: '' };
         addedOptionId = option.id;
+        emit('add-option', option.id);
         emit('update', { options: [...props.dropdown.options, option] });
         await nextTick();
         addedOptionId = null;
@@ -451,14 +455,19 @@
         type: Boolean,
         default: true,
       },
-      /** The question's validation errors */
+      /** The question's validation errors it may show yet */
       errors: {
         type: Array,
         default: () => [],
       },
+      /** Whether the dropdown's own problems may show yet: an added one's wait for it to close */
+      showsProblems: {
+        type: Boolean,
+        default: true,
+      },
     },
 
-    emits: ['update', 'undo', 'redo', 'close'],
+    emits: ['update', 'undo', 'redo', 'close', 'add-option', 'leave-option'],
   };
 
 </script>
@@ -524,6 +533,7 @@
   .option-selection {
     display: flex;
     flex-shrink: 0;
+    gap: 4px;
     align-items: center;
     line-height: 0;
   }

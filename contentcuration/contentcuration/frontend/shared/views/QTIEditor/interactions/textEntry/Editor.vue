@@ -36,6 +36,7 @@
           class="editor"
           @update="setPrompt"
           @minimize="closePrompt"
+          @blur="touch('prompt')"
         />
       </ClickableRegion>
     </div>
@@ -102,6 +103,7 @@
                     focusedAnswerId = null;
                     showStoredAnswerValue(answer.id);
                     runValidation();
+                    touch('answers', answer.id);
                   "
                 >
                 <span
@@ -192,6 +194,8 @@
   import { QuestionType, ValidationError } from '../../constants';
   import { useTextEntryInteraction } from '../../composables/useTextEntryInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
+  import { defaultErrorSubject } from '../../utils/errorSubject';
   import { formatLocaleNumber } from '../../utils/localeNumbers';
   import { textEntryInteractionDescriptor } from './Descriptor';
   import ValidationMessage from 'shared/views/QTIEditor/components/ValidationMessage';
@@ -277,18 +281,22 @@
         }
       }
 
+      const { shownErrors, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: defaultErrorSubject,
+      });
+
       // Error sets
       const questionHasError = computed(() =>
-        errors.value.some(e => e.code === ValidationError.PROMPT_REQUIRED),
+        shownErrors.value.some(e => e.code === ValidationError.PROMPT_REQUIRED),
       );
 
       const noCorrectAnswerError = computed(() =>
-        errors.value.some(e => e.code === ValidationError.NO_CORRECT_ANSWER),
+        shownErrors.value.some(e => e.code === ValidationError.NO_CORRECT_ANSWER),
       );
 
       const invalidAnswerMap = computed(() => {
         const map = new Map();
-        for (const e of errors.value) {
+        for (const e of shownErrors.value) {
           if (
             e.code === ValidationError.INVALID_NUMERIC_VALUE ||
             e.code === ValidationError.EMPTY_ANSWER_CONTENT ||
@@ -326,6 +334,7 @@
 
       async function onAddAnswer() {
         const newId = addAnswer();
+        markAdded('answers', newId);
         await nextTick();
         const input = answerInputRefs.value[newId];
         if (input) input.focus();
@@ -391,6 +400,7 @@
         questionHasError,
         noCorrectAnswerError,
         answerHasError,
+        touch,
         runValidation,
         handlePromptClick,
         closePrompt,

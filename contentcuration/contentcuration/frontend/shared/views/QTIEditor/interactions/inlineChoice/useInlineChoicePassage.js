@@ -92,18 +92,24 @@ function removedChips(prevDoc, doc) {
  * @param {object} [options]
  * @param {string[] | import('vue').Ref<string[]>} [options.errorResponseIdentifiers] - The
  * response identifiers of the dropdowns with validation errors.
+ * @param {(responseIdentifier: string) => boolean} [options.showsProblems] - Whether a
+ *   dropdown's problems are revealed, so its chip may name them.
  * @param {boolean | import('vue').Ref<boolean>} [options.showAnswers] - Whether a read-only
  * passage shows each correct answer.
  * @param {?string} [options.describedBy] - The id of the passage's helper text, which
  * describes the editor.
  * @param {(html: string) => void} [options.onChange] - Receives the passage's HTML, as above.
+ * @param {(responseIdentifier: string) => void} [options.onDropdownInserted] - Receives each
+ *   dropdown the author inserts.
  * @returns {InlineChoicePassageObject} What the passage's editor and options panel use.
  */
 export function useInlineChoicePassage({
   errorResponseIdentifiers = [],
+  showsProblems = () => true,
   showAnswers = true,
   describedBy = null,
   onChange = () => {},
+  onDropdownInserted = () => {},
 } = {}) {
   const openResponseIdentifier = ref(null);
   // `setEditable` emits `update`; `editor.isEditable` itself is not reactive.
@@ -168,14 +174,21 @@ export function useInlineChoicePassage({
     if (state.doc.eq(prevState.doc)) {
       const crossed = crossedChip(prevState, state);
       if (!crossed) return null;
-      const hasErrors = isInError(crossed.attrs.responseIdentifier);
-      return describeChip(crossed.attrs, { hasErrors }).accessibleName;
+      const { responseIdentifier } = crossed.attrs;
+      return describeChip(crossed.attrs, {
+        hasErrors: isInError(responseIdentifier),
+        showsProblems: showsProblems(responseIdentifier),
+      }).accessibleName;
     }
     const removed = removedChips(prevState.doc, state.doc);
     if (removed.length > 1)
       return qtiEditorStrings.answerDropdownsRemoved$({ count: removed.length });
     if (!removed.length) return null;
-    const { label } = describeChip(removed[0].attrs);
+    const [{ attrs }] = removed;
+    const { label } = describeChip(attrs, {
+      hasErrors: isInError(attrs.responseIdentifier),
+      showsProblems: showsProblems(attrs.responseIdentifier),
+    });
     return qtiEditorStrings.answerDropdownRemoved$({ label });
   }
 
@@ -204,6 +217,7 @@ export function useInlineChoicePassage({
     stepHistory,
     isEditable: readonly(isEditable),
     errorResponseIdentifiers: computed(() => unref(errorResponseIdentifiers)),
+    showsProblems,
     showAnswers: computed(() => unref(showAnswers)),
   });
 
@@ -248,7 +262,9 @@ export function useInlineChoicePassage({
       let chain = editor.chain().focus(selection.hasCursor ? undefined : 'end');
       if (paragraph) chain = chain.setTextSelection(paragraph);
       chain.insertInlineChoice(responseIdentifier).run();
+      // Once open, so the dropdown is in the synced passage.
       openDropdown(responseIdentifier);
+      onDropdownInserted(responseIdentifier);
     },
   };
 

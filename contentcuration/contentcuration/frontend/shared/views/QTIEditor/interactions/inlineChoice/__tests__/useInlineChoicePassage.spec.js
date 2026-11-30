@@ -235,6 +235,48 @@ describe('useInlineChoicePassage announcements', () => {
     ]);
   });
 
+  // Its blank correct option leaves it one option short.
+  const SHORT_CHIP = `<p>a${chip('r1', [['c1', '']], 'c1')}b</p>`;
+  const unrevealed = { showsProblems: () => false };
+
+  it('names a chip by its placeholder while none of its messages shows', async () => {
+    const { editor } = await renderAnnouncerAt(SHORT_CHIP, 2, 2, unrevealed);
+    editor.commands.setTextSelection(3);
+    expect(announced()).toEqual([
+      qtiEditorStrings.answerDropdownNoCorrect$({
+        label: qtiEditorStrings.errorNoCorrectAnswer$(),
+        count: 0,
+      }),
+    ]);
+  });
+
+  it("names a chip by its option's message once only that shows", async () => {
+    const { editor } = await renderAnnouncerAt(SHORT_CHIP, 2, 2, {
+      ...unrevealed,
+      errorResponseIdentifiers: ['r1'],
+    });
+    editor.commands.setTextSelection(3);
+    expect(announced()).toEqual([
+      qtiEditorStrings.answerDropdownNoCorrectNeedsAttention$({
+        label: qtiEditorStrings.errorEmptyChoiceContent$(),
+        count: 0,
+      }),
+    ]);
+  });
+
+  it.each([
+    ['none of its messages shows', {}, qtiEditorStrings.errorNoCorrectAnswer$()],
+    [
+      "only its option's message shows",
+      { errorResponseIdentifiers: ['r1'] },
+      qtiEditorStrings.errorEmptyChoiceContent$(),
+    ],
+  ])('says which chip Backspace removed by what it showed while %s', async (_, state, label) => {
+    const { editor } = await renderAnnouncerAt(SHORT_CHIP, 3, 3, { ...unrevealed, ...state });
+    press(editor, 'Backspace', 8);
+    expect(announced()).toEqual([qtiEditorStrings.answerDropdownRemoved$({ label })]);
+  });
+
   it('says nothing about a caret move across text', async () => {
     const { editor } = await renderAnnouncerAt(TWO_CHIPS, 1);
     editor.commands.setTextSelection(2);

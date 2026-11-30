@@ -38,11 +38,13 @@ export function dropdownProblems(dropdown) {
  * @param {object} [state]
  * @param {boolean} [state.hasErrors] - Whether the dropdown has validation errors
  * @param {boolean} [state.isConcealed] - Whether a preview hides the answers
+ * @param {boolean} [state.showsProblems] - Whether the dropdown's problems are revealed, as its
+ *   options panel shows them
  * @returns {{ label: string, optionCount: number, hasAnswer: boolean, accessibleName: string }}
  */
 export function describeChip(
   { options, correctId },
-  { hasErrors = false, isConcealed = false } = {},
+  { hasErrors = false, isConcealed = false, showsProblems = true } = {},
 ) {
   const {
     answerDropdownWithCorrect$,
@@ -53,6 +55,7 @@ export function describeChip(
     answerDropdownHiddenNeedsAttention$,
     chooseAnswer$,
     errorEmptyChoiceContent$,
+    errorNoCorrectAnswer$,
   } = qtiEditorStrings;
 
   const optionCount = options.filter(option => option.text.trim()).length;
@@ -70,9 +73,15 @@ export function describeChip(
 
   // A chip shows its answer while it has one, its error icon saying whether it needs work.
   // Without one, it says what its options panel says is missing.
-  const [problem] = dropdownProblems({ options, correctId });
+  const [code] = dropdownErrors({ options, correctId });
+  const shownCode = showsProblems || code === ValidationError.NO_CORRECT_ANSWER ? code : null;
   let label = correctText;
-  if (!hasAnswer) label = problem ?? errorEmptyChoiceContent$();
+  if (!hasAnswer) {
+    if (shownCode) label = problemMessages[shownCode]();
+    // A new chip's placeholder, which it keeps until any of its messages shows.
+    else if (!showsProblems && !hasErrors) label = errorNoCorrectAnswer$();
+    else label = errorEmptyChoiceContent$();
+  }
   // Starts with the visible label, so voice control finds the chip by what it shows.
   let name;
   if (hasAnswer) {

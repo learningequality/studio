@@ -377,6 +377,63 @@ describe('EditableChipList', () => {
     });
   });
 
+  describe('leaving', () => {
+    let outside;
+    afterEach(() => outside.remove());
+
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+    const renderWithOutside = () => {
+      const result = renderList();
+      outside = document.createElement('button');
+      outside.textContent = 'Outside';
+      document.body.appendChild(outside);
+      return { ...result, outside };
+    };
+
+    it('reports focus moving out of the list', async () => {
+      const { emitted, outside } = renderWithOutside();
+      button(editDistractorLabel$({ number: 1 })).focus();
+
+      outside.focus();
+      await nextFrame();
+
+      expect(emitted().leave).toHaveLength(1);
+    });
+
+    it('does not report focus moving within the list', async () => {
+      const { emitted } = renderWithOutside();
+      button(editDistractorLabel$({ number: 1 })).focus();
+
+      button(editDistractorLabel$({ number: 2 })).focus();
+      await nextFrame();
+
+      expect(emitted().leave).toBeUndefined();
+    });
+
+    it('does not report focus that goes nowhere after moving within the list', async () => {
+      const { emitted } = renderWithOutside();
+      button(editDistractorLabel$({ number: 1 })).focus();
+
+      // As when a tap closes a chip editor's dialog, which takes its focused button with it.
+      button(editDistractorLabel$({ number: 2 })).focus();
+      button(editDistractorLabel$({ number: 2 })).blur();
+      await nextFrame();
+
+      expect(emitted().leave).toBeUndefined();
+    });
+
+    it('does not report focus that goes nowhere, which may come back', async () => {
+      const { emitted } = renderWithOutside();
+      button(editDistractorLabel$({ number: 1 })).focus();
+
+      button(editDistractorLabel$({ number: 1 })).blur();
+      await nextFrame();
+
+      expect(emitted().leave).toBeUndefined();
+    });
+  });
+
   describe('region mode', () => {
     const region = () => button(addDistractorBtn$());
     const queryRegion = () => queryButton(addDistractorBtn$());
