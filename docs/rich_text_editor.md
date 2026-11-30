@@ -56,6 +56,15 @@ A component that renders `TipTapEditor` can add behaviour without editing the ed
 - Emitted once, with the tiptap `Editor`, after its `create` event; commands are safe from then on.
 - Subscribe with `editor.on(…)`; unsubscribe with `editor.off(…)` on unmount.
 
+### `@blur` event
+- Emitted when the author leaves the editor: focus leaves it (content, toolbars, modals and open popups) in edit mode, or it minimizes.
+- Focus that goes into one of its menus and does not come back counts as leaving on the next click outside, or when the editor leaves edit mode.
+- Focus that goes nowhere, as when one of its modals closes, counts as leaving only if it has not come back a frame later.
+- A switch to another tab or window also emits it. `document.hasFocus()` is false then, which tells the two apart.
+- Once per visit: a click outside that also minimizes emits it once. It is emitted again after focus comes back.
+- After the `update`, so a listener reads the content the author left.
+- A blur caused by a press waits for the press to end, as the `update` does, so a re-render cannot move the pressed target before the click.
+
 ### `insertActions` prop
 Descriptors for buttons in the insert group. They appear on all three toolbars (desktop, `MobileTopBar` menu, `MobileFormattingBar`).
 

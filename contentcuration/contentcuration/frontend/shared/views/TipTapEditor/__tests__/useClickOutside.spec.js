@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/vue';
+import { fireEvent, render, screen } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { defineComponent, nextTick, ref } from 'vue';
 import VueRouter from 'vue-router';
@@ -6,28 +6,36 @@ import { useClickOutside } from '../TipTapEditor/composables/useClickOutside';
 
 /**
  * Stands in for the editor: `isFocused` plays the editor content's focus, which the
- * tests move by hand, and the menu trigger marks itself open the way KDropdownMenu does. The
+ * tests move by hand, and `hasFocusWithin` follows real focus in the container, as the
+ * editor's does. The menu trigger marks itself open the way KDropdownMenu does. The
  * dialog trigger stands in for content, such as a node view, whose popup renders outside.
  */
 function renderHarness({ editing = true, isInsideBoundary } = {}) {
   const isFocused = ref(false);
   const syncContent = jest.fn();
   const close = jest.fn();
+  const leave = jest.fn();
   const { updateProps, unmount } = render(
     defineComponent({
       setup(props) {
         const container = ref(null);
+        const hasFocusWithin = ref(false);
         useClickOutside({
           container,
           isFocused,
+          hasFocusWithin,
           isEditing: () => props.editing,
           isInsideBoundary,
           syncContent,
           close,
+          leave,
         });
+        const handleFocusout = event => {
+          hasFocusWithin.value = container.value.contains(event.relatedTarget);
+        };
         // Used by the string template below, which the lint rule cannot read.
         // eslint-disable-next-line vue/no-unused-properties
-        return { container };
+        return { container, hasFocusWithin, handleFocusout };
       },
       props: {
         editing: { type: Boolean, default: true },
@@ -37,7 +45,7 @@ function renderHarness({ editing = true, isInsideBoundary } = {}) {
         dialogOpen: { type: Boolean, default: false },
       },
       template: `<div>
-        <div ref="container">
+        <div ref="container" @focusin="hasFocusWithin = true" @focusout="handleFocusout">
           <button>Inside</button>
           <button aria-haspopup="menu" :aria-expanded="String(menuOpen)">Menu</button>
           <p><button aria-haspopup="dialog" :aria-expanded="String(dialogOpen)">Chip</button></p>
@@ -56,7 +64,7 @@ function renderHarness({ editing = true, isInsideBoundary } = {}) {
     isFocused.value = false;
     await nextTick();
   };
-  return { updateProps, unmount, syncContent, close, blur };
+  return { updateProps, unmount, isFocused, syncContent, close, leave, blur };
 }
 
 const button = name => screen.getByRole('button', { name });
@@ -197,6 +205,34 @@ describe('useClickOutside', () => {
       expect(syncContent).not.toHaveBeenCalled();
     });
 
+    // A tap may send no click (iOS on plain text), so its press ends at its pointerup, and a
+    // blur after it syncs at once.
+    it("syncs the blur that follows a tap's pointerup at once", async () => {
+      const { syncContent, blur } = renderHarness();
+      // This jsdom has no PointerEvent to carry a pointerType.
+      const touch = type =>
+        Object.assign(new Event(type, { bubbles: true }), { pointerType: 'touch' });
+      document.dispatchEvent(touch('pointerdown'));
+      document.dispatchEvent(touch('pointerup'));
+      await new Promise(resolve => setTimeout(resolve));
+
+      await blur();
+
+      expect(syncContent).toHaveBeenCalledTimes(1);
+    });
+
+    it('syncs a held blur when the press opens a context menu', async () => {
+      const user = userEvent.setup();
+      const { syncContent, blur } = renderHarness();
+      await user.pointer({ keys: '[MouseLeft>]', target: button('Inside') });
+      await blur();
+
+      await fireEvent.contextMenu(button('Inside'));
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(syncContent).toHaveBeenCalledTimes(1);
+    });
+
     it('syncs a held blur after a press that ends without a click', async () => {
       const user = userEvent.setup();
       const { syncContent, blur } = renderHarness();
@@ -246,6 +282,177 @@ describe('useClickOutside', () => {
       await blur();
 
       expect(syncContent).toHaveBeenCalledTimes(1);
+    });
+  });
+  describe('reporting that focus left', () => {
+    const focusInside = async () => {
+      button('Inside').focus();
+      await nextTick();
+    };
+
+    it('reports when focus moves out of the editor', async () => {
+      const { leave } = renderHarness();
+      await focusInside();
+
+      button('Outside').focus();
+      await nextTick();
+
+      expect(leave).toHaveBeenCalledTimes(1);
+    });
+
+    describe('when focus goes nowhere', () => {
+      const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+      it('does not report it when focus comes back within a frame', async () => {
+        const { leave } = renderHarness();
+        await focusInside();
+
+        // As when a modal closes: its focused button goes, and the content takes focus a
+        // frame later.
+        button('Inside').blur();
+        await nextTick();
+        await focusInside();
+        await nextFrame();
+
+        expect(leave).not.toHaveBeenCalled();
+      });
+
+      it('reports it once focus is still out a frame later', async () => {
+        const { leave } = renderHarness();
+        await focusInside();
+
+        button('Inside').blur();
+        await nextTick();
+        expect(leave).not.toHaveBeenCalled();
+        await nextFrame();
+
+        expect(leave).toHaveBeenCalledTimes(1);
+      });
+
+      it('reports it when the editor stops editing before that frame', async () => {
+        const { leave, updateProps } = renderHarness();
+        await focusInside();
+        button('Inside').blur();
+        await nextTick();
+
+        await updateProps({ editing: false });
+
+        expect(leave).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('reports after the sync of the blur that moved focus out', async () => {
+      const { leave, syncContent, isFocused } = renderHarness();
+      isFocused.value = true;
+      await focusInside();
+
+      isFocused.value = false;
+      button('Outside').focus();
+      await nextTick();
+
+      expect(syncContent).toHaveBeenCalledTimes(1);
+      expect(syncContent.mock.invocationCallOrder[0]).toBeLessThan(
+        leave.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('does not report focus moving within the editor', async () => {
+      const { leave } = renderHarness();
+      await focusInside();
+
+      button('Menu').focus();
+      await nextTick();
+
+      expect(leave).not.toHaveBeenCalled();
+    });
+
+    it('does not report focus moving into one of its open menus', async () => {
+      const { leave, updateProps } = renderHarness();
+      await focusInside();
+      await updateProps({ menuOpen: true });
+
+      // The menu renders outside the editor.
+      button('Outside').focus();
+      await nextTick();
+
+      expect(leave).not.toHaveBeenCalled();
+    });
+
+    describe('when focus went into one of its menus', () => {
+      // The menu renders outside the editor, and closes without moving focus back.
+      const leaveIntoMenu = async updateProps => {
+        await focusInside();
+        await updateProps({ menuOpen: true });
+        button('Outside').focus();
+        await nextTick();
+        await updateProps({ menuOpen: false });
+      };
+
+      it('reports once it leaves edit mode with focus still out', async () => {
+        const { leave, updateProps } = renderHarness();
+        await leaveIntoMenu(updateProps);
+
+        await updateProps({ editing: false });
+
+        expect(leave).toHaveBeenCalledTimes(1);
+      });
+
+      it('reports on a click outside once the menu has closed', async () => {
+        const user = userEvent.setup();
+        const { leave, updateProps } = renderHarness();
+        await leaveIntoMenu(updateProps);
+
+        await user.click(button('Outside'));
+
+        expect(leave).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not report once focus has come back', async () => {
+        const { leave, updateProps } = renderHarness();
+        await leaveIntoMenu(updateProps);
+        await focusInside();
+
+        await updateProps({ editing: false });
+
+        expect(leave).not.toHaveBeenCalled();
+      });
+    });
+
+    it('does not report while not open for editing', async () => {
+      const { leave } = renderHarness({ editing: false });
+      await focusInside();
+
+      button('Outside').focus();
+      await nextTick();
+
+      expect(leave).not.toHaveBeenCalled();
+    });
+
+    it('holds the report of a press until its click, after the click closes', async () => {
+      const user = userEvent.setup();
+      const { leave, close } = renderHarness();
+      await focusInside();
+
+      await user.pointer({ keys: '[MouseLeft>]', target: button('Outside') });
+      expect(button('Outside')).toHaveFocus();
+      expect(leave).not.toHaveBeenCalled();
+
+      await user.pointer({ keys: '[/MouseLeft]', target: button('Outside') });
+
+      expect(leave).toHaveBeenCalledTimes(1);
+      expect(close.mock.invocationCallOrder[0]).toBeLessThan(leave.mock.invocationCallOrder[0]);
+    });
+
+    it('reports a held leave after a press that ends without a click', async () => {
+      const user = userEvent.setup();
+      const { leave } = renderHarness();
+      await focusInside();
+      await user.pointer({ keys: '[MouseLeft>]', target: button('Outside') });
+
+      document.dispatchEvent(new Event('pointercancel'));
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(leave).toHaveBeenCalledTimes(1);
     });
   });
 });
