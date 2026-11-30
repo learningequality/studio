@@ -133,7 +133,9 @@
       onRootClickCapture(event) {
         const button = event.target && event.target.closest ? event.target.closest('button') : null;
         const { clearAllAction$ } = communityChannelsStrings;
-        this.pendingClearAll = Boolean(button && button.getAttribute('aria-label') === clearAllAction$());
+        this.pendingClearAll = Boolean(
+          button && button.getAttribute('aria-label') === clearAllAction$(),
+        );
       },
       /**
        * Applies the difference between the current and the new selection, so
