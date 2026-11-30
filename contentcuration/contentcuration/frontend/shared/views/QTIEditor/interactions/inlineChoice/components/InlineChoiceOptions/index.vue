@@ -118,6 +118,7 @@
                       })
                     "
                     dir="auto"
+                    @blur="$emit('leave-option', option.id)"
                     @beforeinput="onBeforeInput"
                     @input="setOptionText(option.id, $event.target.value)"
                   >
@@ -228,7 +229,8 @@
         count: RECOMMENDED_MAX_OPTIONS,
       });
       const panelMessages = computed(() => {
-        const shown = dropdownProblems(props.dropdown).map(text => ({ text, warning: false }));
+        const problems = props.showsProblems ? dropdownProblems(props.dropdown) : [];
+        const shown = problems.map(text => ({ text, warning: false }));
         if (props.dropdown.options.length > RECOMMENDED_MAX_OPTIONS) {
           shown.push({ text: tooManyOptionsWarning, warning: true });
         }
@@ -342,6 +344,7 @@
       async function addOption() {
         const option = { id: generateRandomSlug('choice'), text: '' };
         addedOptionId = option.id;
+        emit('add-option', option.id);
         emit('update', { options: [...props.dropdown.options, option] });
         await nextTick();
         addedOptionId = null;
@@ -451,14 +454,19 @@
         type: Boolean,
         default: true,
       },
-      /** The question's validation errors */
+      /** The question's validation errors it may show yet */
       errors: {
         type: Array,
         default: () => [],
       },
+      /** Whether the dropdown's own problems may show yet: an added one's wait for it to close */
+      showsProblems: {
+        type: Boolean,
+        default: true,
+      },
     },
 
-    emits: ['update', 'undo', 'redo', 'close'],
+    emits: ['update', 'undo', 'redo', 'close', 'add-option', 'leave-option'],
   };
 
 </script>

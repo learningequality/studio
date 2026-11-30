@@ -98,10 +98,11 @@
           )?.label ?? '',
       );
 
-      function changeType(newType, interaction) {
+      function changeType({ type, interaction, carriesContent }) {
         emit('update:interaction', interaction);
-        questionType.value = newType;
-        emit('update:questionType', newType);
+        questionType.value = type;
+        emit('update:questionType', type);
+        emit('convert', { carriesContent });
       }
 
       const typeSelector = ref(null);
@@ -109,26 +110,27 @@
       const onUpdateQuestionType = newType => {
         // The selector also reports the type it shows when that changes back, as on cancel.
         if (newType === shownQuestionType.value) return;
-        const { interaction, losses } = convertInteraction({
+        const { interaction, losses, carriesContent } = convertInteraction({
           interaction: props.interaction,
           fromType: questionType.value,
           toType: newType,
           language: props.language,
         });
+        const change = { type: newType, interaction, losses, carriesContent };
         if (!losses.length) {
-          changeType(newType, interaction);
+          changeType(change);
           return;
         }
         // The modal returns focus to what had it when it opened, so that must be the select
         // the author picked the type with, not the option they picked, gone with the dropdown.
         typeSelector.value?.focus();
-        pendingChange.value = { type: newType, interaction, losses };
+        pendingChange.value = change;
       };
 
       function confirmTypeChange() {
-        const { type, interaction } = pendingChange.value;
+        const change = pendingChange.value;
         pendingChange.value = null;
-        changeType(type, interaction);
+        changeType(change);
       }
 
       function cancelTypeChange() {
@@ -214,7 +216,7 @@
       },
     },
 
-    emits: ['update:questionType', 'update:interaction', 'update:errors'],
+    emits: ['update:questionType', 'update:interaction', 'update:errors', 'convert'],
   };
 
 </script>
