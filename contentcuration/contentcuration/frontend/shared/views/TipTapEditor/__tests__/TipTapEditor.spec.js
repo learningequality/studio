@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
@@ -124,6 +124,19 @@ describe('TipTapEditor — minimizing from the toolbar', () => {
     expect(update.mock.invocationCallOrder.at(-1)).toBeLessThan(
       onMinimize.mock.invocationCallOrder[0],
     );
+  });
+
+  it('emits blur, after the content written before: minimizing leaves it', async () => {
+    const user = userEvent.setup();
+    const update = jest.fn();
+    const blur = jest.fn();
+    const editor = await renderEditor({ update, blur });
+    editor.commands.setContent('<p>after</p>');
+
+    await minimize(user);
+
+    expect(blur).toHaveBeenCalledTimes(1);
+    expect(update.mock.invocationCallOrder.at(-1)).toBeLessThan(blur.mock.invocationCallOrder[0]);
   });
 });
 
@@ -335,6 +348,102 @@ describe('TipTapEditor — closing on a click outside', () => {
     await user.click(screen.getByRole('button', { name: 'Open' }));
 
     expect(minimize).not.toHaveBeenCalled();
+  });
+});
+
+describe('TipTapEditor — reporting that the author left it', () => {
+  const renderBeside = async listeners => {
+    const ready = jest.fn();
+    render(
+      {
+        components: { TipTapEditor },
+        template: `<div>
+          <TipTapEditor value="<p>before</p>" mode="edit" format="html" v-on="$listeners" />
+          <button>Outside</button>
+        </div>`,
+      },
+      { listeners: { ...listeners, ready }, routes: new VueRouter() },
+    );
+    await waitFor(() => expect(ready).toHaveBeenCalled());
+    await nextTick();
+    const editor = ready.mock.calls[0][0];
+    editor.view.dom.focus();
+    await nextTick();
+    // Settles the DOM selection focus left, whose late selectionchange would otherwise
+    // measure it with layout APIs jsdom lacks.
+    editor.commands.setContent('<p>before</p>');
+    return editor;
+  };
+
+  const outsideButton = () => screen.getByRole('button', { name: 'Outside' });
+
+  it('emits blur when focus leaves it, after the content written before', async () => {
+    const update = jest.fn();
+    const blur = jest.fn();
+    const editor = await renderBeside({ update, blur });
+    editor.commands.setContent('<p>after</p>');
+
+    outsideButton().focus();
+    await nextTick();
+
+    expect(blur).toHaveBeenCalledTimes(1);
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(blur.mock.invocationCallOrder[0]);
+  });
+
+  it('does not emit blur when focus moves to its toolbar', async () => {
+    const blur = jest.fn();
+    const editor = await renderBeside({ blur });
+    const toolbarButton = within(editor.view.dom.closest('.editor-container')).getAllByRole(
+      'button',
+    )[0];
+
+    toolbarButton.focus();
+    await nextTick();
+
+    expect(blur).not.toHaveBeenCalled();
+  });
+
+  it('emits blur once when a click outside both moves focus out and minimizes it', async () => {
+    const user = userEvent.setup();
+    const blur = jest.fn();
+    const minimize = jest.fn();
+    await renderBeside({ blur, minimize });
+
+    await user.click(outsideButton());
+
+    expect(minimize).toHaveBeenCalledTimes(1);
+    expect(blur).toHaveBeenCalledTimes(1);
+  });
+
+  it('emits blur again once focus has come back into it', async () => {
+    const blur = jest.fn();
+    const editor = await renderBeside({ blur });
+    outsideButton().focus();
+    await nextTick();
+
+    editor.view.dom.focus();
+    await nextTick();
+    outsideButton().focus();
+    await nextTick();
+
+    expect(blur).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds back blur during a press until the press is released', async () => {
+    // Emitted at mousedown, a parent's re-render can move the pressed target out from
+    // under the pointer before the click lands.
+    const user = userEvent.setup();
+    const blur = jest.fn();
+    await renderBeside({ blur });
+
+    await user.pointer({ keys: '[MouseLeft>]', target: outsideButton() });
+    await nextTick();
+    expect(outsideButton()).toHaveFocus();
+    expect(blur).not.toHaveBeenCalled();
+
+    await user.pointer({ keys: '[/MouseLeft]', target: outsideButton() });
+
+    expect(blur).toHaveBeenCalledTimes(1);
   });
 });
 

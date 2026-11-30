@@ -25,8 +25,8 @@ export function useFocusTrap(rootElRef) {
     const lastElement = focusableElements[focusableElements.length - 1];
 
     if (event.shiftKey) {
-      // When Shift+Tab is pressed on the first element, loop to the last
-      if (document.activeElement === firstElement) {
+      // When Shift+Tab is pressed on the first element or the root, loop to the last
+      if ([firstElement, rootElRef.value].includes(document.activeElement)) {
         event.preventDefault();
         lastElement.focus();
       }

@@ -6,6 +6,8 @@
     role="dialog"
     aria-labelledby="modal-title"
     aria-describedby="modal-description"
+    tabindex="-1"
+    :data-popup-open="showErrorModal ? '' : null"
   >
     <input
       ref="fileInput"
@@ -154,7 +156,16 @@
 
 <script>
 
-  import { defineComponent, ref, computed, onMounted, inject, getCurrentInstance } from 'vue';
+  import {
+    defineComponent,
+    ref,
+    computed,
+    onMounted,
+    inject,
+    getCurrentInstance,
+    nextTick,
+    watch,
+  } from 'vue';
   import { useFocusTrap } from '../../composables/useFocusTrap';
   import { getTipTapEditorStrings } from '../../TipTapEditorStrings';
   import ImageDropZone from './ImageDropZone.vue';
@@ -281,6 +292,17 @@
         });
 
       useFocusTrap(modalRoot);
+
+      // Each step replaces the controls, and so the one with focus, such as "Select file" as
+      // the upload starts. Focus stays in the dialog, so keyboard users keep their place and
+      // the editor is not left. It also comes back once the upload error closes.
+      watch([modalState, showErrorModal], async () => {
+        await nextTick();
+        const root = modalRoot.value;
+        if (!showErrorModal.value && root && !root.contains(document.activeElement)) {
+          root.focus();
+        }
+      });
 
       return {
         modalRoot,

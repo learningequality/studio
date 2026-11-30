@@ -56,6 +56,15 @@ A component that renders `TipTapEditor` can add behaviour without editing the ed
 - Emitted once, with the tiptap `Editor`, after its `create` event; commands are safe from then on.
 - Subscribe with `editor.on(…)`; unsubscribe with `editor.off(…)` on unmount.
 
+### `@blur` event
+- Emitted when the author leaves the editor: focus leaves it (content, toolbars, modals and open popups) in edit mode, or it minimizes.
+- Focus that goes into one of its menus and does not come back counts as leaving on a click outside that puts focus on a control there, even the click that dismisses the menu, or when the editor leaves edit mode.
+- Focus that goes nowhere, as when one of its modals closes, counts as leaving only if a frame later it has not come back and no popup has opened.
+- A switch to another tab or window also emits it. `document.hasFocus()` is false then, which tells the two apart.
+- Once per visit: a click outside that also minimizes emits it once. It is emitted again after focus comes back.
+- After the `update`, so a listener reads the content the author left.
+- A blur caused by a press waits for the press to end, as the `update` does, so a re-render cannot move the pressed target before the click.
+
 ### `insertActions` prop
 Descriptors for buttons in the insert group. They appear on all three toolbars (desktop, `MobileTopBar` menu, `MobileFormattingBar`).
 
@@ -100,7 +109,7 @@ The context is re-evaluated on every transaction; no listener is needed. The edi
 
 ### Popups outside the editor
 - A click outside the editor closes it, except while a popup it opened is open: the click is then on the popup, or dismisses it.
-- The editor knows a popup is open from its trigger: any element inside the editor with `aria-haspopup` and `aria-expanded="true"`. KDS's `KDropdownMenu` sets both on its trigger.
+- The editor knows a popup is open from its trigger: any element inside the editor with `aria-haspopup` and `aria-expanded="true"`. KDS's `KDropdownMenu` sets both on its trigger. A popup with no trigger, such as the image dialog's upload error, marks the element inside the editor it opened from with `data-popup-open`.
 - A node view whose button opens a panel rendered beside the editor sets both on that button for as long as the panel is open, and the editor stays open while the panel is used. The inline choice chip does this for its options panel.
 
 ### Controls beside the editor
