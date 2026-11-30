@@ -3,12 +3,15 @@
   <div>
     <p v-if="value">{{ value }}</p>
     <template v-if="mode === 'edit'">
+      <!-- Emits `blur` on every blur of its field. The real editor emits it once per visit,
+           counting its toolbars and modals as inside it, and also when it minimizes. -->
       <textarea
         ref="input"
         :value="value"
         :data-autofocus="autofocus"
         @input="$emit('update', $event.target.value)"
         @focus="onFocus"
+        @blur="$emit('blur')"
       ></textarea>
       <button
         v-for="action in resolvedInsertActions"
@@ -116,7 +119,7 @@
         default: false,
       },
     },
-    emits: ['update', 'ready'],
+    emits: ['update', 'ready', 'blur'],
   };
 
 </script>
