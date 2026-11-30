@@ -3,8 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
+import { themeTokens } from 'kolibri-design-system/lib/styles/theme';
 import AssociateEditor from '../Editor.vue';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 
 import {
   ASSOCIATE_XML,
@@ -16,6 +18,7 @@ import {
 import { QuestionType } from '../../../constants';
 import { parseXML } from '../../../serialization/xml';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { blankInteraction } from '../../../conversion/__tests__/questions';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
 
@@ -878,6 +881,135 @@ describe('AssociateEditor', () => {
       renderEditor({ interaction: block('<unclosed') });
       expect(screen.getByText(tr.$tr('pairNumberLabel', { number: 1 }))).toBeInTheDocument();
       expect(screen.queryByText(tr.$tr('pairNumberLabel', { number: 2 }))).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on a new question', () => {
+    it("shows a blank distractor's message once the author leaves the distractors", async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(AssociateEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.ASSOCIATE,
+          interaction: blockWithDecl(BLANK_DISTRACTOR_XML, ONE_PAIR_DECL_XML),
+        },
+        routes: new VueRouter(),
+      });
+      const label = tr.$tr('editDistractorLabel', { number: 1 });
+      const distractor = () => button(label);
+      await screen.findByRole('button', { name: label });
+      expect(distractor()).not.toHaveAccessibleDescription(tr.$tr('errorEmptyChoiceContent'));
+      // Opening a blank one and closing it would discard it.
+      await user.click(button(tr.$tr('addDistractorBtn')));
+
+      // Editing something else closes the distractors.
+      await user.click(button(editPairItem(1, 1)));
+
+      expect(distractor()).toHaveAccessibleDescription(tr.$tr('errorEmptyChoiceContent'));
+    });
+
+    it("shows an added distractor's message once its draft is committed", async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(AssociateEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.ASSOCIATE,
+          interaction: blockWithDecl(ASSOCIATE_XML, ASSOCIATE_DECL_XML),
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.$tr('addDistractorBtn') }));
+      await user.type(openTextarea(), 'Antonio');
+
+      // Adding the next commits it, with the distractors still open.
+      await user.click(button(tr.$tr('addDistractorBtn')));
+
+      expect(button(tr.$tr('editDistractorLabel', { number: 2 }))).toHaveAccessibleDescription(
+        tr.$tr('errorDuplicateDistractorContent'),
+      );
+    });
+
+    const renderNew = () =>
+      renderNewQuestion(AssociateEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.ASSOCIATE,
+          interaction: blankInteraction(QuestionType.ASSOCIATE),
+        },
+        routes: new VueRouter(),
+      });
+
+    it("shows a pair's messages once the author leaves it, and no other pair's", async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(screen.getByRole('button', { name: tr.addPairBtn$() }));
+
+      // The added pair opens its first item, focused.
+      await user.tab();
+
+      const [first, added] = within(screen.getByTestId('pairsSection')).getAllByRole('listitem');
+      expect(within(added).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+      expect(within(first).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+      expect(screen.getByText(tr.errorTooFewPairs$())).toBeInTheDocument();
+    });
+
+    it("shows no message for a pair's second item while the author moves to it", async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(screen.getByRole('button', { name: tr.addPairBtn$() }));
+      const added = () =>
+        within(screen.getByTestId('pairsSection')).getAllByRole('listitem').at(-1);
+
+      // The added pair opens its first item, focused.
+      await user.keyboard('Iago');
+      await user.click(within(added()).getByRole('button', { name: /item 2/ }));
+      expect(within(added()).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+
+      await user.tab();
+      expect(within(added()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+    });
+
+    it('keeps showing the messages of a pair it left when a pair before it is removed', async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(screen.getByRole('button', { name: tr.addPairBtn$() }));
+      await user.tab();
+
+      await user.click(screen.getByRole('button', { name: tr.deletePairBtn$({ number: 1 }) }));
+
+      const [left] = within(screen.getByTestId('pairsSection')).getAllByRole('listitem');
+      expect(within(left).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+    });
+  });
+
+  describe('on a question that is not new', () => {
+    it('shows the messages of a pair the author adds once it is left', async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(AssociateEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.ASSOCIATE,
+          interaction: blockWithDecl(ASSOCIATE_XML, ASSOCIATE_DECL_XML),
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(screen.getByRole('button', { name: tr.addPairBtn$() }));
+      const added = () =>
+        within(screen.getByTestId('pairsSection')).getAllByRole('listitem').at(-1);
+      // The border is on the region an item's button covers.
+      const item = position =>
+        within(added()).getByRole('button', { name: new RegExp(`item ${position}`) }).parentElement;
+      expect(within(added()).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+      expect(item(2)).toHaveStyle({ borderColor: themeTokens().fineLine });
+
+      // The added pair opens its first item, focused.
+      await user.tab();
+
+      expect(within(added()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+      // Its second item, blank too but not left yet, keeps its border.
+      expect(item(2)).toHaveStyle({ borderColor: themeTokens().fineLine });
+      await user.click(within(added()).getByRole('button', { name: /item 2/ }));
+      expect(item(1)).toHaveStyle({ borderColor: themeTokens().error });
     });
   });
 });

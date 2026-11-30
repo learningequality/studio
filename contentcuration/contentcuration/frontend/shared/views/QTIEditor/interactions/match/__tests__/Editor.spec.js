@@ -6,6 +6,7 @@ import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion
 import { themePalette, themeTokens } from 'kolibri-design-system/lib/styles/theme';
 import MatchEditor from '../Editor.vue';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 
 import {
   MATCH_XML,
@@ -16,6 +17,7 @@ import {
 } from '../../../utils/testingFixtures';
 import { QuestionType, ValidationError } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { blankInteraction } from '../../../conversion/__tests__/questions';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
 
@@ -748,93 +750,6 @@ describe('MatchEditor', () => {
       }
     });
 
-    it('holds a new repeat unflagged until the pointer comes up', async () => {
-      const user = userEvent.setup();
-      const { container } = renderEditor();
-      await writeAnswer(user, 1, 'Canine');
-      await user.click(button(editMatch(1, 2)));
-      await fireEvent.pointerDown(document.body);
-      await user.clear(openTextarea());
-      await user.type(openTextarea(), 'Mammal', { skipClick: true });
-      await nextTick();
-      expect(chipMessages(rows()[0])).toHaveLength(0);
-
-      await fireEvent.pointerUp(document.body);
-      expect(within(container).getAllByText(tr.$tr('errorDuplicateMatchContent'))).toHaveLength(1);
-      expect(button(editMatch(1, 1))).toHaveAccessibleDescription(
-        tr.$tr('errorDuplicateMatchContent'),
-      );
-    });
-
-    it('holds a new row message back until the pointer comes up', async () => {
-      const user = userEvent.setup();
-      renderEditor();
-      await user.click(button(editRow(2)));
-      await fireEvent.pointerDown(document.body);
-      await user.clear(openTextarea());
-      await user.type(openTextarea(), 'Dog', { skipClick: true });
-      await nextTick();
-      expect(within(rowsList()).queryByRole('alert')).not.toBeInTheDocument();
-
-      await fireEvent.pointerUp(document.body);
-      expect(within(rowsList()).getAllByText(tr.$tr('errorDuplicateRowContent'))).toHaveLength(2);
-    });
-
-    it('holds messages from a touch until the tap clicks', async () => {
-      const user = userEvent.setup();
-      renderEditor();
-      await user.click(button(editRow(2)));
-      // This jsdom has no PointerEvent to carry a pointerType.
-      const touch = type =>
-        Object.assign(new Event(type, { bubbles: true }), { pointerType: 'touch' });
-      await fireEvent(document.body, touch('pointerdown'));
-      await fireEvent(document.body, touch('pointerup'));
-      await user.clear(openTextarea());
-      await user.type(openTextarea(), 'Dog', { skipClick: true });
-      await nextTick();
-      expect(within(rowsList()).queryByRole('alert')).not.toBeInTheDocument();
-
-      await fireEvent.click(document.body);
-      expect(within(rowsList()).getAllByText(tr.$tr('errorDuplicateRowContent'))).toHaveLength(2);
-    });
-
-    it('releases held messages when a press opens a context menu', async () => {
-      const user = userEvent.setup();
-      renderEditor();
-      await user.click(button(editRow(2)));
-      await fireEvent.pointerDown(document.body);
-      await fireEvent.contextMenu(document.body);
-      await user.clear(openTextarea());
-      await user.type(openTextarea(), 'Dog', { skipClick: true });
-      await nextTick();
-      expect(within(rowsList()).getAllByText(tr.$tr('errorDuplicateRowContent'))).toHaveLength(2);
-    });
-
-    it('releases held messages on a switch to view mode', async () => {
-      const user = userEvent.setup();
-      const { updateProps } = renderEditor();
-      await user.click(button(editRow(2)));
-      await fireEvent.pointerDown(document.body);
-      await user.clear(openTextarea());
-      await updateProps({ mode: 'view' });
-      expect(within(rows()[1]).getByText(tr.$tr('errorEmptyRowContent'))).toBeInTheDocument();
-    });
-
-    it('holds messages after a switch from view mode to edit mode', async () => {
-      const user = userEvent.setup();
-      const { updateProps } = renderEditor({ mode: 'view' });
-      await updateProps({ mode: 'edit' });
-      await user.click(button(editRow(2)));
-      await fireEvent.pointerDown(document.body);
-      await user.clear(openTextarea());
-      await user.type(openTextarea(), 'Dog', { skipClick: true });
-      await nextTick();
-      expect(within(rowsList()).queryByRole('alert')).not.toBeInTheDocument();
-
-      await fireEvent.pointerUp(document.body);
-      expect(within(rowsList()).getAllByText(tr.$tr('errorDuplicateRowContent'))).toHaveLength(2);
-    });
-
     it('flags an answer parsed with no content', () => {
       renderEditor({ interaction: blockWithDecl(BLANK_ANSWER_XML, ONE_ROW_DECL_XML) });
       expect(button(editMatch(1, 1))).toHaveAccessibleDescription(
@@ -1235,6 +1150,116 @@ describe('MatchEditor', () => {
     it('renders one row when the XML is malformed', () => {
       renderEditor({ interaction: block('<unclosed') });
       expect(rows()).toHaveLength(1);
+    });
+  });
+
+  describe('on a new question', () => {
+    it("shows a blank distractor's message once the author leaves the distractors", async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(MatchEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.MATCH,
+          interaction: blockWithDecl(BLANK_DISTRACTOR_XML, ONE_ROW_DECL_XML),
+        },
+        routes: new VueRouter(),
+      });
+      const label = tr.$tr('editDistractorLabel', { number: 1 });
+      const distractor = () => button(label);
+      await screen.findByRole('button', { name: label });
+      expect(distractor()).not.toHaveAccessibleDescription(tr.$tr('errorEmptyChoiceContent'));
+      // Opening a blank one and closing it would discard it.
+      await user.click(button(tr.$tr('addDistractorBtn')));
+
+      // Editing something else closes the distractors.
+      await user.click(button(editRow(1)));
+
+      expect(distractor()).toHaveAccessibleDescription(tr.$tr('errorEmptyChoiceContent'));
+    });
+
+    const renderNew = () => {
+      renderNewQuestion(MatchEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.MATCH,
+          interaction: blankInteraction(QuestionType.MATCH),
+        },
+        routes: new VueRouter(),
+      });
+    };
+
+    it("shows a row's messages once the author leaves it, and no other row's", async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(button(tr.$tr('addRowBtn')));
+
+      // The added row opens its prompt, focused.
+      await user.tab();
+
+      const [first, added] = rowsList().children;
+      expect(within(added).getByText(tr.errorEmptyRowContent$())).toBeInTheDocument();
+      expect(within(first).queryByText(tr.errorEmptyRowContent$())).not.toBeInTheDocument();
+    });
+
+    it("shows a row's answer messages once the author leaves its answers, not its prompt", async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(button(tr.$tr('addRowBtn')));
+      const added = () => rows().at(-1);
+
+      // The added row opens its prompt, focused.
+      await user.keyboard('Cat');
+      await user.click(rowAnswers(2));
+      expect(within(added()).queryByText(tr.errorRowWithoutMatch$())).not.toBeInTheDocument();
+
+      // Editing something else closes the row's answers.
+      await user.click(button(tr.$tr('editQuestionLabel')));
+
+      expect(within(added()).getByText(tr.errorRowWithoutMatch$())).toBeInTheDocument();
+    });
+
+    it("shows a row's prompt messages once its prompt is left, not its answers", async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(rowAnswers(1));
+
+      await user.click(button(tr.$tr('editQuestionLabel')));
+
+      expect(within(rows()[0]).queryByText(tr.errorEmptyRowContent$())).not.toBeInTheDocument();
+    });
+
+    it('keeps showing the messages of a row it left when a row before it is removed', async () => {
+      const user = userEvent.setup();
+      renderNew();
+      await user.click(button(tr.$tr('addRowBtn')));
+      await user.tab();
+
+      await user.click(button(tr.$tr('deleteRowBtn', { number: 1 })));
+
+      const [left] = rowsList().children;
+      expect(within(left).getByText(tr.errorEmptyRowContent$())).toBeInTheDocument();
+    });
+  });
+
+  describe('on a question that is not new', () => {
+    it('shows the messages of a row the author adds once it is left', async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(MatchEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.MATCH,
+          interaction: blockWithDecl(MATCH_XML, MATCH_DECL_XML),
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(button(tr.$tr('addRowBtn')));
+      const added = () => [...rowsList().children].at(-1);
+      expect(within(added()).queryByText(tr.errorEmptyRowContent$())).not.toBeInTheDocument();
+
+      // The added row opens its prompt, focused.
+      await user.tab();
+
+      expect(within(added()).getByText(tr.errorEmptyRowContent$())).toBeInTheDocument();
     });
   });
 });

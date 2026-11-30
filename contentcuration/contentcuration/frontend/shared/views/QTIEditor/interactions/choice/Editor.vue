@@ -48,6 +48,7 @@
                 class="editor"
                 @update="setPrompt"
                 @minimize="closeQuestion"
+                @blur="touch('prompt')"
               />
             </div>
           </div>
@@ -214,6 +215,7 @@
                           class="editor"
                           @update="html => setChoiceContent(choice.id, html)"
                           @minimize="closeChoice"
+                          @blur="touch('answers', choice.id)"
                         />
                       </div>
 
@@ -279,6 +281,8 @@
   import { generateRandomSlug } from '../../utils/generateRandomSlug';
   import { useChoiceInteraction } from '../../composables/useChoiceInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
+  import { defaultErrorSubject } from '../../utils/errorSubject';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -411,6 +415,10 @@
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
 
+      const { shownErrors, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: defaultErrorSubject,
+      });
+
       const answersDescription = computed(() =>
         isSingleSelect.value
           ? answersDescriptionSingleChoice$()
@@ -427,11 +435,11 @@
 
       const listWrapperTag = computed(() => (isSingleSelect.value ? 'KRadioButtonGroup' : 'div'));
 
-      const errorCodes = computed(() => errors.value.map(e => e.code));
+      const errorCodes = computed(() => shownErrors.value.map(e => e.code));
       const emptyChoiceIds = computed(
         () =>
           new Set(
-            errors.value
+            shownErrors.value
               .filter(e => e.code === ValidationError.EMPTY_CHOICE_CONTENT)
               .map(e => e.id),
           ),
@@ -440,7 +448,7 @@
       const duplicateChoiceIds = computed(
         () =>
           new Set(
-            errors.value
+            shownErrors.value
               .filter(e => e.code === ValidationError.DUPLICATE_CHOICE_CONTENT)
               .map(e => e.id),
           ),
@@ -449,14 +457,11 @@
       const questionHasError = computed(() =>
         errorCodes.value.includes(ValidationError.PROMPT_REQUIRED),
       );
-      const noCorrectAnswerError = computed(
-        () =>
-          errors.value.length > 0 && errorCodes.value.includes(ValidationError.NO_CORRECT_ANSWER),
+      const noCorrectAnswerError = computed(() =>
+        errorCodes.value.includes(ValidationError.NO_CORRECT_ANSWER),
       );
-      const tooManyCorrectError = computed(
-        () =>
-          errors.value.length > 0 &&
-          errorCodes.value.includes(ValidationError.TOO_MANY_CORRECT_ANSWERS),
+      const tooManyCorrectError = computed(() =>
+        errorCodes.value.includes(ValidationError.TOO_MANY_CORRECT_ANSWERS),
       );
       // Not a validation error: a single choice is unusual but valid (e.g. a confirmation).
       const singleChoiceWarning = computed(
@@ -480,6 +485,7 @@
         addChoice();
         const newChoiceId = state.value.choices[state.value.choices.length - 1]?.id;
         if (newChoiceId) {
+          markAdded('answers', newChoiceId);
           openChoice(newChoiceId);
         }
       }
@@ -581,6 +587,7 @@
         emptyChoiceIds,
         duplicateChoiceIds,
         choiceHasError,
+        touch,
         setPrompt,
         setChoiceContent,
         setShuffle,

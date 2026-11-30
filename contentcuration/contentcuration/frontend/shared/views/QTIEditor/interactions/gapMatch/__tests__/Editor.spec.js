@@ -8,6 +8,7 @@ import { QuestionType, ValidationError } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
 import { updates } from '../../../utils/testingFixtures';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 import { gap } from './renderPassage';
 import { stubProseMirrorLayout } from 'shared/utils/testing';
 
@@ -341,6 +342,118 @@ describe('GapMatchEditor', () => {
         await screen.findByRole('group', { name: tr.gapHidden$({ number: 1 }) }),
       ).toBeInTheDocument();
       expect(screen.queryByRole('group', { name: /winter/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on a new question', () => {
+    it("shows a blank distractor's message once the author leaves the distractors", async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(GapMatchEditor, {
+        props: {
+          interaction: interactionOf({ distractors: [{ id: 'choice_x', content: '' }] }),
+          questionType: QuestionType.GAP_MATCH,
+          mode: 'edit',
+        },
+        routes: new VueRouter(),
+      });
+      const label = tr.editDistractorLabel$({ number: 1 });
+      const distractor = () => screen.getByRole('button', { name: label });
+      await screen.findByRole('button', { name: label });
+      expect(distractor()).not.toHaveAccessibleDescription();
+      // Opening a blank one and closing it would discard it.
+      await user.click(screen.getByRole('button', { name: tr.addDistractorBtn$() }));
+
+      // Editing something else closes the distractors.
+      await user.click(screen.getByRole('button', { name: tr.editPassageLabel$() }));
+
+      expect(distractor()).toHaveAccessibleDescription(tr.errorEmptyChoiceContent$());
+    });
+
+    it('keeps the passage messages back while the author is still in the passage', async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(GapMatchEditor, {
+        props: {
+          interaction: interactionOf({ passage: '<p>Snow falls in winter.</p>' }),
+          questionType: QuestionType.GAP_MATCH,
+          mode: 'edit',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      await user.click(screen.getByRole('button', { name: tr.insertGap$() }));
+      await waitFor(() => expect(screen.getAllByRole('group', GAP)).toHaveLength(1));
+      // Out of the gap, into the rest of the passage.
+      await user.keyboard('{ArrowRight}');
+
+      await user.keyboard('{Control>}z{/Control}');
+
+      await waitFor(() => expect(screen.queryAllByRole('group', GAP)).toHaveLength(0));
+      expect(screen.queryByText(tr.errorNoGap$())).not.toBeInTheDocument();
+    });
+
+    it('announces the passage messages once the author leaves the passage', async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(GapMatchEditor, {
+        props: {
+          interaction: interactionOf({ passage: '<p>Snow falls in winter.</p>' }),
+          questionType: QuestionType.GAP_MATCH,
+          mode: 'edit',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      const passage = await waitFor(() => {
+        const editor = screen.getByText(/Snow falls in/).closest('.ProseMirror');
+        expect(editor).toHaveFocus();
+        return editor;
+      });
+      expect(screen.queryByText(tr.errorNoGap$())).not.toBeInTheDocument();
+
+      // Focus leaves the passage, which stays open.
+      passage.blur();
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(tr.errorNoGap$());
+    });
+  });
+
+  describe('on a question that is not new', () => {
+    async function insertBlankGap() {
+      const user = userEvent.setup();
+      renderExistingQuestion(GapMatchEditor, {
+        props: { interaction: interactionOf(), questionType: QuestionType.GAP_MATCH, mode: 'edit' },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      await waitFor(() => expect(screen.getAllByRole('group', GAP)).toHaveLength(2));
+      // The caret goes into the gap it inserts.
+      await user.click(screen.getByRole('button', { name: tr.insertGap$() }));
+      await waitFor(() => expect(screen.getAllByRole('group', GAP)).toHaveLength(3));
+      const passage = within(section(tr.passageEditorLabel$()));
+      expect(passage.queryByText(tr.errorEmptyGap$())).not.toBeInTheDocument();
+      return user;
+    }
+
+    it('shows the message of a gap the author inserts once the caret leaves it', async () => {
+      const user = await insertBlankGap();
+
+      // From the end of the gap's answer, out past the gap.
+      await user.keyboard('{ArrowRight}');
+
+      const passage = within(section(tr.passageEditorLabel$()));
+      expect(await passage.findByText(tr.errorEmptyGap$())).toBeInTheDocument();
+      // The author is still typing in the passage.
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('announces the message of a gap the author inserts once the passage is left from it', async () => {
+      await insertBlankGap();
+
+      screen
+        .getByText(/Snow falls in/)
+        .closest('.ProseMirror')
+        .blur();
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(tr.errorEmptyGap$());
     });
   });
 });
