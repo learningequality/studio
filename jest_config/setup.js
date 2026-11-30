@@ -45,6 +45,10 @@ global.afterEach(() => {
 
 window.storageBaseUrl = '/content/storage/';
 
+// jsdom counts the page as focused only while an element is, where a browser counts the
+// window's focus. Tests run in a focused window; one about the window losing focus mocks this.
+document.hasFocus = () => true;
+
 Vue.use(VueRouter);
 Vue.use(Vuex);
 Vue.use(Vuetify, {
