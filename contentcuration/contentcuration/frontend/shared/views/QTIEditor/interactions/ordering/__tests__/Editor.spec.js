@@ -5,6 +5,7 @@ import VueRouter from 'vue-router';
 import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
 import OrderingEditor from '../Editor.vue';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 
 import {
   ORDERING_XML,
@@ -15,6 +16,7 @@ import {
 } from '../../../utils/testingFixtures';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { blankInteraction } from '../../../conversion/__tests__/questions';
 import { dragSortStrings as dragTr } from 'shared/views/dragSort/dragSortStrings';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
@@ -475,6 +477,55 @@ describe('OrderingEditor', () => {
       expect(screen.getByText('1')).toBeInTheDocument();
       // Should show the 'Add option' button
       expect(screen.getByRole('button', { name: tr.$tr('addItemBtn') })).toBeInTheDocument();
+    });
+  });
+
+  describe('on a new question', () => {
+    it("shows an item's messages once the author leaves it, and no other item's", async () => {
+      const user = userEvent.setup();
+      renderNewQuestion(OrderingEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.ORDERING,
+          interaction: blankInteraction(QuestionType.ORDERING),
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(screen.getByRole('button', { name: tr.addItemBtn$() }));
+
+      // The added item opens focused.
+      await user.tab();
+
+      const [first, added] = within(
+        screen.getByRole('list', { name: tr.correctOrderLabel$() }),
+      ).getAllByRole('listitem');
+      expect(within(added).getByText(tr.errorEmptyItemContent$())).toBeInTheDocument();
+      expect(within(first).queryByText(tr.errorEmptyItemContent$())).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on a question that is not new', () => {
+    it('shows the messages of an item the author adds once it is left', async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(OrderingEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.ORDERING,
+          interaction: blockWithDecl(ORDERING_XML, ORDERING_DECL_XML),
+        },
+        routes: new VueRouter(),
+      });
+      const added = () =>
+        within(screen.getByRole('list', { name: tr.correctOrderLabel$() }))
+          .getAllByRole('listitem')
+          .at(-1);
+      await user.click(screen.getByRole('button', { name: tr.addItemBtn$() }));
+      expect(within(added()).queryByText(tr.errorEmptyItemContent$())).not.toBeInTheDocument();
+
+      // The added item opens focused.
+      await user.tab();
+
+      expect(within(added()).getByText(tr.errorEmptyItemContent$())).toBeInTheDocument();
     });
   });
 });

@@ -21,6 +21,12 @@ function gapsOnlyIn(doc, otherDoc) {
   return gapNodes(doc).filter(node => !inOther.has(node.attrs.identifier));
 }
 
+// The gap the caret is in, if any.
+const gapAtCaret = ({ selection }) => {
+  const { parent } = selection.$from;
+  return isGap(parent) ? parent.attrs.identifier : null;
+};
+
 const gapNumber = (doc, identifier) =>
   gapNodes(doc).findIndex(node => node.attrs.identifier === identifier) + 1;
 
@@ -75,6 +81,7 @@ function selectionHoldsGap({ doc, selection }) {
  * @property {import('@tiptap/core').AnyExtension[]} extensions - For the passage's
  *   `TipTapEditor` `extensions` prop: the gap node.
  * @property {object[]} insertActions - For its `insertActions` prop: Insert, which adds a gap.
+ * @property {() => ?string} gapAtCaret - The identifier of the gap the caret is in, if any.
  */
 
 /**
@@ -93,6 +100,10 @@ function selectionHoldsGap({ doc, selection }) {
  * @param {?string} [options.describedBy] - The id of the passage's helper text, which describes
  *   the editor while it can be edited.
  * @param {(html: string) => void} [options.onChange] - Receives the passage's HTML, as above.
+ * @param {(identifier: string) => void} [options.onGapInserted] - Receives each gap the author
+ *   inserts.
+ * @param {(identifier: string) => void} [options.onGapLeft] - Receives each gap the caret leaves
+ *   for elsewhere in the passage.
  * @returns {GapMatchPassageObject} What the passage's editor uses.
  */
 export function useGapMatchPassage({
@@ -100,6 +111,8 @@ export function useGapMatchPassage({
   showAnswers = true,
   describedBy = null,
   onChange = () => {},
+  onGapInserted = () => {},
+  onGapLeft = () => {},
 } = {}) {
   // `setEditable` emits `update`; `editor.isEditable` itself is not reactive.
   const isEditable = ref(false);
@@ -157,6 +170,15 @@ export function useGapMatchPassage({
     },
   });
 
+  const caret = new Plugin({
+    view: () => ({
+      update(view, prevState) {
+        const left = gapAtCaret(prevState);
+        if (left && left !== gapAtCaret(view.state)) onGapLeft(left);
+      },
+    }),
+  });
+
   providePassageGaps({
     gapIds: readonly(gapIds),
     isEditable: readonly(isEditable),
@@ -166,7 +188,7 @@ export function useGapMatchPassage({
 
   const node = GapNode.extend({
     addProseMirrorPlugins() {
-      return [...this.parent(), announcer, description];
+      return [...this.parent(), announcer, description, caret];
     },
     onCreate() {
       editor = this.editor;
@@ -183,6 +205,11 @@ export function useGapMatchPassage({
       isEditable.value = this.editor.isEditable;
     },
     onTransaction({ transaction }) {
+      if (transaction.getMeta(GAP_INSERTED)) {
+        gapsOnlyIn(transaction.doc, transaction.before).forEach(gap =>
+          onGapInserted(gap.attrs.identifier),
+        );
+      }
       if (!transaction.docChanged || sameGaps(transaction.before, transaction.doc)) return;
       readGaps(transaction.doc);
       onChange(storedHTML(editor));
@@ -216,5 +243,9 @@ export function useGapMatchPassage({
     },
   };
 
-  return { extensions: [node], insertActions: [insertAction] };
+  return {
+    extensions: [node],
+    insertActions: [insertAction],
+    gapAtCaret: () => (editor ? gapAtCaret(editor.state) : null),
+  };
 }

@@ -1,10 +1,14 @@
 import Vue, { nextTick } from 'vue';
-import { render, screen, fireEvent } from '@testing-library/vue';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/vue';
+import userEvent from '@testing-library/user-event';
 import VueRouter from 'vue-router';
 import QTIEditor from '../index.vue';
 import { qtiEditorStrings } from '../qtiEditorStrings';
 import { AssessmentItemTypes } from '../constants';
-import { VALID_CHOICE_ITEM_DOCUMENT } from '../utils/testingFixtures';
+import {
+  VALID_CHOICE_ITEM_DOCUMENT,
+  CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER,
+} from '../utils/testingFixtures';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
 jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
@@ -18,6 +22,17 @@ jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
 const {
   toolbarLabelEdit$,
   closeBtnLabel$,
+  newQuestionBtnLabel$,
+  typeLabel$,
+  responseTypeLabel$,
+  orderingLabel$,
+  addItemBtn$,
+  changeQuestionTypeAction$,
+  errorTooFewChoices$,
+  errorEmptyItemContent$,
+  errorPromptRequired$,
+  errorNoCorrectAnswer$,
+  errorEmptyChoiceContent$,
   unsupportedItemMessage$,
   deleteUnsupportedItemMessage$,
 } = qtiEditorStrings;
@@ -33,6 +48,20 @@ const renderComponent = assessments =>
     props: { assessments },
     routes: new VueRouter(),
   });
+
+/** Renders the editor as AssessmentTab does, saving each list it emits back into its props. */
+const renderSaving = assessments => {
+  const view = render(QTIEditor, {
+    props: { assessments },
+    listeners: { update: list => view.updateProps({ assessments: list }) },
+    routes: new VueRouter(),
+  });
+  return view;
+};
+
+// Every message, announced or not.
+const messages = () =>
+  [...document.querySelectorAll('.validation-message')].map(message => message.textContent.trim());
 
 const editButton = () => screen.getByRole('button', { name: toolbarLabelEdit$() });
 
@@ -106,6 +135,101 @@ describe('QTIEditor', () => {
       expect(message).toHaveTextContent(deleteUnsupportedItemMessage$());
       expect(message).not.toHaveTextContent(unsupportedItemMessage$());
       expect(editButton()).toBeDisabled();
+    });
+  });
+
+  describe('validation messages', () => {
+    // The new question opens with its question focused.
+    const addQuestion = async () => {
+      await fireEvent.click(screen.getByRole('button', { name: newQuestionBtnLabel$() }));
+      await waitFor(() => expect(document.activeElement).toHaveValue(''));
+    };
+
+    it('shows none on a question it creates, which it still counts as incomplete', async () => {
+      renderSaving([]);
+
+      await addQuestion();
+
+      expect(messages()).toEqual([]);
+      expect(screen.getByTestId('incompleteIndicator')).toBeInTheDocument();
+    });
+
+    it("shows a created question's messages once the author leaves its question", async () => {
+      const user = userEvent.setup();
+      renderSaving([]);
+      await addQuestion();
+
+      await user.tab();
+
+      expect(messages()).toEqual([errorPromptRequired$()]);
+    });
+
+    it("shows a created question's messages once it is closed", async () => {
+      renderSaving([]);
+      await addQuestion();
+
+      await fireEvent.click(screen.getByRole('button', { name: closeBtnLabel$() }));
+      // A closed card shows only its question; open it again to see the rest.
+      expect(messages()).toEqual([errorPromptRequired$()]);
+      await fireEvent.click(editButton());
+
+      expect(messages()).toEqual([
+        errorPromptRequired$(),
+        errorNoCorrectAnswer$(),
+        errorEmptyChoiceContent$(),
+      ]);
+    });
+
+    it('shows the messages of a question it did not create from the start', async () => {
+      renderSaving([
+        {
+          assessment_id: 'incomplete-item',
+          type: AssessmentItemTypes.QTI,
+          raw_data: CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER,
+        },
+      ]);
+
+      await fireEvent.click(editButton());
+
+      expect(messages()).toContain(errorNoCorrectAnswer$());
+    });
+
+    describe('after a type change', () => {
+      async function changeTypeToOrdering(user) {
+        const selector = screen.getByRole('group', { name: typeLabel$() });
+        await user.click(within(selector).getByText(responseTypeLabel$()));
+        // The open list's option; the selector shows only the type picked.
+        await user.click(screen.getByText(orderingLabel$()));
+        // Nothing an ordering question cannot hold is lost, so nothing asks to confirm.
+        expect(
+          screen.queryByRole('button', { name: changeQuestionTypeAction$() }),
+        ).not.toBeInTheDocument();
+        await screen.findByRole('button', { name: addItemBtn$() });
+      }
+
+      it('keeps the parts of a blank new question quiet', async () => {
+        const user = userEvent.setup();
+        renderSaving([]);
+        await addQuestion();
+
+        await changeTypeToOrdering(user);
+
+        // Picking the type left the question, which shows that it is required.
+        expect(messages()).toEqual([errorPromptRequired$()]);
+      });
+
+      it('shows what to fix in the parts it carried over', async () => {
+        const user = userEvent.setup();
+        renderSaving([]);
+        await addQuestion();
+        await user.keyboard('Q');
+
+        await changeTypeToOrdering(user);
+
+        expect(messages()).toEqual(
+          expect.arrayContaining([errorTooFewChoices$(), errorEmptyItemContent$()]),
+        );
+      });
     });
   });
 });

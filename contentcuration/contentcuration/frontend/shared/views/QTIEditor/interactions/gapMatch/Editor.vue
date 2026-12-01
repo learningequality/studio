@@ -83,6 +83,7 @@
         @click="openPassage"
       >
         <TipTapEditor
+          ref="passageEditor"
           :value="state.passage"
           :mode="isPassageOpen ? mode : 'view'"
           format="html"
@@ -95,6 +96,7 @@
           class="editor"
           @update="setPassage"
           @minimize="isPassageOpen = false"
+          @blur="leavePassage"
         />
       </ClickableRegion>
     </div>
@@ -128,7 +130,8 @@
         :deleteLabel="distractorDeleteLabel"
         :errorMessages="distractorErrorMessages"
         @open="onDistractorsOpen"
-        @add-chip="addDistractor"
+        @close="touch('distractors')"
+        @add-chip="onAddDistractor"
         @update-chip="setDistractorContent"
         @remove-chip="onRemoveDistractor"
       />
@@ -145,6 +148,7 @@
   import { ValidationError } from '../../constants';
   import { useGapMatchInteraction } from '../../composables/useGapMatchInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
   import EditableChipList from '../../components/EditableChipList/index.vue';
@@ -201,8 +205,26 @@
         setDistractorContent,
       } = useGapMatchInteraction(props.interaction, questionTypeRef);
 
+      // A gap's errors wait for the caret to leave it, distractors' for their list to close, and
+      // the rest for the passage to be left. Gaps sit outside `passage`: leaving a gap is not
+      // leaving the passage.
+      const { shownErrors, isRevealed, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: ({ code, id }) => {
+          if (code === ValidationError.EMPTY_ANSWER_CONTENT) return ['gaps', id];
+          if (
+            code === ValidationError.EMPTY_CHOICE_CONTENT ||
+            code === ValidationError.DUPLICATE_DISTRACTOR_CONTENT
+          ) {
+            return ['distractors'];
+          }
+          return ['passage'];
+        },
+      });
+
       const errorGapIds = computed(() =>
-        errors.value.filter(e => e.code === ValidationError.EMPTY_ANSWER_CONTENT).map(e => e.id),
+        shownErrors.value
+          .filter(e => e.code === ValidationError.EMPTY_ANSWER_CONTENT)
+          .map(e => e.id),
       );
 
       const passageDescriptionId = generateRandomSlug('passage-description');
@@ -212,17 +234,27 @@
         showAnswers: computed(() => props.mode === 'edit' || props.showAnswers),
         describedBy: passageDescriptionId,
         onChange: setPassage,
+        onGapInserted: id => markAdded('gaps', id),
+        onGapLeft: id => touch('gaps', id),
       });
+
+      // Leaving the passage with the caret in a gap leaves that gap too.
+      function leavePassage() {
+        touch('passage');
+        const gap = passage.gapAtCaret();
+        if (gap) touch('gaps', gap);
+      }
 
       const hasPrompt = computed(() => hasRichTextContent(state.value.prompt));
       const hasGapErrors = computed(() => errorGapIds.value.length > 0);
       const hasNoGap = computed(() =>
-        errors.value.some(e => e.code === ValidationError.NO_CORRECT_ANSWER),
+        shownErrors.value.some(e => e.code === ValidationError.NO_CORRECT_ANSWER),
       );
 
       const isPromptOpen = ref(false);
       const isPassageOpen = ref(false);
       const distractorList = ref(null);
+      const passageEditor = ref(null);
 
       // The distractor list commits its own editor as it closes.
       function closeDistractors() {
@@ -265,18 +297,28 @@
       );
 
       /*
-       * A passage message is an alert only when it appears while the passage is closed. While
-       * the passage is edited, an Insert makes a blank gap and a deletion is announced, so an
-       * alert would cut off what the author is doing.
+       * A passage message is an alert only when it appears while the passage is closed, or when
+       * leaving the passage reveals it, not as the caret leaves a gap. While the passage is
+       * edited, an Insert makes a blank gap and a deletion is announced, so an alert would cut
+       * off what the author is doing.
        */
-      const isGapErrorsAlert = ref(true);
-      watch(hasGapErrors, isShown => {
-        if (isShown) isGapErrorsAlert.value = !isPassageOpen.value;
-      });
-      const isNoGapAlert = ref(true);
-      watch(hasNoGap, isShown => {
-        if (isShown) isNoGapAlert.value = !isPassageOpen.value;
-      });
+      const isInPassage = () => Boolean(passageEditor.value?.$el.contains(document.activeElement));
+      function useAlertWhenShown(isShown, isWrong) {
+        const isAlert = ref(true);
+        watch([isShown, isWrong], ([shown], [wasShown, wasWrong]) => {
+          if (!shown || wasShown) return;
+          isAlert.value = !isPassageOpen.value || (wasWrong && !isInPassage());
+        });
+        return isAlert;
+      }
+      const isGapErrorsAlert = useAlertWhenShown(
+        hasGapErrors,
+        computed(() => errors.value.some(e => e.code === ValidationError.EMPTY_ANSWER_CONTENT)),
+      );
+      const isNoGapAlert = useAlertWhenShown(
+        hasNoGap,
+        computed(() => errors.value.some(e => e.code === ValidationError.NO_CORRECT_ANSWER)),
+      );
 
       const duplicatedTexts = computed(
         () =>
@@ -289,6 +331,7 @@
 
       const distractorErrorMessages = computed(() =>
         state.value.distractors.map(({ content }) => {
+          if (!isRevealed('distractors')) return null;
           if (!hasRichTextContent(content)) return errorEmptyChoiceContent$();
           if (duplicatedTexts.value.has(richTextComparisonKey(content))) {
             return errorDuplicateDistractorContent$();
@@ -312,6 +355,12 @@
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
 
+      // A committed draft has been left, as an added choice is once left.
+      function onAddDistractor(content) {
+        addDistractor(content);
+        touch('distractors');
+      }
+
       return {
         // Public: opens the question for editing, which focuses it.
         // eslint-disable-next-line vue/no-unused-properties
@@ -324,10 +373,13 @@
         hasGapErrors,
         hasNoGap,
         isGapErrorsAlert,
+        touch,
+        leavePassage,
         isNoGapAlert,
         isPromptOpen,
         isPassageOpen,
         distractorList,
+        passageEditor,
         openPrompt,
         openPassage,
         onDistractorsOpen,
@@ -337,7 +389,7 @@
         distractorDeleteLabel,
         setPrompt,
         setPassage,
-        addDistractor,
+        onAddDistractor,
         setDistractorContent,
         questionOptionalLabel$,
         questionLabel$,
