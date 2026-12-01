@@ -66,6 +66,7 @@
         </div>
         <div class="image-preview-container">
           <img
+            ref="previewImage"
             :src="previewSrc"
             :alt="imagePreview$()"
             class="image-preview"
@@ -193,6 +194,7 @@
       const modalRoot = ref(null);
       const modalState = ref('initial');
       const fileInput = ref(null);
+      const previewImage = ref(null);
       const originalData = ref(null);
       const previewSrc = ref('');
       const altText = ref('');
@@ -272,13 +274,14 @@
 
       const triggerFileInput = () => fileInput.value.click();
       const onFileSelect = event => handleFileChange(event.target.files[0]);
-      const onInsert = () => emit('insert', { src: previewSrc.value, alt: altText.value });
+      const onInsert = () =>
+        emit('insert', { src: previewSrc.value, alt: altText.value }, previewImage.value);
       const onSave = () =>
-        emit('update', {
-          src: previewSrc.value,
-          alt: altText.value,
-          permanentSrc: previewSrc.value,
-        });
+        emit(
+          'update',
+          { src: previewSrc.value, alt: altText.value, permanentSrc: previewSrc.value },
+          previewImage.value,
+        );
 
       useFocusTrap(modalRoot);
 
@@ -286,6 +289,7 @@
         modalRoot,
         modalState,
         fileInput,
+        previewImage,
         previewSrc,
         altText,
         fileName,

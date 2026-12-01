@@ -39,7 +39,9 @@ Prompts, choices, items and hints are edited in `TipTapEditor` with `format="htm
 > [!IMPORTANT]
 > In `parse`, read any field TipTap loads as HTML with `getContentHTML` (or `getPromptHTML`) from `serialization/xml.js`, never `innerHTML` or `XMLSerializer`. XML serialization self-closes empty elements (`<span data-latex="…"/>`); the HTML parser doesn't treat `/>` as closing, so everything after it is nested inside and lost.
 >
-> On build, pass the HTML to `buildXmlNode({ innerHTML })`, which parses it as HTML and re-creates it as XML.
+> On build, pass the HTML to `buildXmlNode({ innerHTML })`, which parses it as HTML and re-creates it as XML. Stored MathML travels through TipTap in `span[data-mathml]`; pasted carriers keep LaTeX or text instead.
+
+List the HTML fields and their editor modes in the interaction descriptor's `richTextFields`. `isEditableItem` checks them against the TipTap schema; a lossy field makes the item read-only without suppressing `validateQtiItem` errors.
 
 > [!NOTE]
 > A node view that shows itself as selected, like the inline choice chip, uses `--brand-secondary-v100`, the background of KDS's global `::selection`, with `--tokens-text` for its text.

@@ -125,6 +125,7 @@
       useFocusTrap(rootEl);
 
       const currentLatex = ref('');
+      let initialExpandedLatex;
 
       // Load MathLive dynamically
       const loadMathLive = async () => {
@@ -158,6 +159,7 @@
         if (mathfieldEl.value) {
           mathfieldEl.value.mathVirtualKeyboardPolicy = 'manual';
           mathfieldEl.value.value = props.initialLatex;
+          initialExpandedLatex = mathfieldEl.value.getValue?.('latex-expanded');
           mathfieldEl.value.focus();
           mathfieldEl.value.addEventListener('input', updateLatex);
           currentLatex.value = props.initialLatex;
@@ -223,7 +225,11 @@
       const onSave = () => {
         if (mathfieldEl.value && mathLiveLoaded.value) {
           const newLatex = mathfieldEl.value.getValue('latex');
-          emit('save', newLatex);
+          emit(
+            'save',
+            newLatex,
+            initialExpandedLatex === mathfieldEl.value.getValue('latex-expanded'),
+          );
         }
       };
 

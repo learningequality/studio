@@ -3,6 +3,7 @@ import { contentChildrenOf } from '../../serialization/xml';
 import { InteractionDescriptor } from '../InteractionDescriptor';
 import { parseGapMatchInteraction, buildGapMatchInteractionXML } from './parse';
 import { validateGapMatchInteraction } from './validation';
+import { GapNode } from './GapNode';
 import {
   exportGapMatchContent,
   getGapMatchConversionFormat,
@@ -46,6 +47,14 @@ class GapMatchInteractionDescriptor extends InteractionDescriptor {
       baseType: BaseType.DIRECTED_PAIR,
       cardinality: Cardinality.MULTIPLE,
     };
+  }
+
+  richTextFields(state) {
+    return [
+      ...super.richTextFields(state),
+      { html: state.passage, passageNode: GapNode },
+      ...state.distractors.map(({ content }) => ({ html: content, inlineOnly: true })),
+    ];
   }
 
   parse(bodyXml, responseDeclarations) {

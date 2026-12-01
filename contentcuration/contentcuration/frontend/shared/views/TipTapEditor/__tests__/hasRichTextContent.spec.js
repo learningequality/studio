@@ -35,3 +35,11 @@ describe('hasRichTextContent', () => {
     expect(hasRichTextContent(content)).toBe(expected);
   });
 });
+
+it('counts a stored MathML formula without LaTeX as content', () => {
+  expect(
+    hasRichTextContent(
+      '<p><span data-mathml=\'&lt;math xmlns="http://www.w3.org/1998/Math/MathML"/&gt;\'></span></p>',
+    ),
+  ).toBe(true);
+});

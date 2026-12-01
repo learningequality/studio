@@ -1,9 +1,10 @@
 import { computed, ref, shallowRef, onUnmounted } from 'vue';
-import { canInsertNode } from '@tiptap/core';
+import { canInsertNode, getSchema } from '@tiptap/core';
 import { Editor } from '@tiptap/vue-2';
 import { editorExtensions } from '../extensions';
 import { createCustomMarkdownSerializer } from '../utils/markdownSerializer';
 import { transformPastedHTML } from '../utils/pasteTransform';
+import { contentWithCodeBlockWhitespace } from '../utils/editorHTML';
 
 // Whether replacing the selection would delete a line break, welding two lines.
 function spansLines({ doc, selection }) {
@@ -36,11 +37,13 @@ export function useEditor() {
     mode = 'edit',
     { autofocus = false, extensions = [], inlineOnly = false } = {},
   ) => {
+    const resolvedExtensions = [...editorExtensions({ inlineOnly }), ...extensions];
     editor.value = new Editor({
       autofocus,
       editable: mode === 'edit',
-      extensions: [...editorExtensions({ inlineOnly }), ...extensions],
-      content: content || '<p></p>',
+      extensions: resolvedExtensions,
+      content:
+        contentWithCodeBlockWhitespace(content, () => getSchema(resolvedExtensions)) || '<p></p>',
       editorProps: {
         attributes: {
           class: 'prose prose-sm sm:prose lg:prose-lg xl:prose-2xl focus:outline-none',

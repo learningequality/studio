@@ -135,8 +135,8 @@
         pendingChange.value = null;
       }
 
-      const onUpdateInteraction = updatedInteraction => {
-        emit('update:interaction', updatedInteraction);
+      const onUpdateInteraction = (updatedInteraction, options) => {
+        emit('update:interaction', updatedInteraction, options);
       };
 
       const settingsTargetId = generateRandomSlug('answer-settings');

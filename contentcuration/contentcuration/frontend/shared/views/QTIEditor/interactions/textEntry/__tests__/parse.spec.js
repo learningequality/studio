@@ -200,6 +200,51 @@ describe('_extractAnswers', () => {
       ]);
     });
 
+    it('preserves each full-credit entry when the first key starts with whitespace', () => {
+      const declaration = `
+        <qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="string">
+          <qti-correct-response><qti-value> Paris</qti-value></qti-correct-response>
+          <qti-mapping default-value="0">
+            <qti-map-entry map-key=" Paris" mapped-value="1" case-sensitive="false"/>
+            <qti-map-entry map-key="Paris" mapped-value="1" case-sensitive="true"/>
+            <qti-map-entry map-key="Paris" mapped-value="1" case-sensitive="false"/>
+          </qti-mapping>
+        </qti-response-declaration>
+      `;
+      expect(_extractAnswers([declaration]).map(a => [a.value, a.caseSensitive])).toEqual([
+        [' Paris', false],
+        ['Paris', true],
+        ['Paris', false],
+      ]);
+    });
+
+    it('keeps both mapping entries for a padded correct response and an unpadded key', () => {
+      const declaration = `<qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="string">
+        <qti-correct-response><qti-value> Paris </qti-value></qti-correct-response>
+        <qti-mapping default-value="0">
+          <qti-map-entry map-key="Paris" mapped-value="1" case-sensitive="true"/>
+          <qti-map-entry map-key="Paris" mapped-value="1" case-sensitive="false"/>
+        </qti-mapping>
+      </qti-response-declaration>`;
+      expect(
+        _extractAnswers([declaration]).map(answer => [answer.value, answer.caseSensitive]),
+      ).toEqual([
+        ['Paris', true],
+        ['Paris', false],
+      ]);
+    });
+
+    it('keeps an unpadded correct response distinct from a padded mapping key', () => {
+      const declaration = `<qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="string">
+        <qti-correct-response><qti-value>Paris</qti-value></qti-correct-response>
+        <qti-mapping default-value="0"><qti-map-entry map-key=" Paris" mapped-value="1" case-sensitive="true"/></qti-mapping>
+      </qti-response-declaration>`;
+      expect(_extractAnswers([declaration]).map(answer => answer.value)).toEqual([
+        'Paris',
+        ' Paris',
+      ]);
+    });
+
     it('falls back to correct-response values when the mapping has no entries', () => {
       const declXml = `
         <qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="string">

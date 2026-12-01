@@ -16,6 +16,17 @@ const format = (correctCriterion, extra = {}) => ({
 const summary = items => items.map(({ content, correct }) => [content, correct]);
 
 describe('carryAnswers', () => {
+  it('reports removal of ordering options that contain only stored MathML', () => {
+    const formula = number =>
+      `<p><span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML"><mn>${number}</mn></math>'></span></p>`;
+    const answers = list(CorrectCriterion.ORDERED, [item(formula(2)), item(formula(3))]);
+    const result = carryAnswers(
+      answers,
+      format(CorrectCriterion.ACCEPTED, { contentLevel: ContentLevel.PLAIN }),
+    );
+    expect(result.losses).toContain(ConversionLoss.ANSWERS_REMOVED);
+  });
+
   describe('from selected answers', () => {
     const answers = list(CorrectCriterion.SELECTED, [
       item('<p>A</p>', true),

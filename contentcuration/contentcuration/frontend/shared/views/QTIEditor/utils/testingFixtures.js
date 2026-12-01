@@ -353,6 +353,11 @@ export const CHOICE_ITEM_DOCUMENT_WITH_HINTS_AND_STIMULUS = CHOICE_ITEM_DOCUMENT
   '<qti-item-body><p>Read the passage.</p>',
 );
 
+export const CHOICE_ITEM_DOCUMENT_WITH_CATALOG_REFERENCE = VALID_CHOICE_ITEM_DOCUMENT.replace(
+  /<qti-prompt>[^<]*<\/qti-prompt>/,
+  '<qti-prompt>Pick the <span data-catalog-idref="g1">vowel</span>.</qti-prompt>',
+);
+
 /** A glossary catalog beside the hints, which the prompt points at. */
 export const CHOICE_ITEM_DOCUMENT_WITH_HINTS_AND_GLOSSARY = CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace(
   '<qti-prompt>Pick one.</qti-prompt>',

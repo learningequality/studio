@@ -1,6 +1,13 @@
 import { transformPastedHTML } from '../TipTapEditor/utils/pasteTransform';
 
 describe('transformPastedHTML', () => {
+  it('keeps nonbreaking spaces in pasted MathML text', () => {
+    const html =
+      `<p>Use<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML">` +
+      "<mtext>&#160;kg&#160;</mtext></math>'></span>here.</p>";
+    expect(transformPastedHTML(html)).toBe('<p>Use<span>&nbsp;kg&nbsp;</span>here.</p>');
+  });
+
   describe('empty inputs', () => {
     it('returns empty string for empty input', () => {
       expect(transformPastedHTML('')).toBe('');

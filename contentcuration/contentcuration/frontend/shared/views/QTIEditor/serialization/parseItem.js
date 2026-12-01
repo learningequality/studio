@@ -33,8 +33,10 @@ const serializer = new XMLSerializer();
  * }}
  */
 export function parseItem(rawData) {
-  const doc = parseXML(rawData);
+  return parseItemDocument(parseXML(rawData));
+}
 
+export function parseItemDocument(doc) {
   const root = doc.querySelector('qti-assessment-item');
   const identifier = root?.getAttribute('identifier') ?? '';
   const title = root?.getAttribute('title') ?? '';

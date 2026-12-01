@@ -7,6 +7,7 @@ import {
   parseXML,
   serializeAsHtml,
   wrapInlineRuns,
+  extraAttributesOf,
 } from '../../serialization/xml';
 import CorrectResponse from '../../serialization/qti/declarations/correctResponse';
 import Mapping from '../../serialization/qti/declarations/mapping';
@@ -216,6 +217,9 @@ export function _extractAnswers(responseDeclarations) {
     // on parse (empty → null under QTI NULL semantics), so formatting both back matches
     // them on equal terms.
     const correctValues = (correctResponse ?? []).map(value => declaration.formatValue(value));
+    const firstCorrectValue = declarationEl.querySelector(
+      'qti-correct-response > qti-value',
+    )?.textContent;
     const mapKeys = mapEntries.map(entry => declaration.formatValue(entry.mapKey));
     // The editor writes its first answer as the correct response and maps every answer
     // at full credit, so its entries are the answers as authored, repeats included, each
@@ -223,7 +227,7 @@ export function _extractAnswers(responseDeclarations) {
     if (
       mapEntries.every(entry => entry.mappedValue === 1) &&
       correctValues.length === 1 &&
-      correctValues[0] === mapKeys[0]
+      (firstCorrectValue === mapKeys[0] || correctValues[0] === mapKeys[0])
     ) {
       return mapEntries.map((entry, i) => toAnswer(mapKeys[i], entry.caseSensitive));
     }
@@ -282,7 +286,12 @@ export function parseTextEntryInteraction(bodyXml, responseDeclarations) {
   const prompt = extractPromptHTML(bodyEl);
   const answers = _extractAnswers(responseDeclarations);
 
-  return { prompt, answers, expectedLength };
+  return {
+    prompt,
+    answers,
+    expectedLength,
+    extraAttributes: extraAttributesOf(interactionEl, ['response-identifier', 'expected-length']),
+  };
 }
 
 // Numeric text that can't be read is kept, for validation to flag.
@@ -320,6 +329,7 @@ export function buildTextEntryInteractionXML(
 
   const interactionEl = buildXmlNode({
     tag: 'qti-text-entry-interaction',
+    extraAttributes: state.extraAttributes,
     attrs: interactionAttrs,
   });
 
@@ -351,7 +361,6 @@ export function buildTextEntryInteractionXML(
   if (questionType !== QuestionType.FREE_RESPONSE && answers.length !== 0) {
     const isString = baseType === BaseType.STRING;
     const entries = answers.map(a => ({
-      // Trimmed on build, not in state, so typing is untouched; matches _extractAnswers' trim.
       mapKey: isString ? a.value.trim() : numericMapKey(a.value, language),
       mappedValue: 1,
       caseSensitive: isString && Boolean(a.caseSensitive),
