@@ -276,7 +276,7 @@ six==1.16.0
     #   python-dateutil
 sqlparse==0.4.1
     # via django
-stripe==5.5.0
+stripe==17.1.0
     # via -r requirements.in
 typing-extensions==4.15.0
     # via
@@ -286,6 +286,7 @@ typing-extensions==4.15.0
     #   pydantic
     #   pydantic-core
     #   referencing
+    #   stripe
     #   typing-inspection
 typing-inspection==0.4.2
     # via pydantic
