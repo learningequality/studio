@@ -40,7 +40,7 @@ identify==2.4.4
     # via pre-commit
 inflection==0.5.1
     # via drf-yasg
-iniconfig==1.1.1
+iniconfig==2.3.1
     # via pytest
 mixer==7.2.2
     # via -r requirements-dev.in
@@ -59,13 +59,13 @@ packaging==26.3
     #   pytest
 platformdirs==4.3.6
     # via virtualenv
-pluggy==1.5.0
+pluggy==1.7.0
     # via pytest
 pre-commit==4.6.1
     # via -r requirements-dev.in
 pygments==2.20.0
     # via pytest
-pytest==9.1.1
+pytest==9.2.0
     # via
     #   -r requirements-dev.in
     #   pytest-django
@@ -102,7 +102,7 @@ tblib==1.7.0
     # via django-concurrent-test-helper
 toml==0.10.2
     # via django-migration-linter
-tomli==1.2.3
+tomli==2.5.0
     # via pytest
 typing-extensions==4.15.0
     # via
