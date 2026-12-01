@@ -108,7 +108,7 @@
     "workbox-core": "^7.4.0",
     "workbox-precaching": "^7.4.0",
     "workbox-routing": "^7.3.0",
-    "workbox-strategies": "^7.3.0",
+    "workbox-strategies": "^7.4.1",
     "workbox-window": "^7.3.0"
   },
   "devDependencies": {
