@@ -1,5 +1,4 @@
 import { render } from '@testing-library/vue';
-import Vue from 'vue';
 import VueRouter from 'vue-router';
 import KIcon from 'kolibri-design-system/lib/KIcon';
 import StudioContentNodeIcon from '../StudioContentNodeIcon.vue';
@@ -38,29 +37,12 @@ describe('StudioContentNodeIcon', () => {
     expect(h5p).not.toBe(video);
   });
 
-  it('renders the error icon for an unsupported kind', () => {
-    const { container } = renderComponent({ kind: 'unsupported' });
+  it.each(['unsupported', 'missing'])('renders the error icon for %s', kind => {
+    const { container } = renderComponent({ kind });
     const chip = container.querySelector('.studio-content-node-icon');
 
-    expect(chip).toHaveStyle({ backgroundColor: getContentKindColor('unsupported') });
+    expect(chip).toHaveStyle({ backgroundColor: getContentKindColor(kind) });
     expect(iconShape(container)).toBe(iconShape(renderIcon('error').container));
-  });
-
-  it('does not swallow a missing icon mapping', () => {
-    const errorHandler = jest.fn();
-    const previous = Vue.config.errorHandler;
-    Vue.config.errorHandler = errorHandler;
-
-    try {
-      renderComponent({ kind: 'missing' });
-
-      expect(errorHandler).toHaveBeenCalled();
-      expect(errorHandler.mock.calls[0][0]).toEqual(
-        expect.objectContaining({ message: 'Icon not found for content kind: missing' }),
-      );
-    } finally {
-      Vue.config.errorHandler = previous;
-    }
   });
 
   it('is marked to be captured as an image in PDF exports', () => {

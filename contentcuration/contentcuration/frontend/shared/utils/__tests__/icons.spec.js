@@ -11,7 +11,6 @@ describe('getContentKindIcon', () => {
     ['html5', 'html5'],
     ['h5p', 'html5'],
     ['zim', 'html5'],
-    ['unsupported', 'error'],
   ])('maps %s to %s', (kind, icon) => {
     expect(getContentKindIcon(kind)).toBe(icon);
   });
@@ -21,7 +20,7 @@ describe('getContentKindIcon', () => {
     expect(getContentKindIcon('h5p', true)).toBe('html5');
   });
 
-  it('throws when a kind has no mapping', () => {
-    expect(() => getContentKindIcon('missing')).toThrow('Icon not found for content kind: missing');
+  it.each(['missing', 'unsupported'])('throws when %s has no mapping', kind => {
+    expect(() => getContentKindIcon(kind)).toThrow(`Icon not found for content kind: ${kind}`);
   });
 });

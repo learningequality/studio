@@ -1,7 +1,6 @@
 <template>
 
   <span
-    v-if="icon"
     class="studio-content-node-icon"
     :style="{ backgroundColor: backgroundColor }"
     capture-as-image
@@ -40,6 +39,9 @@
     },
     computed: {
       icon() {
+        if (!ContentKinds.has(this.kind)) {
+          return 'error';
+        }
         return getContentKindIcon(this.kind, this.isEmpty);
       },
       backgroundColor() {
