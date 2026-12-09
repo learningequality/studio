@@ -260,6 +260,21 @@ class ApiAddNodesToTreeTestCase(StudioTestCase):
         )
         self.assertEqual(response.status_code, 400, response.content)
 
+    def test_add_nodes__slideshow_rejected(self):
+        slideshow_node = self._make_node_data()
+        slideshow_node["kind"] = content_kinds.SLIDESHOW
+        test_data = {
+            "root_id": self.root_node.id,
+            "content_data": [slideshow_node],
+        }
+        response = self.admin_client().post(
+            reverse_lazy("api_add_nodes_to_tree"), data=test_data, format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertFalse(
+            ContentNode.objects.filter(node_id=slideshow_node["node_id"]).exists()
+        )
+
     def test_invalid_metadata_label_excluded(self):
         invalid_metadata_labels = self._make_node_data()
         invalid_metadata_labels["title"] = "invalid_metadata_labels"
@@ -1078,6 +1093,22 @@ class ApiAddRemoteNodesToTreeTestCase(StudioTestCase):
         # check that we returned 200 with that POST request
         assert self.resp.status_code == 200, "Got a request error: {}".format(
             self.resp.content
+        )
+
+    def test_slideshow_source_rejected(self):
+        ContentNode.objects.filter(pk=self.source_video.pk).update(
+            kind_id=content_kinds.SLIDESHOW
+        )
+        response = self.admin_client().post(
+            reverse_lazy("api_add_nodes_to_tree"),
+            data={"root_id": self.root_node.id, "content_data": [self.valid_node]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertFalse(
+            self.root_node.get_descendants()
+            .filter(kind_id=content_kinds.SLIDESHOW)
+            .exists()
         )
 
     def test_creates_nodes(self):
