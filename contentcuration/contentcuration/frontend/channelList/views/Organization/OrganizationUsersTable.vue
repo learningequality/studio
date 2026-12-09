@@ -19,7 +19,7 @@
       <template #cell="{ content, colIndex, rowIndex }">
         <span v-if="colIndex < 3">{{ content }}</span>
         <KIconButton
-          v-else-if="!isSoleActiveAdmin(rows[rowIndex][3])"
+          v-else-if="rows[rowIndex][3].manageable"
           icon="optionsVertical"
           appearance="flat-button"
           :ariaLabel="organizationStrings.optionsFor$({ email: rows[rowIndex][1] })"
@@ -31,7 +31,11 @@
             />
           </template>
         </KIconButton>
-        <span v-else></span>
+        <span
+          v-else
+          :ref="`placeholder-${rows[rowIndex][3].id}`"
+          class="options-placeholder"
+        ></span>
       </template>
     </KTable>
 
@@ -63,10 +67,12 @@
 
 <script>
 
+  import { computed } from 'vue';
   import useKShow from 'kolibri-design-system/lib/composables/useKShow';
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { OrganizationRoles, InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
+  import useStore from 'shared/composables/useStore';
   import { organizationStrings } from 'shared/strings/organizationStrings';
 
   const roleLabels = {
@@ -92,7 +98,10 @@
     setup() {
       const { show } = useKShow();
       const { createSnackbar } = useKSnackbar();
-      return { show, createSnackbar, organizationStrings };
+      const store = useStore();
+      const currentUserId = computed(() => store.getters.currentUserId);
+      const isAdmin = computed(() => store.getters.isAdmin);
+      return { show, createSnackbar, organizationStrings, currentUserId, isAdmin };
     },
     props: {
       members: {
@@ -144,7 +153,12 @@
           member.user_name || member.user_email,
           member.user_email,
           organizationStrings[`${roleLabels[member.role] || member.role}$`](),
-          { type: 'member', id: member.id, email: member.user_email },
+          {
+            type: 'member',
+            id: member.id,
+            email: member.user_email,
+            manageable: this.canManage(member),
+          },
         ]);
         const invitationRows = this.invitations.map(invitation => [
           `${invitation.first_name || ''} ${invitation.last_name || ''}`.trim() || invitation.email,
@@ -152,18 +166,24 @@
           organizationStrings[
             `${pendingRoleLabels[shareModeToRole[invitation.share_mode]] || 'pendingViewerRole'}$`
           ](),
-          { type: 'pending', id: invitation.id, email: invitation.email },
+          { type: 'pending', id: invitation.id, email: invitation.email, manageable: true },
         ]);
         return memberRows.concat(invitationRows);
       },
+      soleActiveAdminId() {
+        const activeAdmins = this.members.filter(member => member.role === OrganizationRoles.ADMIN);
+        return activeAdmins.length === 1 ? activeAdmins[0].id : null;
+      },
     },
     methods: {
-      isSoleActiveAdmin(target) {
-        if (target.type !== 'member') {
+      canManage(member) {
+        if (member.role !== OrganizationRoles.ADMIN) {
+          return true;
+        }
+        if (member.id === this.soleActiveAdminId) {
           return false;
         }
-        const activeAdmins = this.members.filter(member => member.role === OrganizationRoles.ADMIN);
-        return activeAdmins.length === 1 && activeAdmins[0].id === target.id;
+        return this.isAdmin || member.user === this.currentUserId;
       },
       menuOptions(target) {
         if (target.type === 'pending') {
@@ -200,9 +220,20 @@
         if (option.value === 'close') {
           this.closeTarget = target;
         } else {
-          this.changeRole(target.id, option.value).catch(error => {
-            this.handleMembershipError(error);
-          });
+          this.changeRole(target.id, option.value).then(
+            () => {
+              this.$nextTick(() => this.focusHiddenOptions(target.id));
+            },
+            error => {
+              this.handleMembershipError(error);
+            },
+          );
+        }
+      },
+      focusHiddenOptions(id) {
+        const placeholder = this.$refs[`placeholder-${id}`];
+        if (placeholder) {
+          placeholder.closest('[role="gridcell"]').focus();
         }
       },
       confirmClose() {
@@ -244,6 +275,11 @@
   .loader {
     margin: 48px auto;
     text-align: center;
+  }
+
+  .options-placeholder {
+    display: block;
+    height: 40px;
   }
 
 </style>
