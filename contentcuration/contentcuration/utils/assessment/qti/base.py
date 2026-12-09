@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from pydantic import BeforeValidator
 from pydantic import ConfigDict
 from pydantic import PrivateAttr
+from pydantic import ValidationError
 
 from .constants import Dir
 from .fields import entry_pattern as srcset_entry_pattern
@@ -239,10 +240,7 @@ class ElementTreeBase(BaseSequence, metaclass=RegistryMeta):
             raise ValueError(f"No registered class found for tag: {element.tag}")
 
         # Convert attributes to field data - Pydantic will handle type coercion
-        field_data = {}
-        for attr_name, attr_value in element.attrib.items():
-            field_name = cls._attr_name_to_field_name(attr_name)
-            field_data[field_name] = attr_value
+        field_data = cls._attributes_to_field_data(element)
 
         # Convert children and text
         children = cls._extract_children(element)
@@ -250,6 +248,29 @@ class ElementTreeBase(BaseSequence, metaclass=RegistryMeta):
             field_data["children"] = children
 
         return target_class(**field_data)
+
+    @classmethod
+    def invalid_attributes(cls, element: ET.Element) -> List[str]:
+        target_class = type(cls).get_class_for_tag(element.tag)
+        if target_class is None or not element.attrib:
+            return []
+        try:
+            target_class.model_validate(cls._attributes_to_field_data(element))
+        except ValidationError as e:
+            rejected = {error["loc"][0] for error in e.errors()}
+            return [
+                name
+                for name in element.attrib
+                if cls._attr_name_to_field_name(name) in rejected
+            ]
+        return []
+
+    @classmethod
+    def _attributes_to_field_data(cls, element: ET.Element) -> dict:
+        return {
+            cls._attr_name_to_field_name(name): value
+            for name, value in element.attrib.items()
+        }
 
     @classmethod
     def _attr_name_to_field_name(cls, attr_name: str) -> str:
