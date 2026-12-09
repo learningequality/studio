@@ -387,14 +387,6 @@ export const communityChannelsStrings = createTranslator('CommunityChannelsStrin
     context:
       'Message asking user to confirm they have distribution rights for special permissions content',
   },
-  previousPageAction: {
-    message: 'Previous',
-    context: 'Button text to navigate to the previous page in pagination',
-  },
-  nextPageAction: {
-    message: 'Next',
-    context: 'Button text to navigate to the next page in pagination',
-  },
   pageIndicator: {
     message: '{currentPage} of {totalPages}',
     context: 'Page indicator showing current page and total pages (e.g., "1 of 5")',
