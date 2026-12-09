@@ -1,4 +1,6 @@
 import { mount } from '@vue/test-utils';
+import flushPromises from 'flush-promises';
+import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import { factory } from '../../store';
 import FullNameForm from '../Account/FullNameForm';
 
@@ -17,6 +19,7 @@ describe('fullNameForm', () => {
   let wrapper;
 
   beforeEach(() => {
+    useKSnackbar().clearSnackbar();
     wrapper = makeWrapper();
   });
 
@@ -52,6 +55,8 @@ describe('fullNameForm', () => {
     const saveFullName = jest.spyOn(wrapper.vm, 'saveFullName');
     saveFullName.mockImplementation(() => Promise.resolve());
     wrapper.vm.onSubmit();
+    await flushPromises();
     expect(saveFullName).toHaveBeenCalled();
+    expect(useKSnackbar().snackbarOptions.value.text).toBe('Changes saved');
   });
 });
