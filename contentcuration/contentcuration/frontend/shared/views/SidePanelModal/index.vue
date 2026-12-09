@@ -4,7 +4,7 @@
     ref="sidePanel"
     :tabindex="0"
     :class="{ 'is-rtl': isRtl, 'is-mobile': isMobile }"
-    @keyup.esc="closePanel"
+    @keydown.esc.capture="handleEsc"
   >
     <transition name="side-panel">
       <KFocusTrap
@@ -218,6 +218,11 @@
       window.setTimeout(() => this.lastFocus.focus());
     },
     methods: {
+      handleEsc(event) {
+        // If a child (KDropdownMenu, KSelect) already handled Escape, don't close the panel
+        if (event.defaultPrevented) return;
+        this.closePanel();
+      },
       closePanel() {
         this.$emit('closePanel');
       },

@@ -106,6 +106,8 @@
         if (!this.handleKeyDown) {
           this.handleKeyDown = event => {
             if (event.key === 'Escape') {
+              // If a child (KDropdownMenu, KSelect) already handled Escape, don't close the modal
+              if (event.defaultPrevented) return;
               this.$emit('input', false);
             }
           };
