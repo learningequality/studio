@@ -16,7 +16,7 @@
       />
       <KSelect
         v-model="role"
-        data-test="role-select"
+        data-testid="role-select"
         :label="organizationStrings.roleLabel$()"
         :options="roleOptions"
       />
@@ -40,6 +40,7 @@
   import { InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
   import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'InviteOrganizationUserForm',
@@ -69,8 +70,8 @@
       roleOptions() {
         return [
           { label: organizationStrings.viewerRole$(), value: InvitationShareModes.VIEW_ONLY },
-          { label: organizationStrings.editorRole$(), value: InvitationShareModes.EDIT },
-          { label: organizationStrings.adminRole$(), value: InvitationShareModes.ADMIN },
+          { label: communityChannelsStrings.editorLabel$(), value: InvitationShareModes.EDIT },
+          { label: communityChannelsStrings.adminLabel$(), value: InvitationShareModes.ADMIN },
         ];
       },
     },

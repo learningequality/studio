@@ -123,4 +123,36 @@ describe('StudioMyOrganizations', () => {
     expect(fetchCollection).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(organizationStrings.noOrganizationsFound$())).not.toBeInTheDocument();
   });
+
+  it('declines a pending invitation after confirming the modal', async () => {
+    jest.spyOn(Invitation, 'fetchCollection').mockResolvedValue([
+      {
+        id: 'invite-1',
+        organization: 'org-1',
+        organization_name: 'Org One',
+        sender_name: 'Admin User',
+        share_mode: 'edit',
+        accepted: false,
+        declined: false,
+        revoked: false,
+      },
+    ]);
+    jest.spyOn(Organization, 'fetchCollection').mockResolvedValue([]);
+    const decline = jest.spyOn(Invitation, 'decline').mockResolvedValue();
+    const router = new VueRouter({
+      routes: [{ path: '/my-organizations', component: StudioMyOrganizations }],
+    });
+
+    render(StudioMyOrganizations, { localVue, router, store: createStore() });
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: organizationStrings.declineTooltip$({ organization: 'Org One' }),
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: organizationStrings.decline$() }));
+
+    expect(decline).toHaveBeenCalledWith('invite-1');
+  });
 });

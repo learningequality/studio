@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import ChannelOrganization from '../ChannelOrganization.vue';
 import { Channel, Invitation } from 'shared/data/resources';
 import { channelOrganizationStrings as strings } from 'shared/strings/organizationStrings';
+import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 jest.mock('shared/data/resources', () => ({
   Channel: { checkOrganizationMigration: jest.fn(), migrateOrganization: jest.fn() },
@@ -159,7 +160,7 @@ describe('ChannelOrganization', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(strings.error$());
     // A failed organization lookup must not disable unrelated channel edits.
     expect(emitted().blocked.slice(-1)[0]).toEqual([false]);
-    await userEvent.click(screen.getByRole('button', { name: strings.retry$() }));
+    await userEvent.click(screen.getByRole('button', { name: communityChannelsStrings.retry$() }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     await selectOrganization();
     await waitFor(() => expect(emitted().blocked.slice(-1)[0]).toEqual([true]));

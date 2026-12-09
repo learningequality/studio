@@ -1,14 +1,6 @@
 import { createTranslator } from 'shared/i18n';
 
 export const organizationStrings = createTranslator('OrganizationStrings', {
-  adminRole: {
-    message: 'Admin',
-    context: 'Label for the organization admin role',
-  },
-  editorRole: {
-    message: 'Editor',
-    context: 'Label for the organization editor role',
-  },
   viewerRole: {
     message: 'Viewer',
     context: 'Label for the organization viewer role',
@@ -24,10 +16,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   pendingViewerRole: {
     message: 'Pending Viewer',
     context: 'Label shown next to a pending invitation for the viewer role',
-  },
-  cancel: {
-    message: 'Cancel',
-    context: 'A label for an action that cancels a dialog',
   },
   moreOptions: {
     message: 'More options for {name}',
@@ -66,10 +54,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   createOrganization: {
     message: 'Create organization',
     context: 'Label for the button that creates a new organization',
-  },
-  changesSaved: {
-    message: 'Changes saved',
-    context: 'Confirmation message shown after successfully saving organization details',
   },
   organizationCreated: {
     message: 'Organization created',
@@ -147,10 +131,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   role: {
     message: 'Role',
     context: "Column header for a member's role in the organization members table",
-  },
-  options: {
-    message: 'Options',
-    context: 'Column header for the row actions menu in the organization members table',
   },
   optionsFor: {
     message: 'Options for {email}',
@@ -317,7 +297,6 @@ export const migrationTableStrings = createTranslator('MigrationTable', {
   channel: { message: 'Channel', context: 'Migration table column' },
   organization: { message: 'Organization', context: 'Migration table column' },
   user: { message: 'Requestor', context: 'Migration table column' },
-  options: { message: 'Options', context: 'Migration actions menu' },
   accept: { message: 'Accept', context: 'Approve channel migration' },
   decline: { message: 'Decline', context: 'Reject channel migration' },
   accepted: {
@@ -333,7 +312,6 @@ export const migrationTableStrings = createTranslator('MigrationTable', {
     message: 'Unable to load or resolve migrations. Please try again.',
     context: 'Migration API request failed',
   },
-  retry: { message: 'Retry', context: 'Reload migration table' },
 });
 
 export const channelOrganizationStrings = createTranslator('ChannelOrganization', {
@@ -360,5 +338,4 @@ export const channelOrganizationStrings = createTranslator('ChannelOrganization'
     message: 'Unable to update the organization. Please try again.',
     context: 'Organization request failed',
   },
-  retry: { message: 'Retry', context: 'Reload organization choices' },
 });

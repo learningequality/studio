@@ -5,6 +5,7 @@ import { Store } from 'vuex';
 import StudioMyChannels from '../index.vue';
 import { channelOrganizationFilterStrings as filterStrings } from 'shared/strings/channelOrganizationFilterStrings';
 import { studioMyChannelsStrings as strings } from 'shared/strings/studioMyChannelsStrings';
+import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 import { Organization } from 'shared/data/resources';
 import { ChannelListTypes } from 'shared/constants';
 import { redirectBrowser } from 'shared/utils/navigation';
@@ -171,7 +172,9 @@ describe('StudioMyChannels', () => {
       Organization.fetchCollection.mockResolvedValue([
         { id: 'retry-org', name: 'Recovered organization' },
       ]);
-      await userEvent.click(screen.getByRole('button', { name: filterStrings.retry$() }));
+      await userEvent.click(
+        screen.getByRole('button', { name: communityChannelsStrings.retry$() }),
+      );
       await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
       await chooseOrganization('Recovered organization');
       await waitFor(() => expect(router.currentRoute.query.organization).toBe('retry-org'));

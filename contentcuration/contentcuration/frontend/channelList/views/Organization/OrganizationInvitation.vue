@@ -37,7 +37,7 @@
       v-if="dialog"
       size="small"
       :submitText="organizationStrings.decline$()"
-      :cancelText="organizationStrings.cancel$()"
+      :cancelText="cancelAction$()"
       :title="organizationStrings.decliningInvitation$()"
       data-testid="organization-invitation-modal"
       @submit="declineAndClose"
@@ -56,9 +56,14 @@
 
   import { InvitationShareModes } from '../../constants';
   import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'OrganizationInvitation',
+    setup() {
+      const { cancelAction$ } = communityChannelsStrings;
+      return { cancelAction$ };
+    },
     props: {
       invitation: {
         type: Object,

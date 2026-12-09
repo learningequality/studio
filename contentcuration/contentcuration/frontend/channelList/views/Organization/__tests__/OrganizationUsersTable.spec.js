@@ -5,6 +5,7 @@ import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationUsersTable from '../OrganizationUsersTable.vue';
 import { organizationStrings } from 'shared/strings/organizationStrings';
+import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -89,6 +90,46 @@ describe('OrganizationUsersTable', () => {
     await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
 
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
+  });
+
+  it('revokes a pending invitation after confirming the modal', async () => {
+    const props = baseProps();
+    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'pending@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationStrings.revokeInvitation$()));
+    await user.click(
+      screen.getByRole('button', { name: organizationStrings.revokeInvitationConfirm$() }),
+    );
+
+    expect(props.revokeInvitation).toHaveBeenCalledWith('invite-1');
+  });
+
+  it('labels each row with its role', () => {
+    const props = baseProps();
+    props.members.push({
+      id: 'role-3',
+      user_first_name: 'Eve',
+      user_last_name: 'Smith',
+      user_name: 'Eve Smith',
+      user_email: 'eve@example.com',
+      role: 'editor',
+    });
+    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+
+    const roleCell = email => {
+      const row = screen.getAllByText(email)[0].closest('tr');
+      return row.querySelectorAll('td, th')[2].textContent.trim();
+    };
+    expect(roleCell('ann@example.com')).toBe(communityChannelsStrings.adminLabel$());
+    expect(roleCell('eve@example.com')).toBe(communityChannelsStrings.editorLabel$());
+    expect(roleCell('bob@example.com')).toBe(organizationStrings.viewerRole$());
+    expect(roleCell('pending@example.com')).toBe(organizationStrings.pendingEditorRole$());
   });
 
   it('hides the options button for the sole active admin', () => {

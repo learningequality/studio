@@ -39,7 +39,7 @@
       v-if="closeTarget"
       :title="organizationStrings.closeRoleTitle$()"
       :submitText="organizationStrings.closeRoleConfirm$()"
-      :cancelText="organizationStrings.cancel$()"
+      :cancelText="cancelAction$()"
       @submit="confirmClose"
       @cancel="closeTarget = null"
     >
@@ -50,7 +50,7 @@
       v-if="revokeTarget"
       :title="organizationStrings.revokeInvitationTitle$()"
       :submitText="organizationStrings.revokeInvitationConfirm$()"
-      :cancelText="organizationStrings.cancel$()"
+      :cancelText="cancelAction$()"
       @submit="confirmRevoke"
       @cancel="revokeTarget = null"
     >
@@ -68,17 +68,19 @@
   import { OrganizationRoles, InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
   import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+  import { commonStrings } from 'shared/strings/commonStrings';
 
   const roleLabels = {
-    [OrganizationRoles.ADMIN]: 'adminRole',
-    [OrganizationRoles.EDITOR]: 'editorRole',
-    [OrganizationRoles.VIEWER]: 'viewerRole',
+    [OrganizationRoles.ADMIN]: communityChannelsStrings.adminLabel$,
+    [OrganizationRoles.EDITOR]: communityChannelsStrings.editorLabel$,
+    [OrganizationRoles.VIEWER]: organizationStrings.viewerRole$,
   };
 
   const pendingRoleLabels = {
-    [OrganizationRoles.ADMIN]: 'pendingAdminRole',
-    [OrganizationRoles.EDITOR]: 'pendingEditorRole',
-    [OrganizationRoles.VIEWER]: 'pendingViewerRole',
+    [OrganizationRoles.ADMIN]: organizationStrings.pendingAdminRole$,
+    [OrganizationRoles.EDITOR]: organizationStrings.pendingEditorRole$,
+    [OrganizationRoles.VIEWER]: organizationStrings.pendingViewerRole$,
   };
 
   const shareModeToRole = {
@@ -92,7 +94,8 @@
     setup() {
       const { show } = useKShow();
       const { createSnackbar } = useKSnackbar();
-      return { show, createSnackbar, organizationStrings };
+      const { cancelAction$ } = communityChannelsStrings;
+      return { show, createSnackbar, organizationStrings, cancelAction$ };
     },
     props: {
       members: {
@@ -136,22 +139,23 @@
           { label: organizationStrings.name$(), dataType: 'string', columnId: 'name' },
           { label: organizationStrings.email$(), dataType: 'string', columnId: 'email' },
           { label: organizationStrings.role$(), dataType: 'string', columnId: 'role' },
-          { label: organizationStrings.options$(), dataType: 'undefined', columnId: 'options' },
+          { label: commonStrings.optionsLabel$(), dataType: 'undefined', columnId: 'options' },
         ];
       },
       rows() {
         const memberRows = this.members.map(member => [
           member.user_name || member.user_email,
           member.user_email,
-          organizationStrings[`${roleLabels[member.role] || member.role}$`](),
+          roleLabels[member.role](),
           { type: 'member', id: member.id, email: member.user_email },
         ]);
         const invitationRows = this.invitations.map(invitation => [
           `${invitation.first_name || ''} ${invitation.last_name || ''}`.trim() || invitation.email,
           invitation.email,
-          organizationStrings[
-            `${pendingRoleLabels[shareModeToRole[invitation.share_mode]] || 'pendingViewerRole'}$`
-          ](),
+          (
+            pendingRoleLabels[shareModeToRole[invitation.share_mode]] ||
+            organizationStrings.pendingViewerRole$
+          )(),
           { type: 'pending', id: invitation.id, email: invitation.email },
         ]);
         return memberRows.concat(invitationRows);

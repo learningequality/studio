@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import InviteOrganizationUserForm from '../InviteOrganizationUserForm.vue';
 import { organizationStrings } from 'shared/strings/organizationStrings';
+import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -61,6 +62,36 @@ describe('InviteOrganizationUserForm', () => {
       organizationId: 'org-1',
       email: 'new@example.com',
       shareMode: 'view',
+    });
+  });
+
+  it.each([
+    ['editor', () => communityChannelsStrings.editorLabel$(), 'edit'],
+    ['admin', () => communityChannelsStrings.adminLabel$(), 'admin'],
+  ])('sends the %s share mode when that role is chosen', async (_, label, shareMode) => {
+    const sendInvitation = jest.fn().mockResolvedValue({});
+    render(InviteOrganizationUserForm, {
+      localVue,
+      router,
+      store: createStore(),
+      props: { organizationId: 'org-1', sendInvitation },
+    });
+
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByRole('textbox', { name: organizationStrings.emailLabel$() }),
+      'new@example.com',
+    );
+    await user.click(
+      within(screen.getByTestId('role-select')).getByText(organizationStrings.roleLabel$()),
+    );
+    await user.click(await screen.findByText(label()));
+    await user.click(screen.getByRole('button', { name: organizationStrings.sendInvitation$() }));
+
+    expect(sendInvitation).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      email: 'new@example.com',
+      shareMode,
     });
   });
 });

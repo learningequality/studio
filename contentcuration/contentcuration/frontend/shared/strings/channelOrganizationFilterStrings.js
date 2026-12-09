@@ -17,8 +17,4 @@ export const channelOrganizationFilterStrings = createTranslator('ChannelOrganiz
     message: 'Unable to load organizations. Please try again.',
     context: 'Error loading organization filter options',
   },
-  retry: {
-    message: 'Retry',
-    context: 'Reload organization filter options',
-  },
 });

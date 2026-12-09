@@ -3,6 +3,7 @@ import { useRoute } from 'vue-router/composables';
 import { Organization } from 'shared/data/resources';
 import { useFilter } from 'shared/composables/useFilter';
 import { channelOrganizationFilterStrings as strings } from 'shared/strings/channelOrganizationFilterStrings';
+import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 // Memberships include organizations with no channels in this list. Also retain
 // organizations on directly shared channels where the user is not a member.
@@ -58,7 +59,7 @@ export function useChannelOrganizationFilter(channels) {
     organizationLoadError,
     loadOrganizations,
     organizationLoadError$: strings.loadError$,
-    retryOrganizations$: strings.retry$,
+    retryOrganizations$: communityChannelsStrings.retry$,
     organizationFilter: filter,
     organizationOptions: options,
     filteredChannels,
