@@ -189,7 +189,8 @@
         if (this.isAdmin || target.userId !== this.currentUserId) {
           options.push({ label: organizationStrings.closeRole$(), value: 'close' });
         }
-        return options;
+        const { role } = this.members.find(member => member.id === target.id);
+        return options.filter(option => option.value !== role);
       },
       handleSelect(option, target) {
         if (target.type === 'pending') {
