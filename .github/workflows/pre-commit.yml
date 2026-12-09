@@ -58,7 +58,4 @@ jobs:
       run: |
         pnpm install --frozen-lockfile
         pnpm rebuild node-sass
-    - uses: pre-commit/action@v3.0.1
-    - name: Run pre-commit-ci-lite
-      uses: pre-commit-ci/lite-action@v1.2.0
-      if: always()
+    - uses: j178/prek-action@v3.1.2
