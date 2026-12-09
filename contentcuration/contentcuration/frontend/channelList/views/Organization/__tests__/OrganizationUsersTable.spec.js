@@ -5,6 +5,7 @@ import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationUsersTable from '../OrganizationUsersTable.vue';
 import { organizationStrings } from 'shared/strings/organizationStrings';
+import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -98,6 +99,49 @@ describe('OrganizationUsersTable', () => {
     await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
 
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
+  });
+
+  it('revokes a pending invitation after confirming the modal', async () => {
+    const props = baseProps();
+    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+
+    const user = userEvent.setup();
+    await openMenuFor(user, 'pending@example.com');
+    await user.click(screen.getByText(organizationStrings.revokeInvitation$()));
+    await user.click(
+      screen.getByRole('button', { name: organizationStrings.revokeInvitationConfirm$() }),
+    );
+
+    expect(props.revokeInvitation).toHaveBeenCalledWith('invite-1');
+  });
+
+  it('labels each row with its role', () => {
+    const props = baseProps();
+    props.members.push({
+      id: 'role-3',
+      user_first_name: 'Eve',
+      user_last_name: 'Smith',
+      user_name: 'Eve Smith',
+      user_email: 'eve@example.com',
+      role: 'editor',
+    });
+    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+
+    const roles = Object.fromEntries(
+      within(screen.getByRole('grid'))
+        .getAllByRole('row')
+        .slice(1)
+        .map(row => {
+          const cells = within(row).getAllByRole('gridcell');
+          return [cells[1].textContent.trim(), cells[2].textContent.trim()];
+        }),
+    );
+    expect(roles).toEqual({
+      'ann@example.com': communityChannelsStrings.adminLabel$(),
+      'bob@example.com': organizationStrings.viewerRole$(),
+      'eve@example.com': communityChannelsStrings.editorLabel$(),
+      'pending@example.com': organizationStrings.pendingEditorRole$(),
+    });
   });
 
   it('hides the options button for the sole active admin', () => {

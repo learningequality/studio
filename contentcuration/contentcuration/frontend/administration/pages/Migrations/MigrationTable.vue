@@ -21,7 +21,7 @@
     >
       {{ strings.error$() }}
       <KButton
-        :text="strings.retry$()"
+        :text="retry$()"
         @click="load"
       />
     </p>
@@ -41,7 +41,7 @@
         />
         <KButton
           v-else-if="colIndex === 3"
-          :text="strings.options$()"
+          :text="optionsLabel$()"
           :data-migration-id="content"
           hasDropdown
           :disabled="Boolean(resolving)"
@@ -72,6 +72,8 @@
   import { RouteNames } from '../../constants';
   import { Invitation } from 'shared/data/resources';
   import { migrationTableStrings as strings } from 'shared/strings/organizationStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+  import { commonStrings } from 'shared/strings/commonStrings';
 
   export default {
     name: 'MigrationTable',
@@ -84,11 +86,12 @@
       const error = ref(false);
       const resolving = ref(null);
       const headers = computed(() =>
-        ['channel', 'organization', 'user', 'options'].map(key => ({
-          label: strings[`${key}$`](),
-          columnId: key,
-          dataType: 'string',
-        })),
+        [
+          ['channel', strings.channel$],
+          ['organization', strings.organization$],
+          ['user', strings.user$],
+          ['options', commonStrings.optionsLabel$],
+        ].map(([columnId, label]) => ({ label: label(), columnId, dataType: 'string' })),
       );
       const rows = computed(() =>
         migrations.value.map(item => [
@@ -145,6 +148,8 @@
         heading,
         confirmation,
         strings,
+        retry$: communityChannelsStrings.retry$,
+        optionsLabel$: commonStrings.optionsLabel$,
         channelRoute: RouteNames.CHANNEL,
         migrations,
         loading,

@@ -19,7 +19,7 @@
 
     <template #belowTitle>
       <div class="below-title">
-        <span>{{ roleLabel }}</span>
+        <span data-testid="organization-role">{{ roleLabel }}</span>
         <div
           v-if="organization.description"
           class="desc notranslate"
@@ -58,6 +58,7 @@
 
   import { OrganizationRoles, OrganizationEditTabs, RouteNames } from '../../constants';
   import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'OrganizationCard',
@@ -77,8 +78,8 @@
     computed: {
       roleLabel() {
         const labels = {
-          [OrganizationRoles.ADMIN]: organizationStrings.adminRole$(),
-          [OrganizationRoles.EDITOR]: organizationStrings.editorRole$(),
+          [OrganizationRoles.ADMIN]: communityChannelsStrings.adminLabel$(),
+          [OrganizationRoles.EDITOR]: communityChannelsStrings.editorLabel$(),
           [OrganizationRoles.VIEWER]: organizationStrings.viewerRole$(),
         };
         return labels[this.organization.role] || '';

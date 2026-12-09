@@ -69,6 +69,7 @@
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { getApiErrorMessage } from '../../utils';
   import { organizationStrings } from 'shared/strings/organizationStrings';
+  import commonStrings from 'shared/translator';
 
   export default {
     name: 'OrganizationDetailsTab',
@@ -136,7 +137,11 @@
               });
               this.$emit('created', organization.id);
             } else {
-              this.createSnackbar({ text: organizationStrings.changesSaved$(), announce: true });
+              this.createSnackbar({
+                /* eslint-disable-next-line kolibri/vue-no-undefined-string-uses */
+                text: commonStrings.$tr('changesSaved'),
+                announce: true,
+              });
             }
           })
           .catch(error => {

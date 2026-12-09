@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
+import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import Vuex, { Store } from 'vuex';
 import OrganizationDetailsTab from '../OrganizationDetailsTab.vue';
 import { organizationStrings } from 'shared/strings/organizationStrings';
@@ -25,6 +26,10 @@ const createStore = () => {
 };
 
 describe('OrganizationDetailsTab', () => {
+  beforeEach(() => {
+    useKSnackbar().clearSnackbar();
+  });
+
   it('shows a loader while loading', () => {
     render(OrganizationDetailsTab, {
       localVue,
@@ -77,6 +82,8 @@ describe('OrganizationDetailsTab', () => {
       name: 'Renamed Org',
       description: '',
     });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(useKSnackbar().snackbarOptions.value.text).toBe('Changes saved');
   });
 
   it('does not save when the name is blank', async () => {

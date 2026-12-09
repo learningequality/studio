@@ -16,7 +16,7 @@
     >
       {{ strings.error$() }}
       <KButton
-        :text="strings.retry$()"
+        :text="retry$()"
         @click="load"
       />
     </p>
@@ -66,6 +66,7 @@
   import uniqueId from 'lodash/uniqueId';
   import { Channel, Invitation } from 'shared/data/resources';
   import { channelOrganizationStrings as strings } from 'shared/strings/organizationStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'ChannelOrganization',
@@ -227,6 +228,7 @@
         noticeId,
         notice,
         strings,
+        retry$: communityChannelsStrings.retry$,
         selected,
         options,
         pending,
