@@ -1,10 +1,10 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationUsersTable from '../OrganizationUsersTable.vue';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
@@ -68,10 +68,10 @@ describe('OrganizationUsersTable', () => {
     const user = userEvent.setup();
     await user.click(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'pending@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'pending@example.com' }),
       }),
     );
-    await user.click(screen.getByText(organizationStrings.resendInvitation$()));
+    await user.click(screen.getByText(organizationsStrings.resendInvitation$()));
 
     expect(props.resendInvitation).toHaveBeenCalledWith('invite-1');
   });
@@ -83,11 +83,13 @@ describe('OrganizationUsersTable', () => {
     const user = userEvent.setup();
     await user.click(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'bob@example.com' }),
       }),
     );
-    await user.click(screen.getByText(organizationStrings.closeRole$()));
-    await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
+    await user.click(screen.getByText(organizationsStrings.closeRole$()));
+    await user.click(
+      screen.getByRole('button', { name: organizationsStrings.closeRoleConfirm$() }),
+    );
 
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
   });
@@ -99,12 +101,12 @@ describe('OrganizationUsersTable', () => {
     const user = userEvent.setup();
     await user.click(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'pending@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'pending@example.com' }),
       }),
     );
-    await user.click(screen.getByText(organizationStrings.revokeInvitation$()));
+    await user.click(screen.getByText(organizationsStrings.revokeInvitation$()));
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.revokeInvitationConfirm$() }),
+      screen.getByRole('button', { name: organizationsStrings.revokeInvitationConfirm$() }),
     );
 
     expect(props.revokeInvitation).toHaveBeenCalledWith('invite-1');
@@ -122,14 +124,21 @@ describe('OrganizationUsersTable', () => {
     });
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
 
-    const roleCell = email => {
-      const row = screen.getAllByText(email)[0].closest('tr');
-      return row.querySelectorAll('td, th')[2].textContent.trim();
-    };
-    expect(roleCell('ann@example.com')).toBe(communityChannelsStrings.adminLabel$());
-    expect(roleCell('eve@example.com')).toBe(communityChannelsStrings.editorLabel$());
-    expect(roleCell('bob@example.com')).toBe(organizationStrings.viewerRole$());
-    expect(roleCell('pending@example.com')).toBe(organizationStrings.pendingEditorRole$());
+    const roles = Object.fromEntries(
+      within(screen.getByRole('grid'))
+        .getAllByRole('row')
+        .slice(1)
+        .map(row => {
+          const cells = within(row).getAllByRole('gridcell');
+          return [cells[1].textContent.trim(), cells[2].textContent.trim()];
+        }),
+    );
+    expect(roles).toEqual({
+      'ann@example.com': communityChannelsStrings.adminLabel$(),
+      'bob@example.com': organizationsStrings.viewerRole$(),
+      'eve@example.com': communityChannelsStrings.editorLabel$(),
+      'pending@example.com': organizationsStrings.pendingEditorRole$(),
+    });
   });
 
   it('hides the options button for the sole active admin', () => {
@@ -137,7 +146,7 @@ describe('OrganizationUsersTable', () => {
 
     expect(
       screen.queryByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'ann@example.com' }),
       }),
     ).not.toBeInTheDocument();
   });
@@ -156,12 +165,12 @@ describe('OrganizationUsersTable', () => {
 
     expect(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'ann@example.com' }),
       }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'cara@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'cara@example.com' }),
       }),
     ).toBeInTheDocument();
   });

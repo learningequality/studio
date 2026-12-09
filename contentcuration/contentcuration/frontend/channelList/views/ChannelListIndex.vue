@@ -80,6 +80,7 @@
   import StudioOfflineAlert from 'shared/views/StudioOfflineAlert.vue';
   import PolicyModals from 'shared/views/policies/PolicyModals';
   import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
 
   const CATALOG_PAGES = [
     RouteNames.CATALOG_ITEMS,
@@ -114,9 +115,11 @@
     setup() {
       const { createSnackbar } = useKSnackbar();
       const { communityLibraryLabel$ } = communityChannelsStrings;
+      const { myOrganizations$ } = organizationsStrings;
       return {
         createSnackbar,
         communityLibraryLabel$,
+        myOrganizations$,
       };
     },
     computed: {
@@ -141,7 +144,7 @@
           if (listType === ChannelListTypes.EDITABLE) {
             tabs.push({
               id: 'myOrganizations',
-              label: this.$tr('myOrganizations'),
+              label: this.myOrganizations$(),
               to: this.myOrganizationsLink,
               badgeValue: 0,
               analyticsLabel: 'MY_ORGANIZATIONS',
@@ -279,7 +282,7 @@
         if (routeName === RouteNames.CHANNEL_SETS) {
           title = this.$tr('channelSets');
         } else if (routeName === RouteNames.MY_ORGANIZATIONS) {
-          title = this.$tr('myOrganizations');
+          title = this.myOrganizations$();
         } else if (routeName === RouteNames.CATALOG_ITEMS) {
           title = this.translateConstant('public');
         } else if (routeName === RouteNames.CHANNELS_VIEW_ONLY) {
@@ -300,7 +303,6 @@
     },
     $trs: {
       channelSets: 'Collections',
-      myOrganizations: 'My organizations',
       catalog: 'Kolibri Library',
       libraryTitle: 'Kolibri Content Library Catalog',
       frequentlyAskedQuestions: 'Frequently asked questions',

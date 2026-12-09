@@ -6,7 +6,7 @@ import Vuex, { Store } from 'vuex';
 import OrganizationEditPage from '../OrganizationEditPage.vue';
 import { RouteNames } from '../../../constants';
 import { Organization } from 'shared/data/resources';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -104,7 +104,7 @@ describe('OrganizationEditPage', () => {
     });
 
     expect(
-      screen.getByRole('tab', { name: organizationStrings.channelsTab$() }),
+      screen.getByRole('tab', { name: organizationsStrings.channelsTab$() }),
     ).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Alpha/ })).toBeInTheDocument();
     expect(Organization.fetchChannels).toHaveBeenCalledWith('org-1');
@@ -139,13 +139,13 @@ describe('OrganizationEditPage', () => {
     });
 
     expect(
-      screen.queryByRole('tab', { name: organizationStrings.sharingTab$() }),
+      screen.queryByRole('tab', { name: organizationsStrings.sharingTab$() }),
     ).not.toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.type(screen.getByRole('textbox', { name: 'Organization name' }), 'New Org');
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.createOrganization$() }),
+      screen.getByRole('button', { name: organizationsStrings.createOrganization$() }),
     );
 
     await screen.findByRole('textbox', { name: 'Organization name' });

@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import ChannelOrganization from '../ChannelOrganization.vue';
 import { Channel, Invitation } from 'shared/data/resources';
-import { channelOrganizationStrings as strings } from 'shared/strings/organizationStrings';
+import { organizationsStrings as strings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 jest.mock('shared/data/resources', () => ({
@@ -17,7 +17,7 @@ const state = {
 };
 
 async function selectOrganization() {
-  await userEvent.click(await screen.findByText(strings.label$()));
+  await userEvent.click(await screen.findByText(strings.channelOrganizationLabel$()));
   await userEvent.click(screen.getByText('Destination', { selector: '.ui-select-option-basic' }));
 }
 
@@ -43,14 +43,18 @@ describe('ChannelOrganization', () => {
         can_decline: true,
       },
     });
-    await userEvent.click(await screen.findByRole('button', { name: strings.createTicket$() }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: strings.createTicketAction$() }),
+    );
     await waitFor(() => expect(Invitation.createMigration).toHaveBeenCalledWith('channel', 'org'));
-    expect(await screen.findByRole('button', { name: strings.decline$() })).toHaveFocus();
-    expect(screen.getByRole('button', { name: strings.decline$() })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: strings.declineAction$() })).toHaveFocus();
+    expect(screen.getByRole('button', { name: strings.declineAction$() })).toHaveAttribute(
       'aria-describedby',
       screen.getByRole('status').id,
     );
-    expect(screen.getByText(strings.pending$({ organization: 'Destination' }))).toBeInTheDocument();
+    expect(
+      screen.getByText(strings.migrationPending$({ organization: 'Destination' })),
+    ).toBeInTheDocument();
   });
 
   it('does not offer decline to another channel editor', async () => {
@@ -65,9 +69,11 @@ describe('ChannelOrganization', () => {
     });
     render(ChannelOrganization, { routes: [], props: { channelId: 'channel' } });
     expect(
-      await screen.findByText(strings.pending$({ organization: 'Destination' })),
+      await screen.findByText(strings.migrationPending$({ organization: 'Destination' })),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: strings.decline$() })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: strings.declineAction$() }),
+    ).not.toBeInTheDocument();
   });
   it('keeps the current organization visible and restores focus after decline', async () => {
     Channel.checkOrganizationMigration.mockResolvedValue({
@@ -89,17 +95,17 @@ describe('ChannelOrganization', () => {
       await screen.findByText('Aurora', { selector: '.ui-select-display-value' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(
-      strings.pending$({ organization: 'Destination' }),
+      strings.migrationPending$({ organization: 'Destination' }),
     );
     Channel.checkOrganizationMigration.mockResolvedValue({
       ...state,
       organization: 'source',
       organization_name: 'Aurora',
     });
-    await userEvent.click(screen.getByRole('button', { name: strings.decline$() }));
+    await userEvent.click(screen.getByRole('button', { name: strings.declineAction$() }));
     await waitFor(() => expect(container.querySelector('.ui-select-label')).toHaveFocus());
     expect(Invitation.decline).toHaveBeenCalledWith('request');
-    expect(screen.getByRole('status')).toHaveTextContent(strings.declined$());
+    expect(screen.getByRole('status')).toHaveTextContent(strings.migrationRequestDeclined$());
     expect(
       screen.getByText('Aurora', { selector: '.ui-select-display-value' }),
     ).toBeInTheDocument();
@@ -110,7 +116,9 @@ describe('ChannelOrganization', () => {
       routes: [],
       props: { channelId: 'channel', standalone: true },
     });
-    await screen.findByText(strings.select$(), { selector: '.ui-select-display-value' });
+    await screen.findByText(strings.selectOrganization$(), {
+      selector: '.ui-select-display-value',
+    });
     let finish;
     Channel.checkOrganizationMigration.mockReturnValue(
       new Promise(resolve => {
@@ -125,10 +133,12 @@ describe('ChannelOrganization', () => {
     );
     expect(select).toHaveAttribute('tabindex', '0');
     expect(select).toHaveFocus();
-    expect(screen.getByRole('button', { name: strings.save$() })).toBeDisabled();
+    expect(screen.getByRole('button', { name: strings.saveOrganizationAction$() })).toBeDisabled();
     finish({ ...state, uncontested: false });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(strings.contested$()));
-    expect(screen.getByRole('button', { name: strings.createTicket$() })).toHaveAttribute(
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(strings.migrationContested$()),
+    );
+    expect(screen.getByRole('button', { name: strings.createTicketAction$() })).toHaveAttribute(
       'aria-describedby',
       screen.getByRole('status').id,
     );
@@ -141,14 +151,14 @@ describe('ChannelOrganization', () => {
     Channel.migrateOrganization.mockResolvedValue({ organization: 'org' });
     render(ChannelOrganization, { routes: [], props: { channelId: 'channel', standalone: true } });
     await selectOrganization();
-    const button = screen.getByRole('button', { name: strings.save$() });
+    const button = screen.getByRole('button', { name: strings.saveOrganizationAction$() });
     await waitFor(() => expect(button).toBeEnabled());
     expect(Channel.migrateOrganization).not.toHaveBeenCalled();
     Channel.checkOrganizationMigration.mockResolvedValue({ ...state, organization: 'org' });
     await userEvent.click(button);
     await waitFor(() => expect(Channel.migrateOrganization).toHaveBeenCalledWith('channel', 'org'));
     await waitFor(() => expect(button).toBeDisabled());
-    expect(screen.getByRole('status')).toHaveTextContent(strings.saved$());
+    expect(screen.getByRole('status')).toHaveTextContent(strings.channelOrganizationSaved$());
   });
 
   it('recovers after a failed organization request', async () => {
@@ -157,7 +167,7 @@ describe('ChannelOrganization', () => {
       routes: [],
       props: { channelId: 'channel' },
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent(strings.error$());
+    expect(await screen.findByRole('alert')).toHaveTextContent(strings.organizationUpdateError$());
     // A failed organization lookup must not disable unrelated channel edits.
     expect(emitted().blocked.slice(-1)[0]).toEqual([false]);
     await userEvent.click(screen.getByRole('button', { name: communityChannelsStrings.retry$() }));

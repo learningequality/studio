@@ -1,14 +1,14 @@
 <template>
 
   <div class="invite-organization-user-form">
-    <h2>{{ organizationStrings.inviteUsers$() }}</h2>
+    <h2>{{ organizationsStrings.inviteUsers$() }}</h2>
 
     <div class="fields">
       <KTextbox
         v-model="email"
         type="email"
         data-test="email-input"
-        :label="organizationStrings.emailLabel$()"
+        :label="organizationsStrings.emailLabel$()"
         :invalid="Boolean(emailError)"
         :invalidText="emailError"
         :showInvalidText="Boolean(emailError)"
@@ -17,7 +17,7 @@
       <KSelect
         v-model="role"
         data-testid="role-select"
-        :label="organizationStrings.roleLabel$()"
+        :label="organizationsStrings.roleLabel$()"
         :options="roleOptions"
       />
     </div>
@@ -25,7 +25,7 @@
     <KButton
       appearance="raised-button"
       primary
-      :text="organizationStrings.sendInvitation$()"
+      :text="organizationsStrings.sendInvitation$()"
       :disabled="sending"
       @click="submit"
     />
@@ -39,14 +39,14 @@
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'InviteOrganizationUserForm',
     setup() {
       const { createSnackbar } = useKSnackbar();
-      return { createSnackbar, organizationStrings };
+      return { createSnackbar, organizationsStrings };
     },
     props: {
       organizationId: {
@@ -69,7 +69,7 @@
     computed: {
       roleOptions() {
         return [
-          { label: organizationStrings.viewerRole$(), value: InvitationShareModes.VIEW_ONLY },
+          { label: organizationsStrings.viewerRole$(), value: InvitationShareModes.VIEW_ONLY },
           { label: communityChannelsStrings.editorLabel$(), value: InvitationShareModes.EDIT },
           { label: communityChannelsStrings.adminLabel$(), value: InvitationShareModes.ADMIN },
         ];
@@ -82,7 +82,7 @@
       submit() {
         const email = this.email.trim();
         if (!email) {
-          this.emailError = organizationStrings.emailRequired$();
+          this.emailError = organizationsStrings.emailRequired$();
           return;
         }
         this.sending = true;
@@ -94,11 +94,11 @@
           .then(() => {
             this.email = '';
             this.role = this.roleOptions[0];
-            this.createSnackbar({ text: organizationStrings.invitationSent$(), announce: true });
+            this.createSnackbar({ text: organizationsStrings.invitationSent$(), announce: true });
           })
           .catch(error => {
             this.createSnackbar({
-              text: getApiErrorMessage(error, organizationStrings.invitationError$()),
+              text: getApiErrorMessage(error, organizationsStrings.invitationError$()),
               announce: true,
             });
           })
