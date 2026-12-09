@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
@@ -149,8 +149,53 @@ describe('OrganizationEditPage', () => {
     );
     await user.click(screen.getByText(organizationStrings.makeEditor$()));
 
-    expect(await screen.findByText(organizationStrings.notAdmin$())).toBeInTheDocument();
+    const notAdmin = await screen.findByText(organizationStrings.notAdmin$());
     expect(screen.queryByRole('textbox', { name: 'Email' })).not.toBeInTheDocument();
+    await waitFor(() => expect(notAdmin).toHaveFocus());
+  });
+
+  it('leaves the organization after the user removes themselves from it', async () => {
+    const ownRole = {
+      id: 'role-ann',
+      user: 'user-ann',
+      user_name: 'Ann',
+      user_email: 'ann@example.com',
+      role: 'admin',
+    };
+    const otherAdminRole = {
+      id: 'role-bob',
+      user: 'user-bob',
+      user_name: 'Bob',
+      user_email: 'bob@example.com',
+      role: 'admin',
+    };
+    Organization.fetchModel.mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme',
+      description: '',
+      role: 'admin',
+    });
+    jest.spyOn(OrganizationRole, 'fetchCollection').mockResolvedValue([ownRole, otherAdminRole]);
+    jest.spyOn(OrganizationRole, 'delete').mockResolvedValue();
+    jest.spyOn(Invitation, 'fetchCollection').mockResolvedValue([]);
+    const router = createRouter('/organization/org-1/sharing');
+    render(OrganizationEditPage, {
+      localVue,
+      router,
+      store: createStore(),
+      props: { organizationId: 'org-1', tab: 'sharing' },
+    });
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationStrings.closeRole$()));
+    await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
+
+    await waitFor(() => expect(router.currentRoute.name).toBe(RouteNames.MY_ORGANIZATIONS));
   });
 
   it('navigates to the "last" route when the close button is clicked', async () => {

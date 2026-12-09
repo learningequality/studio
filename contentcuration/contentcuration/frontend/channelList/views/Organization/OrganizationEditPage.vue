@@ -59,6 +59,7 @@
           :organizationId="organizationId"
           :isAdmin="isAdmin"
           @ownRoleChanged="refresh"
+          @ownMembershipClosed="dialog = false"
         />
       </KTabsPanel>
     </div>

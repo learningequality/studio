@@ -13,7 +13,7 @@
         :invitations="invitations"
         :loading="membersLoading || invitationsLoading"
         :changeRole="changeMemberRole"
-        :closeMemberRole="closeMemberRole"
+        :closeMemberRole="closeMember"
         :resendInvitation="resendInvitation"
         :revokeInvitation="revokeInvitation"
       />
@@ -21,7 +21,9 @@
 
     <p
       v-else
+      ref="notAdmin"
       class="not-admin"
+      tabindex="-1"
     >
       {{ organizationStrings.notAdmin$() }}
     </p>
@@ -52,7 +54,7 @@
         loading: membersLoading,
         members,
         changeRole,
-        close: closeMemberRole,
+        close,
       } = useOrganizationMembers(props.organizationId);
       const {
         loading: invitationsLoading,
@@ -67,6 +69,15 @@
             emit('ownRoleChanged');
           }
           return updated;
+        });
+      }
+
+      function closeMember(roleId) {
+        const closed = members.value.find(member => member.id === roleId);
+        return close(roleId).then(() => {
+          if (closed.user === store.getters.currentUserId) {
+            emit('ownMembershipClosed');
+          }
         });
       }
 
@@ -89,7 +100,7 @@
         membersLoading,
         members,
         changeMemberRole,
-        closeMemberRole,
+        closeMember,
         invitationsLoading,
         invitations,
         revokeInvitation,
@@ -106,6 +117,13 @@
       isAdmin: {
         type: Boolean,
         default: false,
+      },
+    },
+    watch: {
+      isAdmin(isAdmin) {
+        if (!isAdmin) {
+          this.$nextTick(() => this.$refs.notAdmin.focus());
+        }
       },
     },
   };
