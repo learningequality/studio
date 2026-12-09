@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
+import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
@@ -12,9 +13,11 @@ localVue.use(Vuex);
 
 const router = new VueRouter();
 
-const createStore = () => {
+const createStore = ({ isAdmin = false, currentUserId = 'user-ann' } = {}) => {
   return new Store({
     getters: {
+      isAdmin: () => isAdmin,
+      currentUserId: () => currentUserId,
       snackbarIsVisible: () => false,
       snackbarOptions: () => null,
     },
@@ -28,6 +31,7 @@ const baseProps = () => ({
   members: [
     {
       id: 'role-1',
+      user: 'user-ann',
       user_first_name: 'Ann',
       user_last_name: 'Admin',
       user_name: 'Ann Admin',
@@ -36,6 +40,7 @@ const baseProps = () => ({
     },
     {
       id: 'role-2',
+      user: 'user-bob',
       user_first_name: 'Bob',
       user_last_name: 'Viewer',
       user_name: 'Bob Viewer',
@@ -60,6 +65,10 @@ const baseProps = () => ({
 });
 
 describe('OrganizationUsersTable', () => {
+  afterEach(() => {
+    useKSnackbar().clearSnackbar();
+  });
+
   it('resends the invitation when "Resend invitation" is selected', async () => {
     const props = baseProps();
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
@@ -91,6 +100,63 @@ describe('OrganizationUsersTable', () => {
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
   });
 
+  it('announces a promotion to admin and moves focus to the heading when the row options vanish', async () => {
+    const props = baseProps();
+    const promoted = props.members.map(member =>
+      member.id === 'role-2' ? { ...member, role: 'admin' } : member,
+    );
+    props.changeRole = jest.fn(async () => {
+      await updateProps({ members: promoted });
+      return promoted[1];
+    });
+    const { updateProps } = render(OrganizationUsersTable, {
+      localVue,
+      router,
+      store: createStore(),
+      props,
+    });
+    const bobOptions = {
+      name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+    };
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', bobOptions));
+    await user.click(screen.getByText(organizationStrings.makeAdmin$()));
+
+    expect(props.changeRole).toHaveBeenCalledWith('role-2', 'admin');
+    expect(screen.queryByRole('button', bobOptions)).not.toBeInTheDocument();
+    expect(useKSnackbar().snackbarOptions.value.text).toBe(organizationStrings.roleChanged$());
+    expect(screen.getByRole('heading', { name: organizationStrings.users$() })).toHaveFocus();
+  });
+
+  it('keeps focus off the heading when the row options survive a role change', async () => {
+    const props = baseProps();
+    const promoted = props.members.map(member =>
+      member.id === 'role-2' ? { ...member, role: 'editor' } : member,
+    );
+    props.changeRole = jest.fn(async () => {
+      await updateProps({ members: promoted });
+      return promoted[1];
+    });
+    const { updateProps } = render(OrganizationUsersTable, {
+      localVue,
+      router,
+      store: createStore(),
+      props,
+    });
+    const bobOptions = {
+      name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+    };
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', bobOptions));
+    await user.click(screen.getByText(organizationStrings.makeEditor$()));
+
+    expect(props.changeRole).toHaveBeenCalledWith('role-2', 'editor');
+    expect(screen.getByRole('button', bobOptions)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: organizationStrings.users$() })).not.toHaveFocus();
+  });
+
   it('hides the options button for the sole active admin', () => {
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props: baseProps() });
 
@@ -101,27 +167,50 @@ describe('OrganizationUsersTable', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows the options button for an admin when another active admin exists', () => {
-    const props = baseProps();
-    props.members.push({
-      id: 'role-3',
-      user_first_name: 'Cara',
-      user_last_name: 'Admin',
-      user_name: 'Cara Admin',
-      user_email: 'cara@example.com',
-      role: 'admin',
-    });
-    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+  describe('with another active admin', () => {
+    const optionsButton = email =>
+      screen.queryByRole('button', { name: organizationStrings.optionsFor$({ email }) });
 
-    expect(
-      screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'cara@example.com' }),
-      }),
-    ).toBeInTheDocument();
+    const propsWithCara = () => {
+      const props = baseProps();
+      props.members.push({
+        id: 'role-3',
+        user: 'user-cara',
+        user_first_name: 'Cara',
+        user_last_name: 'Admin',
+        user_name: 'Cara Admin',
+        user_email: 'cara@example.com',
+        role: 'admin',
+      });
+      return props;
+    };
+
+    it('hides the options button on another admin row for a non-web-admin', () => {
+      render(OrganizationUsersTable, {
+        localVue,
+        router,
+        store: createStore(),
+        props: propsWithCara(),
+      });
+
+      expect(optionsButton('cara@example.com')).not.toBeInTheDocument();
+      expect(optionsButton('ann@example.com')).toBeInTheDocument();
+      expect(optionsButton('bob@example.com')).toBeInTheDocument();
+    });
+
+    it('lets a web admin demote or remove another admin', async () => {
+      render(OrganizationUsersTable, {
+        localVue,
+        router,
+        store: createStore({ isAdmin: true }),
+        props: propsWithCara(),
+      });
+
+      await userEvent.setup().click(optionsButton('cara@example.com'));
+
+      const menu = screen.getByRole('menu');
+      expect(within(menu).getByText(organizationStrings.makeViewer$())).toBeInTheDocument();
+      expect(within(menu).getByText(organizationStrings.closeRole$())).toBeInTheDocument();
+    });
   });
 });
