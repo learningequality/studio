@@ -4,6 +4,7 @@ To run this test, type this in command line <kolibri manage test -- kolibri.core
 import datetime
 import uuid
 from calendar import timegm
+from unittest import mock
 
 from django.core.cache import cache
 from django.core.management import call_command
@@ -124,6 +125,8 @@ class ContentNodeAPIBase(object):
                 thumbnail = generate_storage_url(
                     "{}.{}".format(file["checksum"], file["extension"])
                 )
+        files.sort(key=lambda f: f["id"])
+        actual = dict(actual, files=sorted(actual["files"], key=lambda f: f["id"]))
         self.assertEqual(
             actual,
             {
@@ -192,6 +195,24 @@ class ContentNodeAPIBase(object):
         response = self._get(reverse("publiccontentnode-list"))
         self.assertEqual(len(response.data), expected_output)
         self._assert_nodes(response.data, nodes)
+
+    def test_contentnode_list_file_order(self):
+        nodes = self.root.get_descendants(include_self=True).filter(available=True)
+        unpatched_filter = models.File.objects.filter
+
+        def ordered_filter(ordering):
+            def _filter(*args, **kwargs):
+                return unpatched_filter(*args, **kwargs).order_by(ordering)
+
+            return _filter
+
+        for ordering in ("id", "-id"):
+            with self.subTest(ordering=ordering):
+                with mock.patch.object(
+                    models.File.objects, "filter", ordered_filter(ordering)
+                ):
+                    response = self._get(reverse("publiccontentnode-list"))
+                    self._assert_nodes(response.data, nodes)
 
     def test_contentnode_list_labels(self):
         nodes = self.root.get_descendants(include_self=True).filter(available=True)
