@@ -20,7 +20,7 @@ class TexMathTestMixin:
         expected = (
             "<p>What is the answer to this <em>question</em>? "
             '<math display="inline">'
-            "<semantics><mrow><mi>x</mi><mi>·</mi><mi>y</mi><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow>"
+            "<semantics><mrow><mi>x</mi><mo>·</mo><mi>y</mi><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow>"
             '<annotation encoding="application/x-tex">x\cdot y=z^2</annotation></semantics>'  # noqa W605
             "</math></p>\n"
         )
@@ -94,7 +94,7 @@ class TexMathTestMixin:
             '<math display="inline"><semantics><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>'
             '<annotation encoding="application/x-tex">a + b</annotation></semantics></math>'
             ", then "
-            '<math display="inline"><semantics><mrow><mi>c</mi><mi>×</mi><mi>d</mi></mrow>'
+            '<math display="inline"><semantics><mrow><mi>c</mi><mo>×</mo><mi>d</mi></mrow>'
             '<annotation encoding="application/x-tex">c \\times d</annotation></semantics></math>'
             ", finally "
             '<math display="inline"><semantics><mrow><msup><mi>e</mi><mi>f</mi></msup></mrow>'
@@ -229,7 +229,7 @@ class TexMathTestMixin:
         expected = (
             '<math display="block">'
             "<semantics><mrow><msub><mi>a</mi><mi>b</mi></msub><mo>+</mo><mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>→</mo></mover><mo>+</mo>"
-            '<mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>←</mo></mover><mi>÷</mi><mo stretchy="false">√</mo><mover><mrow><mi>a</mi><mi>b</mi>'
+            '<mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>←</mo></mover><mo>÷</mo><mo stretchy="false">√</mo><mover><mrow><mi>a</mi><mi>b</mi>'
             '<mi>c</mi></mrow><mo accent="true">―</mo></mover></mrow>'
             '<annotation encoding="application/x-tex">a_b+\\overrightarrow{abc}+\\overleftarrow{abc}\\div\\surd\\overline{abc}</annotation></semantics>'
             "</math>"
