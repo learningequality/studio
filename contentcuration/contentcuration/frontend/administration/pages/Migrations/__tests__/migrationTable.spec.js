@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import MigrationTable from '../MigrationTable.vue';
 import { Invitation } from 'shared/data/resources';
-import { migrationTableStrings as strings } from 'shared/strings/organizationStrings';
+import { organizationsStrings as strings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 import { commonStrings } from 'shared/strings/commonStrings';
 
@@ -19,27 +19,32 @@ const migration = {
   sender_email: 'requestor@example.com',
 };
 
+const actions = [
+  ['accept', strings.acceptAction$, strings.migrationAccepted$],
+  ['decline', strings.declineAction$, strings.migrationDeclined$],
+];
+
 describe('MigrationTable', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     Invitation.fetchCollection.mockResolvedValue([migration]);
   });
 
-  it.each(['accept', 'decline'])('can %s a pending migration', async method => {
+  it.each(actions)('can %s a pending migration', async (method, label, resolved) => {
     Invitation[method].mockResolvedValue();
     render(MigrationTable, { routes: [{ name: 'CHANNEL', path: '/channels/:channelId' }] });
-    await screen.findByRole('heading', { name: strings.count$({ count: 1 }) });
+    await screen.findByRole('heading', { name: strings.contestedMigrationsCount$({ count: 1 }) });
     await userEvent.click(screen.getByRole('button', { name: commonStrings.optionsLabel$() }));
-    await userEvent.click(await screen.findByText(strings[`${method}$`]()));
+    await userEvent.click(await screen.findByText(label()));
     await waitFor(() => expect(Invitation[method]).toHaveBeenCalledWith('request'));
-    expect(await screen.findByText(strings.empty$())).toBeInTheDocument();
+    expect(await screen.findByText(strings.noContestedMigrations$())).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('heading')).toHaveFocus());
     expect(screen.getByRole('status')).toHaveTextContent(
-      strings[method === 'accept' ? 'accepted$' : 'declined$']({ channel: migration.channel_name }),
+      resolved({ channel: migration.channel_name }),
     );
   });
 
-  it.each(['accept', 'decline'])('focuses the next row after keyboard %s', async method => {
+  it.each(actions)('focuses the next row after keyboard %s', async (method, label, resolved) => {
     const user = userEvent.setup();
     Invitation.fetchCollection.mockResolvedValue([
       migration,
@@ -49,7 +54,7 @@ describe('MigrationTable', () => {
     const buttons = await screen.findAllByRole('button', { name: commonStrings.optionsLabel$() });
     buttons[0].focus();
     await user.keyboard('{Enter}');
-    const accept = (await screen.findByText(strings.accept$())).closest('li');
+    const accept = (await screen.findByText(strings.acceptAction$())).closest('li');
     // JSDOM has no layout; KDropdownMenu checks these dimensions before
     // handling arrow keys in an open popover.
     const popover = accept.closest('.ui-popover');
@@ -60,7 +65,7 @@ describe('MigrationTable', () => {
     await waitFor(() => expect(accept).toHaveFocus());
     if (method === 'decline') {
       await user.keyboard('{ArrowDown}');
-      await waitFor(() => expect(screen.getByText(strings.decline$()).closest('li')).toHaveFocus());
+      await waitFor(() => expect(screen.getByText(label()).closest('li')).toHaveFocus());
     }
     await user.keyboard('{Enter}');
     await waitFor(() => expect(Invitation[method]).toHaveBeenCalledWith('request'));
@@ -73,7 +78,7 @@ describe('MigrationTable', () => {
       expect(screen.getByRole('button', { name: commonStrings.optionsLabel$() })).toHaveFocus(),
     );
     expect(screen.getByRole('status')).toHaveTextContent(
-      strings[method === 'accept' ? 'accepted$' : 'declined$']({ channel: migration.channel_name }),
+      resolved({ channel: migration.channel_name }),
     );
   });
 
@@ -81,8 +86,10 @@ describe('MigrationTable', () => {
     Invitation.fetchCollection.mockRejectedValueOnce(new Error('Network error'));
     render(MigrationTable, { routes: [{ name: 'CHANNEL', path: '/channels/:channelId' }] });
     await screen.findByRole('alert');
-    expect(screen.getByRole('heading')).toHaveTextContent(strings.title$());
-    expect(screen.queryByText(strings.count$({ count: 0 }))).not.toBeInTheDocument();
+    expect(screen.getByRole('heading')).toHaveTextContent(strings.contestedMigrationsTitle$());
+    expect(
+      screen.queryByText(strings.contestedMigrationsCount$({ count: 0 })),
+    ).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: communityChannelsStrings.retry$() }));
     await screen.findByRole('button', { name: commonStrings.optionsLabel$() });
     expect(Invitation.fetchCollection).toHaveBeenCalledTimes(2);
@@ -95,9 +102,9 @@ describe('MigrationTable', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: commonStrings.optionsLabel$() }),
     );
-    await userEvent.click(await screen.findByText(strings.accept$()));
+    await userEvent.click(await screen.findByText(strings.acceptAction$()));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.getByRole('heading')).toHaveTextContent(strings.title$());
+    expect(screen.getByRole('heading')).toHaveTextContent(strings.contestedMigrationsTitle$());
     await userEvent.click(screen.getByRole('button', { name: communityChannelsStrings.retry$() }));
     expect(await screen.findByText('Example channel')).toBeInTheDocument();
   });

@@ -25,7 +25,7 @@
       class="not-admin"
       tabindex="-1"
     >
-      {{ organizationStrings.notAdmin$() }}
+      {{ organizationsStrings.notAdmin$() }}
     </p>
   </div>
 
@@ -39,7 +39,7 @@
   import { useOrganizationInvitations } from '../../composables/useOrganizationInvitations';
   import InviteOrganizationUserForm from './InviteOrganizationUserForm.vue';
   import OrganizationUsersTable from './OrganizationUsersTable.vue';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import useStore from 'shared/composables/useStore';
   import { Invitation } from 'shared/data/resources';
 
@@ -108,7 +108,7 @@
         revokeInvitation,
         sendOrganizationInvitation,
         resendInvitation,
-        organizationStrings,
+        organizationsStrings,
         notAdminMessage,
       };
     },

@@ -6,7 +6,7 @@ import Vuex, { Store } from 'vuex';
 import OrganizationEditPage from '../OrganizationEditPage.vue';
 import { RouteNames } from '../../../constants';
 import { Invitation, Organization, OrganizationRole } from 'shared/data/resources';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -106,7 +106,7 @@ describe('OrganizationEditPage', () => {
     });
 
     expect(
-      screen.getByRole('tab', { name: organizationStrings.channelsTab$() }),
+      screen.getByRole('tab', { name: organizationsStrings.channelsTab$() }),
     ).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Alpha/ })).toBeInTheDocument();
     expect(Organization.fetchChannels).toHaveBeenCalledWith('org-1');
@@ -143,16 +143,16 @@ describe('OrganizationEditPage', () => {
     const user = userEvent.setup();
     await user.click(
       await screen.findByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'olga@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'olga@example.com' }),
       }),
     );
-    await user.click(screen.getByText(organizationStrings.makeEditor$()));
+    await user.click(screen.getByText(organizationsStrings.makeEditor$()));
 
-    const message = await screen.findByText(organizationStrings.notAdmin$());
+    const message = await screen.findByText(organizationsStrings.notAdmin$());
     await waitFor(() => expect(message).toHaveFocus());
     expect(
       screen.queryByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'olga@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'olga@example.com' }),
       }),
     ).not.toBeInTheDocument();
   });
@@ -186,13 +186,13 @@ describe('OrganizationEditPage', () => {
     });
 
     expect(
-      screen.queryByRole('tab', { name: organizationStrings.sharingTab$() }),
+      screen.queryByRole('tab', { name: organizationsStrings.sharingTab$() }),
     ).not.toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.type(screen.getByRole('textbox', { name: 'Organization name' }), 'New Org');
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.createOrganization$() }),
+      screen.getByRole('button', { name: organizationsStrings.createOrganization$() }),
     );
 
     await screen.findByRole('textbox', { name: 'Organization name' });

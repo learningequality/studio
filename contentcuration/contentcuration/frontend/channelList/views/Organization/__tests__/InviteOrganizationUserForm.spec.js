@@ -4,7 +4,7 @@ import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import InviteOrganizationUserForm from '../InviteOrganizationUserForm.vue';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
@@ -36,10 +36,10 @@ describe('InviteOrganizationUserForm', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: organizationStrings.sendInvitation$() }));
+    await user.click(screen.getByRole('button', { name: organizationsStrings.sendInvitation$() }));
 
     expect(sendInvitation).not.toHaveBeenCalled();
-    expect(await screen.findByText(organizationStrings.emailRequired$())).toBeInTheDocument();
+    expect(await screen.findByText(organizationsStrings.emailRequired$())).toBeInTheDocument();
   });
 
   it('sends the invitation with the entered email and selected role', async () => {
@@ -53,10 +53,10 @@ describe('InviteOrganizationUserForm', () => {
 
     const user = userEvent.setup();
     await user.type(
-      screen.getByRole('textbox', { name: organizationStrings.emailLabel$() }),
+      screen.getByRole('textbox', { name: organizationsStrings.emailLabel$() }),
       'new@example.com',
     );
-    await user.click(screen.getByRole('button', { name: organizationStrings.sendInvitation$() }));
+    await user.click(screen.getByRole('button', { name: organizationsStrings.sendInvitation$() }));
 
     expect(sendInvitation).toHaveBeenCalledWith({
       organizationId: 'org-1',
@@ -79,14 +79,14 @@ describe('InviteOrganizationUserForm', () => {
 
     const user = userEvent.setup();
     await user.type(
-      screen.getByRole('textbox', { name: organizationStrings.emailLabel$() }),
+      screen.getByRole('textbox', { name: organizationsStrings.emailLabel$() }),
       'new@example.com',
     );
     await user.click(
-      within(screen.getByTestId('role-select')).getByText(organizationStrings.roleLabel$()),
+      within(screen.getByTestId('role-select')).getByText(organizationsStrings.roleLabel$()),
     );
     await user.click(await screen.findByText(label()));
-    await user.click(screen.getByRole('button', { name: organizationStrings.sendInvitation$() }));
+    await user.click(screen.getByRole('button', { name: organizationsStrings.sendInvitation$() }));
 
     expect(sendInvitation).toHaveBeenCalledWith({
       organizationId: 'org-1',

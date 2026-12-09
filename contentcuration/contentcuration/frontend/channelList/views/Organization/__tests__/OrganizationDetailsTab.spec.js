@@ -5,7 +5,7 @@ import VueRouter from 'vue-router';
 import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import Vuex, { Store } from 'vuex';
 import OrganizationDetailsTab from '../OrganizationDetailsTab.vue';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -76,7 +76,7 @@ describe('OrganizationDetailsTab', () => {
     const nameInput = screen.getByRole('textbox', { name: 'Organization name' });
     await user.clear(nameInput);
     await user.type(nameInput, '  Renamed Org  ');
-    await user.click(screen.getByRole('button', { name: organizationStrings.saveChanges$() }));
+    await user.click(screen.getByRole('button', { name: organizationsStrings.saveChanges$() }));
 
     expect(save).toHaveBeenCalledWith({
       name: 'Renamed Org',
@@ -103,10 +103,10 @@ describe('OrganizationDetailsTab', () => {
     const user = userEvent.setup();
     const nameInput = screen.getByRole('textbox', { name: 'Organization name' });
     await user.clear(nameInput);
-    await user.click(screen.getByRole('button', { name: organizationStrings.saveChanges$() }));
+    await user.click(screen.getByRole('button', { name: organizationsStrings.saveChanges$() }));
 
     expect(save).not.toHaveBeenCalled();
-    expect(await screen.findByText(organizationStrings.nameRequired$())).toBeInTheDocument();
+    expect(await screen.findByText(organizationsStrings.nameRequired$())).toBeInTheDocument();
   });
 
   it('shows a read-only view with no Save button for non-admins', () => {
@@ -124,10 +124,10 @@ describe('OrganizationDetailsTab', () => {
 
     expect(screen.getByRole('textbox', { name: 'Organization name' })).toBeDisabled();
     expect(
-      screen.queryByRole('button', { name: organizationStrings.saveChanges$() }),
+      screen.queryByRole('button', { name: organizationsStrings.saveChanges$() }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText(organizationStrings.adminAccessRequiredForEdits$()),
+      screen.getByText(organizationsStrings.adminAccessRequiredForEdits$()),
     ).toBeInTheDocument();
   });
 
@@ -149,7 +149,7 @@ describe('OrganizationDetailsTab', () => {
     const user = userEvent.setup();
     await user.type(screen.getByRole('textbox', { name: 'Organization name' }), 'New Org');
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.createOrganization$() }),
+      screen.getByRole('button', { name: organizationsStrings.createOrganization$() }),
     );
 
     expect(save).toHaveBeenCalledWith({ name: 'New Org', description: '' });

@@ -36,7 +36,7 @@
         <KIconButton
           icon="optionsVertical"
           appearance="flat-button"
-          :ariaLabel="organizationStrings.moreOptions$({ name: organization.name })"
+          :ariaLabel="organizationsStrings.moreOptions$({ name: organization.name })"
           data-test="organization-options"
           @click.stop
         >
@@ -57,7 +57,7 @@
 <script>
 
   import { OrganizationRoles, OrganizationEditTabs, RouteNames } from '../../constants';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
@@ -73,19 +73,19 @@
       },
     },
     data() {
-      return { organizationStrings };
+      return { organizationsStrings };
     },
     computed: {
       roleLabel() {
         const labels = {
           [OrganizationRoles.ADMIN]: communityChannelsStrings.adminLabel$(),
           [OrganizationRoles.EDITOR]: communityChannelsStrings.editorLabel$(),
-          [OrganizationRoles.VIEWER]: organizationStrings.viewerRole$(),
+          [OrganizationRoles.VIEWER]: organizationsStrings.viewerRole$(),
         };
         return labels[this.organization.role] || '';
       },
       dropdownOptions() {
-        return [{ label: organizationStrings.editOrganization$(), icon: 'edit', value: 'edit' }];
+        return [{ label: organizationsStrings.editOrganization$(), icon: 'edit', value: 'edit' }];
       },
     },
     methods: {

@@ -2,7 +2,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router/composables';
 import { Organization } from 'shared/data/resources';
 import { useFilter } from 'shared/composables/useFilter';
-import { channelOrganizationFilterStrings as strings } from 'shared/strings/channelOrganizationFilterStrings';
+import { organizationsStrings as strings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 // Memberships include organizations with no channels in this list. Also retain
@@ -58,7 +58,7 @@ export function useChannelOrganizationFilter(channels) {
   return {
     organizationLoadError,
     loadOrganizations,
-    organizationLoadError$: strings.loadError$,
+    organizationLoadError$: strings.organizationsLoadError$,
     retryOrganizations$: communityChannelsStrings.retry$,
     organizationFilter: filter,
     organizationOptions: options,

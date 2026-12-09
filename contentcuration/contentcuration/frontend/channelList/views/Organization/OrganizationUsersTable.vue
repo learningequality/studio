@@ -1,7 +1,7 @@
 <template>
 
   <div class="organization-users-table">
-    <h2>{{ organizationStrings.users$() }}</h2>
+    <h2>{{ organizationsStrings.users$() }}</h2>
 
     <div
       v-if="show('loader', loading, 500)"
@@ -12,7 +12,7 @@
 
     <KTable
       v-else
-      :caption="organizationStrings.users$()"
+      :caption="organizationsStrings.users$()"
       :headers="headers"
       :rows="rows"
     >
@@ -22,7 +22,7 @@
           v-else-if="!isSoleActiveAdmin(rows[rowIndex][3])"
           icon="optionsVertical"
           appearance="flat-button"
-          :ariaLabel="organizationStrings.optionsFor$({ email: rows[rowIndex][1] })"
+          :ariaLabel="organizationsStrings.optionsFor$({ email: rows[rowIndex][1] })"
         >
           <template #menu>
             <KDropdownMenu
@@ -37,24 +37,24 @@
 
     <KModal
       v-if="closeTarget"
-      :title="organizationStrings.closeRoleTitle$()"
-      :submitText="organizationStrings.closeRoleConfirm$()"
+      :title="organizationsStrings.closeRole$()"
+      :submitText="organizationsStrings.closeRoleConfirm$()"
       :cancelText="cancelAction$()"
       @submit="confirmClose"
       @cancel="closeTarget = null"
     >
-      {{ organizationStrings.closeRoleText$({ email: closeTarget.email }) }}
+      {{ organizationsStrings.closeRoleText$({ email: closeTarget.email }) }}
     </KModal>
 
     <KModal
       v-if="revokeTarget"
-      :title="organizationStrings.revokeInvitationTitle$()"
-      :submitText="organizationStrings.revokeInvitationConfirm$()"
+      :title="organizationsStrings.revokeInvitation$()"
+      :submitText="organizationsStrings.revokeInvitationConfirm$()"
       :cancelText="cancelAction$()"
       @submit="confirmRevoke"
       @cancel="revokeTarget = null"
     >
-      {{ organizationStrings.revokeInvitationText$({ email: revokeTarget.email }) }}
+      {{ organizationsStrings.revokeInvitationText$({ email: revokeTarget.email }) }}
     </KModal>
   </div>
 
@@ -69,20 +69,20 @@
   import { OrganizationRoles, InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
   import useStore from 'shared/composables/useStore';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
   import { commonStrings } from 'shared/strings/commonStrings';
 
   const roleLabels = {
     [OrganizationRoles.ADMIN]: communityChannelsStrings.adminLabel$,
     [OrganizationRoles.EDITOR]: communityChannelsStrings.editorLabel$,
-    [OrganizationRoles.VIEWER]: organizationStrings.viewerRole$,
+    [OrganizationRoles.VIEWER]: organizationsStrings.viewerRole$,
   };
 
   const pendingRoleLabels = {
-    [OrganizationRoles.ADMIN]: organizationStrings.pendingAdminRole$,
-    [OrganizationRoles.EDITOR]: organizationStrings.pendingEditorRole$,
-    [OrganizationRoles.VIEWER]: organizationStrings.pendingViewerRole$,
+    [OrganizationRoles.ADMIN]: organizationsStrings.pendingAdminRole$,
+    [OrganizationRoles.EDITOR]: organizationsStrings.pendingEditorRole$,
+    [OrganizationRoles.VIEWER]: organizationsStrings.pendingViewerRole$,
   };
 
   const shareModeToRole = {
@@ -101,7 +101,7 @@
       return {
         show,
         createSnackbar,
-        organizationStrings,
+        organizationsStrings,
         cancelAction$,
         currentUserId: computed(() => store.getters.currentUserId),
         isAdmin: computed(() => store.getters.isAdmin),
@@ -146,9 +146,9 @@
     computed: {
       headers() {
         return [
-          { label: organizationStrings.name$(), dataType: 'string', columnId: 'name' },
-          { label: organizationStrings.email$(), dataType: 'string', columnId: 'email' },
-          { label: organizationStrings.role$(), dataType: 'string', columnId: 'role' },
+          { label: organizationsStrings.nameHeader$(), dataType: 'string', columnId: 'name' },
+          { label: organizationsStrings.emailLabel$(), dataType: 'string', columnId: 'email' },
+          { label: organizationsStrings.role$(), dataType: 'string', columnId: 'role' },
           { label: commonStrings.optionsLabel$(), dataType: 'undefined', columnId: 'options' },
         ];
       },
@@ -164,7 +164,7 @@
           invitation.email,
           (
             pendingRoleLabels[shareModeToRole[invitation.share_mode]] ||
-            organizationStrings.pendingViewerRole$
+            organizationsStrings.pendingViewerRole$
           )(),
           { type: 'pending', id: invitation.id, email: invitation.email },
         ]);
@@ -182,17 +182,17 @@
       menuOptions(target) {
         if (target.type === 'pending') {
           return [
-            { label: organizationStrings.resendInvitation$(), value: 'resend' },
-            { label: organizationStrings.revokeInvitation$(), value: 'revoke' },
+            { label: organizationsStrings.resendInvitation$(), value: 'resend' },
+            { label: organizationsStrings.revokeInvitation$(), value: 'revoke' },
           ];
         }
         const options = [
-          { label: organizationStrings.makeViewer$(), value: OrganizationRoles.VIEWER },
-          { label: organizationStrings.makeEditor$(), value: OrganizationRoles.EDITOR },
-          { label: organizationStrings.makeAdmin$(), value: OrganizationRoles.ADMIN },
+          { label: organizationsStrings.makeViewer$(), value: OrganizationRoles.VIEWER },
+          { label: organizationsStrings.makeEditor$(), value: OrganizationRoles.EDITOR },
+          { label: organizationsStrings.makeAdmin$(), value: OrganizationRoles.ADMIN },
         ];
         if (this.isAdmin || target.userId !== this.currentUserId) {
-          options.push({ label: organizationStrings.closeRole$(), value: 'close' });
+          options.push({ label: organizationsStrings.closeRole$(), value: 'close' });
         }
         return options;
       },
@@ -202,7 +202,7 @@
             this.resendInvitation(target.id)
               .then(() => {
                 this.createSnackbar({
-                  text: organizationStrings.invitationResent$(),
+                  text: organizationsStrings.invitationResent$(),
                   announce: true,
                 });
               })
@@ -227,7 +227,7 @@
         this.closeTarget = null;
         this.closeMemberRole(target.id)
           .then(() => {
-            this.createSnackbar({ text: organizationStrings.roleClosed$(), announce: true });
+            this.createSnackbar({ text: organizationsStrings.roleClosed$(), announce: true });
           })
           .catch(error => {
             this.handleMembershipError(error);
@@ -238,7 +238,10 @@
         this.revokeTarget = null;
         this.revokeInvitation(target.id)
           .then(() => {
-            this.createSnackbar({ text: organizationStrings.invitationRevoked$(), announce: true });
+            this.createSnackbar({
+              text: organizationsStrings.invitationRevoked$(),
+              announce: true,
+            });
           })
           .catch(error => {
             this.handleMembershipError(error);
@@ -246,7 +249,7 @@
       },
       handleMembershipError(error) {
         this.createSnackbar({
-          text: getApiErrorMessage(error, organizationStrings.genericMembershipError$()),
+          text: getApiErrorMessage(error, organizationsStrings.genericMembershipError$()),
           announce: true,
         });
       },

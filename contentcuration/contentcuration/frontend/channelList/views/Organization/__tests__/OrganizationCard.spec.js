@@ -4,7 +4,7 @@ import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import OrganizationCard from '../OrganizationCard.vue';
 import { RouteNames } from '../../../constants';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
@@ -35,9 +35,9 @@ describe('OrganizationCard', () => {
 
     const user = userEvent.setup();
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.moreOptions$({ name: 'Acme' }) }),
+      screen.getByRole('button', { name: organizationsStrings.moreOptions$({ name: 'Acme' }) }),
     );
-    await user.click(screen.getByText(organizationStrings.editOrganization$()));
+    await user.click(screen.getByText(organizationsStrings.editOrganization$()));
 
     expect(router.currentRoute.name).toBe(RouteNames.ORGANIZATION_EDIT);
     expect(router.currentRoute.params).toMatchObject({ organizationId: 'org-1', tab: 'details' });
@@ -46,7 +46,7 @@ describe('OrganizationCard', () => {
   it.each([
     ['admin', () => communityChannelsStrings.adminLabel$()],
     ['editor', () => communityChannelsStrings.editorLabel$()],
-    ['viewer', () => organizationStrings.viewerRole$()],
+    ['viewer', () => organizationsStrings.viewerRole$()],
   ])('shows the role label for the %s role', (role, label) => {
     const props = baseProps();
     props.organization.role = role;

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import VueRouter from 'vue-router';
 import { Store } from 'vuex';
 import StudioMyChannels from '../index.vue';
-import { channelOrganizationFilterStrings as filterStrings } from 'shared/strings/channelOrganizationFilterStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 import { studioMyChannelsStrings as strings } from 'shared/strings/studioMyChannelsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 import { Organization } from 'shared/data/resources';
@@ -132,7 +132,7 @@ describe('StudioMyChannels', () => {
   describe('organization filter', () => {
     async function chooseOrganization(label) {
       const filter = within(await screen.findByTestId('organization-filter'));
-      await userEvent.click(filter.getByText(filterStrings.filterByOrganization$()));
+      await userEvent.click(filter.getByText(organizationsStrings.filterByOrganization$()));
       // KSelect renders its options in the overlay, outside the filter control.
       await userEvent.click(await screen.findByText(label));
     }
@@ -159,7 +159,7 @@ describe('StudioMyChannels', () => {
         expect(screen.queryAllByTestId('channel-card')).toHaveLength(0);
       }
       expect(Organization.fetchCollection).toHaveBeenCalledWith({ member: true, page_size: 100 });
-      await chooseOrganization(filterStrings.allOrganizations$());
+      await chooseOrganization(organizationsStrings.allOrganizations$());
       await waitFor(() => expect(screen.getAllByTestId('channel-card')).toHaveLength(2));
       expect(router.currentRoute.query.organization).toBeUndefined();
     });
@@ -167,7 +167,9 @@ describe('StudioMyChannels', () => {
     it('retries a failed membership lookup and filters using the recovered membership', async () => {
       Organization.fetchCollection.mockRejectedValueOnce(new Error('Network error'));
       renderComponent();
-      expect(await screen.findByRole('alert')).toHaveTextContent(filterStrings.loadError$());
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        organizationsStrings.organizationsLoadError$(),
+      );
       expect(await screen.findAllByTestId('channel-card')).toHaveLength(2);
       Organization.fetchCollection.mockResolvedValue([
         { id: 'retry-org', name: 'Recovered organization' },
@@ -212,7 +214,7 @@ describe('StudioMyChannels', () => {
       await waitFor(() => expect(screen.getAllByTestId('channel-card')).toHaveLength(2));
       await userEvent.click(
         within(screen.getByTestId('organization-filter')).getByText(
-          filterStrings.filterByOrganization$(),
+          organizationsStrings.filterByOrganization$(),
         ),
       );
       expect(screen.queryByText('Deleted organization')).not.toBeInTheDocument();
@@ -228,7 +230,7 @@ describe('StudioMyChannels', () => {
       const cards = await screen.findAllByTestId('channel-card');
       expect(cards).toHaveLength(1);
       expect(cards[0]).toHaveTextContent(CHANNELS[0].name);
-      await chooseOrganization(filterStrings.allOrganizations$());
+      await chooseOrganization(organizationsStrings.allOrganizations$());
       await waitFor(() => expect(screen.getAllByTestId('channel-card')).toHaveLength(2));
       expect(router.currentRoute.query).toEqual({ other: 'keep' });
     });
@@ -249,12 +251,12 @@ describe('StudioMyChannels', () => {
       await waitFor(() =>
         expect(
           within(screen.getByTestId('organization-filter')).getByText(
-            filterStrings.unavailableOrganization$(),
+            organizationsStrings.unavailableOrganization$(),
           ),
         ).toBeInTheDocument(),
       );
       expect(screen.queryAllByTestId('channel-card')).toHaveLength(0);
-      await chooseOrganization(filterStrings.allOrganizations$());
+      await chooseOrganization(organizationsStrings.allOrganizations$());
       await waitFor(() => expect(screen.getAllByTestId('channel-card')).toHaveLength(2));
     });
   });
@@ -279,7 +281,9 @@ describe('StudioMyChannels', () => {
     renderComponent();
     await screen.findAllByTestId('channel-card');
 
-    await userEvent.click(screen.getByRole('button', { name: strings.createOrganization$() }));
+    await userEvent.click(
+      screen.getByRole('button', { name: organizationsStrings.createAction$() }),
+    );
 
     await waitFor(() => {
       expect(router.currentRoute.path).toBe('/organizations/new');

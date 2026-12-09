@@ -17,19 +17,19 @@
         />
       </span>
 
-      <h2>{{ organizationStrings.organizationDetails$() }}</h2>
+      <h2>{{ organizationsStrings.organizationDetails$() }}</h2>
 
       <p
         v-if="!isAdmin"
         class="view-only-notice"
       >
-        {{ organizationStrings.adminAccessRequiredForEdits$() }}
+        {{ organizationsStrings.adminAccessRequiredForEdits$() }}
       </p>
 
       <KTextbox
         v-model="name"
         data-test="name-input"
-        :label="organizationStrings.nameLabel$()"
+        :label="organizationsStrings.nameLabel$()"
         :maxlength="200"
         :disabled="!isAdmin"
         :invalid="Boolean(nameError)"
@@ -42,7 +42,7 @@
         v-model="description"
         data-test="description-input"
         textArea
-        :label="organizationStrings.descriptionLabel$()"
+        :label="organizationsStrings.descriptionLabel$()"
         :disabled="!isAdmin"
         style="margin-top: 16px"
       />
@@ -53,7 +53,7 @@
         primary
         class="save-button"
         :text="
-          isNew ? organizationStrings.createOrganization$() : organizationStrings.saveChanges$()
+          isNew ? organizationsStrings.createOrganization$() : organizationsStrings.saveChanges$()
         "
         :disabled="saving"
         @click="submit"
@@ -68,14 +68,14 @@
 
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { getApiErrorMessage } from '../../utils';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import commonStrings from 'shared/translator';
 
   export default {
     name: 'OrganizationDetailsTab',
     setup() {
       const { createSnackbar } = useKSnackbar();
-      return { createSnackbar, organizationStrings };
+      return { createSnackbar, organizationsStrings };
     },
     props: {
       organization: {
@@ -121,7 +121,7 @@
     methods: {
       submit() {
         if (!this.name.trim()) {
-          this.nameError = organizationStrings.nameRequired$();
+          this.nameError = organizationsStrings.nameRequired$();
           return;
         }
         this.saving = true;
@@ -132,7 +132,7 @@
           .then(organization => {
             if (this.isNew) {
               this.createSnackbar({
-                text: organizationStrings.organizationCreated$(),
+                text: organizationsStrings.organizationCreated$(),
                 announce: true,
               });
               this.$emit('created', organization.id);
@@ -146,7 +146,7 @@
           })
           .catch(error => {
             this.createSnackbar({
-              text: getApiErrorMessage(error, organizationStrings.saveError$()),
+              text: getApiErrorMessage(error, organizationsStrings.saveError$()),
               announce: true,
             });
           })

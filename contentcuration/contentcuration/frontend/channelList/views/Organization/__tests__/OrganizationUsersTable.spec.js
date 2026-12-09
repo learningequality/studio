@@ -4,7 +4,7 @@ import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationUsersTable from '../OrganizationUsersTable.vue';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
 const localVue = createLocalVue();
@@ -75,7 +75,7 @@ const secondAdmin = () => ({
 });
 
 const openMenuFor = (user, email) =>
-  user.click(screen.getByRole('button', { name: organizationStrings.optionsFor$({ email }) }));
+  user.click(screen.getByRole('button', { name: organizationsStrings.optionsFor$({ email }) }));
 
 describe('OrganizationUsersTable', () => {
   it('resends the invitation when "Resend invitation" is selected', async () => {
@@ -84,7 +84,7 @@ describe('OrganizationUsersTable', () => {
 
     const user = userEvent.setup();
     await openMenuFor(user, 'pending@example.com');
-    await user.click(screen.getByText(organizationStrings.resendInvitation$()));
+    await user.click(screen.getByText(organizationsStrings.resendInvitation$()));
 
     expect(props.resendInvitation).toHaveBeenCalledWith('invite-1');
   });
@@ -95,8 +95,10 @@ describe('OrganizationUsersTable', () => {
 
     const user = userEvent.setup();
     await openMenuFor(user, 'bob@example.com');
-    await user.click(screen.getByText(organizationStrings.closeRole$()));
-    await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
+    await user.click(screen.getByText(organizationsStrings.closeRole$()));
+    await user.click(
+      screen.getByRole('button', { name: organizationsStrings.closeRoleConfirm$() }),
+    );
 
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
   });
@@ -107,9 +109,9 @@ describe('OrganizationUsersTable', () => {
 
     const user = userEvent.setup();
     await openMenuFor(user, 'pending@example.com');
-    await user.click(screen.getByText(organizationStrings.revokeInvitation$()));
+    await user.click(screen.getByText(organizationsStrings.revokeInvitation$()));
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.revokeInvitationConfirm$() }),
+      screen.getByRole('button', { name: organizationsStrings.revokeInvitationConfirm$() }),
     );
 
     expect(props.revokeInvitation).toHaveBeenCalledWith('invite-1');
@@ -138,9 +140,9 @@ describe('OrganizationUsersTable', () => {
     );
     expect(roles).toEqual({
       'ann@example.com': communityChannelsStrings.adminLabel$(),
-      'bob@example.com': organizationStrings.viewerRole$(),
+      'bob@example.com': organizationsStrings.viewerRole$(),
       'eve@example.com': communityChannelsStrings.editorLabel$(),
-      'pending@example.com': organizationStrings.pendingEditorRole$(),
+      'pending@example.com': organizationsStrings.pendingEditorRole$(),
     });
   });
 
@@ -149,7 +151,7 @@ describe('OrganizationUsersTable', () => {
 
     expect(
       screen.queryByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'ann@example.com' }),
       }),
     ).not.toBeInTheDocument();
   });
@@ -161,12 +163,12 @@ describe('OrganizationUsersTable', () => {
 
     expect(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'ann@example.com' }),
       }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'cara@example.com' }),
+        name: organizationsStrings.optionsFor$({ email: 'cara@example.com' }),
       }),
     ).toBeInTheDocument();
   });
@@ -190,10 +192,10 @@ describe('OrganizationUsersTable', () => {
       await openMenuFor(user, 'ann@example.com');
 
       expect(
-        within(screen.getByRole('menu')).getByText(organizationStrings.makeViewer$()),
+        within(screen.getByRole('menu')).getByText(organizationsStrings.makeViewer$()),
       ).toBeInTheDocument();
       expect(
-        within(screen.getByRole('menu')).queryByText(organizationStrings.closeRole$()),
+        within(screen.getByRole('menu')).queryByText(organizationsStrings.closeRole$()),
       ).not.toBeInTheDocument();
     });
 
@@ -203,7 +205,7 @@ describe('OrganizationUsersTable', () => {
       await openMenuFor(user, 'bob@example.com');
 
       expect(
-        within(screen.getByRole('menu')).getByText(organizationStrings.closeRole$()),
+        within(screen.getByRole('menu')).getByText(organizationsStrings.closeRole$()),
       ).toBeInTheDocument();
     });
 
@@ -213,7 +215,7 @@ describe('OrganizationUsersTable', () => {
       await openMenuFor(user, 'ann@example.com');
 
       expect(
-        within(screen.getByRole('menu')).getByText(organizationStrings.closeRole$()),
+        within(screen.getByRole('menu')).getByText(organizationsStrings.closeRole$()),
       ).toBeInTheDocument();
     });
   });
