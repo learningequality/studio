@@ -12,7 +12,7 @@
         :members="members"
         :invitations="invitations"
         :loading="membersLoading || invitationsLoading"
-        :changeRole="changeRole"
+        :changeRole="changeMemberRole"
         :closeMemberRole="closeMemberRole"
         :resendInvitation="resendInvitation"
         :revokeInvitation="revokeInvitation"
@@ -36,6 +36,7 @@
   import { useOrganizationInvitations } from '../../composables/useOrganizationInvitations';
   import InviteOrganizationUserForm from './InviteOrganizationUserForm.vue';
   import OrganizationUsersTable from './OrganizationUsersTable.vue';
+  import useStore from 'shared/composables/useStore';
   import { organizationStrings } from 'shared/strings/organizationStrings';
   import { Invitation } from 'shared/data/resources';
 
@@ -45,7 +46,8 @@
       InviteOrganizationUserForm,
       OrganizationUsersTable,
     },
-    setup(props) {
+    setup(props, { emit }) {
+      const store = useStore();
       const {
         loading: membersLoading,
         members,
@@ -58,6 +60,15 @@
         revoke: revokeInvitation,
         refresh: refreshInvitations,
       } = useOrganizationInvitations({ organization: props.organizationId });
+
+      function changeMemberRole(roleId, role) {
+        return changeRole(roleId, role).then(updated => {
+          if (updated.user === store.getters.currentUserId) {
+            emit('ownRoleChanged');
+          }
+          return updated;
+        });
+      }
 
       function sendOrganizationInvitation({ organizationId, email, shareMode }) {
         return Invitation.sendOrganizationInvitation({ organizationId, email, shareMode }).then(
@@ -77,7 +88,7 @@
       return {
         membersLoading,
         members,
-        changeRole,
+        changeMemberRole,
         closeMemberRole,
         invitationsLoading,
         invitations,
