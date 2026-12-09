@@ -239,6 +239,7 @@
         this.closeMemberRole(target.id)
           .then(() => {
             this.createSnackbar({ text: organizationStrings.roleClosed$(), announce: true });
+            this.$refs.heading?.focus();
           })
           .catch(error => {
             this.handleMembershipError(error);

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/vue';
+import { render, screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import { createLocalVue } from '@vue/test-utils';
@@ -98,6 +98,95 @@ describe('OrganizationUsersTable', () => {
     await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
 
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
+  });
+
+  it('announces a removal and moves focus to the heading once the row is gone', async () => {
+    const props = baseProps();
+    props.closeMemberRole = jest.fn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      await updateProps({ members: props.members.filter(member => member.id !== 'role-2') });
+    });
+    const { updateProps } = render(OrganizationUsersTable, {
+      localVue,
+      router,
+      store: createStore(),
+      props,
+    });
+    const bobOptions = {
+      name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+    };
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', bobOptions));
+    await user.click(screen.getByText(organizationStrings.closeRole$()));
+    await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
+
+    const heading = screen.getByRole('heading', { name: organizationStrings.users$() });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(useKSnackbar().snackbarOptions.value.text).toBe(organizationStrings.roleClosed$());
+  });
+
+  it('announces a removal that resolves after the table unmounts', async () => {
+    const props = baseProps();
+    let resolveClose;
+    props.closeMemberRole = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveClose = resolve;
+        }),
+    );
+    const { unmount } = render(OrganizationUsersTable, {
+      localVue,
+      router,
+      store: createStore(),
+      props,
+    });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationStrings.closeRole$()));
+    await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
+    unmount();
+    resolveClose({});
+
+    await waitFor(() =>
+      expect(useKSnackbar().snackbarOptions.value.text).toBe(organizationStrings.roleClosed$()),
+    );
+  });
+
+  it('announces a promotion to admin that resolves after the table unmounts', async () => {
+    const props = baseProps();
+    let resolveChange;
+    props.changeRole = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveChange = resolve;
+        }),
+    );
+    const { unmount } = render(OrganizationUsersTable, {
+      localVue,
+      router,
+      store: createStore(),
+      props,
+    });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationStrings.makeAdmin$()));
+    unmount();
+    resolveChange({});
+
+    await waitFor(() =>
+      expect(useKSnackbar().snackbarOptions.value.text).toBe(organizationStrings.roleChanged$()),
+    );
   });
 
   it('announces a promotion to admin and moves focus to the heading when the row options vanish', async () => {
