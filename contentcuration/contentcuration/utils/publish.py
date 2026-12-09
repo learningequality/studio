@@ -962,7 +962,6 @@ def fill_published_fields(channel, version_notes, draft_channel_version=None):
         .order_by("kind_id")
     )
     published_size = (
-        # SUM ignores NULL, but the isnull filter matches the partial index.
         published_nodes.filter(files__file_size__isnull=False)
         .values("files__checksum", "files__file_size")
         .distinct()
