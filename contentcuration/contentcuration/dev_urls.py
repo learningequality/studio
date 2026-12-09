@@ -1,9 +1,5 @@
-import urllib.parse
-
 from django.conf import settings
 from django.contrib import admin
-from django.core.files.storage import default_storage
-from django.http.response import HttpResponseNotFound
 from django.http.response import HttpResponseRedirect
 from django.urls import include
 from django.urls import path
@@ -13,6 +9,8 @@ from drf_yasg.views import get_schema_view
 from rest_framework import permissions
 
 from .urls import urlpatterns
+from .utils.files import browser_emulator_url
+from .utils.files import emulator_download_url
 
 
 def webpack_redirect_view(request):
@@ -23,25 +21,20 @@ def webpack_redirect_view(request):
     )
 
 
-def file_server(request, storage_path=None):
-    """
-    Development fallback to redirect file storage requests to Minio
-    """
-    # generate the minio storage URL, so we can get the GET parameters that give everyone
-    # access even if they don't need to log in
-    if storage_path is None:
-        return HttpResponseNotFound()
-
-    params = urllib.parse.urlparse(default_storage.url(storage_path)).query
-    host = request.META["HTTP_HOST"].split(":")[0]
-    port = 9000  # hardcoded to the default minio IP address
-    url = "http://{host}:{port}/{bucket}/{path}?{params}".format(
-        host=host,
-        port=port,
-        bucket=settings.AWS_S3_BUCKET_NAME,
-        path=storage_path,
-        params=params,
-    )
+def file_server(request, storage_path):
+    if settings.GCS_EMULATOR_HOST:
+        url = browser_emulator_url(
+            emulator_download_url(
+                settings.GCS_EMULATOR_HOST, settings.GCS_BUCKET_NAME, storage_path
+            ),
+            request,
+        )
+    else:
+        url = "{}/{}/{}".format(
+            settings.GCS_ENDPOINT_URL.rstrip("/"),
+            settings.GCS_BUCKET_NAME,
+            storage_path,
+        )
     return HttpResponseRedirect(url)
 
 
