@@ -1285,7 +1285,6 @@ class Channel(models.Model):
         tree_id = self.main_tree.tree_id
         files = (
             File.objects.select_related("contentnode", "assessment_item")
-            # SUM ignores NULL, but the isnull filter matches the partial index.
             .filter(contentnode__tree_id=tree_id, file_size__isnull=False)
             .values("checksum", "file_size")
             .distinct()
@@ -3552,7 +3551,6 @@ class File(models.Model):
             models.Index(
                 fields=["checksum", "file_size"],
                 name=FILE_DISTINCT_INDEX_NAME,
-                condition=Q(file_size__isnull=False),
             ),
             models.Index(fields=["-modified"], name=FILE_MODIFIED_DESC_INDEX_NAME),
         ]
