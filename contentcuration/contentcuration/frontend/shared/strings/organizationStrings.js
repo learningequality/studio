@@ -189,6 +189,10 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'Invitation revoked',
     context: 'Confirmation message shown after revoking a pending organization invitation',
   },
+  roleChanged: {
+    message: 'Role updated',
+    context: "Confirmation message shown after changing an organization member's role",
+  },
   roleClosed: {
     message: 'User removed from organization',
     context: 'Confirmation message shown after removing a member from the organization',
