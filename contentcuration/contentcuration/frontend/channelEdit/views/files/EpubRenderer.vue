@@ -12,7 +12,7 @@
     >
       <IconButton
         icon="chevronLeft"
-        text=""
+        :text="previousPageAction$()"
         size="small"
         rtlFlip
         @click="rendition.prev()"
@@ -28,7 +28,7 @@
     >
       <IconButton
         icon="chevronRight"
-        text=""
+        :text="nextPageAction$()"
         size="small"
         rtlFlip
         @click="rendition.next()"
@@ -43,11 +43,16 @@
 
   import ePub from 'epubjs';
   import IconButton from 'shared/views/IconButton';
+  import { commonStrings } from 'shared/strings/commonStrings';
 
   export default {
     name: 'EpubRenderer',
     components: {
       IconButton,
+    },
+    setup() {
+      const { previousPageAction$, nextPageAction$ } = commonStrings;
+      return { previousPageAction$, nextPageAction$ };
     },
     props: {
       src: {
