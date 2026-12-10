@@ -9,6 +9,12 @@ import {
 import { BaseType, Cardinality, QuestionType, SENTINEL_MARKER } from '../../../constants';
 import { parseXML } from '../../../serialization/xml';
 import { QTIDeclaration } from '../../../serialization/qti/QTIDeclaration';
+import { renderPassage } from './renderPassage';
+import { stubProseMirrorLayout } from 'shared/utils/testing';
+
+jest.mock('shared/utils/browserInfo', () => ({ isTouchDevice: false }));
+
+stubProseMirrorLayout();
 
 const SCHEMA = { baseType: BaseType.DIRECTED_PAIR, cardinality: Cardinality.MULTIPLE };
 
@@ -34,6 +40,17 @@ const BODY = interaction(
   PASSAGE,
 );
 const DECL = declaration('choice_winter gap_a', 'choice_spring gap_b');
+
+it('rebuilds the imported limit when the author adds two answered gaps', () => {
+  const state = parse(
+    interaction(PROMPT, gapText('choice_winter', 'winter'), '<p><qti-gap identifier="gap_a"/></p>'),
+    [declaration('choice_winter gap_a')],
+  );
+  state.passage +=
+    '<p><qti-gap identifier="gap_b">spring</qti-gap> <qti-gap identifier="gap_c">summer</qti-gap></p>';
+  const { bodyXml } = buildXML(state, QuestionType.GAP_MATCH, SCHEMA);
+  expect(parseXML(bodyXml).documentElement.getAttribute('max-associations')).toBe('3');
+});
 
 const gap = (id, answerId, answer) =>
   `<qti-gap identifier="${id}" data-studio-correct="${answerId}">${answer}</qti-gap>`;
@@ -133,6 +150,18 @@ describe('parse()', () => {
     );
     const [{ answer }] = getGaps(parse(body, [declaration('choice_x gap_a')]).passage);
     expect(answer).toBe('<strong>x</strong><span data-latex="x^2"></span>');
+  });
+
+  it('preserves stored MathML in a gap answer after editing the passage', async () => {
+    const formula = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>';
+    const body = interaction(gapText('choice_x', formula), '<p><qti-gap identifier="gap_a"/></p>');
+    const state = parse(body, [declaration('choice_x gap_a')]);
+    const { editor } = await renderPassage({ value: state.passage });
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.insertContent('Edited passage');
+    const { root } = build({ ...state, passage: editor.getHTML() });
+    expect(root.textContent).toContain('Edited passage');
+    expect(root.querySelector('qti-gap-text').innerHTML).toBe(formula);
   });
 
   it('reads the gap texts in no pair as distractors, in document order', () => {

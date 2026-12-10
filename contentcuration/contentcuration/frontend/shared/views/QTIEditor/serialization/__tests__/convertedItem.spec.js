@@ -38,9 +38,14 @@ const FIXTURE_NAMES = fs
   .map(file => path.basename(file, '.xml'));
 
 describe('converted items the editor opens', () => {
-  it.each(FIXTURE_NAMES)('%s', name => {
+  it.each(FIXTURE_NAMES.filter(name => name !== 'single_selection_with_hints'))('%s', name => {
     const xml = read(name);
     expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+  });
+
+  it('opens a hint whose image would move out of its paragraph read-only', () => {
+    const xml = read('single_selection_with_hints');
+    expect(isEditableItem(parseItem(xml), xml)).toBe(false);
   });
 
   // Before c51c5e035 the converter wrote the root language as `language`.

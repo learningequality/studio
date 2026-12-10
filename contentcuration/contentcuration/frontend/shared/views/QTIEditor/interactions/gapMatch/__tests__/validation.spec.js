@@ -74,6 +74,22 @@ describe('validateGapMatchInteraction()', () => {
   });
 
   describe('DUPLICATE_DISTRACTOR_CONTENT', () => {
+    it('flags a MathML distractor that differs from the answer only in indentation', () => {
+      const carrier = body =>
+        `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow>${body}</mrow></math>'></span>`;
+      const answer = carrier('<mi>x</mi><mo>+</mo><mn>1</mn>');
+      const passage = `<p>${gap('gap_math', answer)}</p>`;
+      const distractors = [
+        distractor('choice_copy', carrier('\n<mi>x</mi>\n<mo>+</mo>\n<mn>1</mn>\n')),
+      ];
+      expect(
+        errorsWith(
+          makeState({ passage, distractors }),
+          ValidationError.DUPLICATE_DISTRACTOR_CONTENT,
+        ),
+      ).toHaveLength(1);
+    });
+
     it('flags a distractor with the same content as an answer', () => {
       const distractors = [distractor('choice_copy', '<strong>winter</strong>')];
       expect(

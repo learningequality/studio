@@ -1,12 +1,14 @@
 <template>
 
   <NodeViewWrapper class="math-node-wrapper">
-    <div
+    <bdi
       v-if="!mathLiveLoaded"
       class="math-loading"
+      :data-latex="node.attrs.latex"
+      :dir="fallbackDirection"
     >
-      {{ node.attrs.latex }}
-    </div>
+      {{ fallbackText }}
+    </bdi>
     <math-field
       v-else
       :key="node.attrs.latex"
@@ -69,6 +71,14 @@
       },
       getPos: {
         type: Function,
+        required: true,
+      },
+      fallbackText: {
+        type: String,
+        required: true,
+      },
+      fallbackDirection: {
+        type: String,
         required: true,
       },
     },

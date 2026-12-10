@@ -1,7 +1,13 @@
 import flatMap from 'lodash/flatMap';
 import flatten from 'lodash/flatten';
 import { QTIDeclaration } from '../../serialization/qti/QTIDeclaration';
-import { buildXmlNode, getContentHTML, getPromptHTML, parseXML } from '../../serialization/xml';
+import {
+  buildXmlNode,
+  extraAttributesOf,
+  getContentHTML,
+  getPromptHTML,
+  parseXML,
+} from '../../serialization/xml';
 import CorrectResponse from '../../serialization/qti/declarations/correctResponse';
 import { generateRandomSlug } from '../../utils/generateRandomSlug';
 import { RESPONSE_IDENTIFIER } from '../../constants';
@@ -109,6 +115,11 @@ export function parseAssociateInteraction(bodyXml, responseDeclarations) {
   return {
     responseIdentifier: root.getAttribute('response-identifier') || RESPONSE_IDENTIFIER,
     prompt: getPromptHTML(root),
+    extraAttributes: extraAttributesOf(root, [
+      'response-identifier',
+      'shuffle',
+      'max-associations',
+    ]),
     distractors,
     pairs,
   };
@@ -193,6 +204,7 @@ export function buildAssociateInteractionXML(state, _questionType, declarationSc
 
   const interactionEl = buildXmlNode({
     tag: 'qti-associate-interaction',
+    extraAttributes: state.extraAttributes,
     attrs: {
       'response-identifier': responseIdentifier,
       shuffle: 'true',

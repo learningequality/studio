@@ -13,6 +13,32 @@ import {
 const hintContents = doc => parseHints(parseXML(doc)).map(h => h.content);
 
 describe('parseHints', () => {
+  it('reads hints from a nested QTI catalog', () => {
+    const doc = `<qti-assessment-item><qti-modal-feedback><qti-catalog-info><qti-catalog>
+      <qti-card support="${HINT_SUPPORT}"><qti-html-content><p>Nested hint</p></qti-html-content></qti-card>
+      </qti-catalog></qti-catalog-info></qti-modal-feedback></qti-assessment-item>`;
+    expect(hintContents(doc)).toEqual(['<p>Nested hint</p>']);
+  });
+
+  it('ignores a hint catalog embedded in MathML', () => {
+    const doc = `<qti-assessment-item><m:math xmlns:m="http://www.w3.org/1998/Math/MathML">
+      <m:annotation-xml><qti-catalog-info><qti-catalog>
+      <qti-card support="${HINT_SUPPORT}"><qti-html-content><p>Not a hint</p></qti-html-content></qti-card>
+      </qti-catalog></qti-catalog-info></m:annotation-xml></m:math></qti-assessment-item>`;
+    expect(hintContents(doc)).toEqual([]);
+  });
+  it.each([
+    [
+      `<q:qti-card support="${HINT_SUPPORT}"><q:qti-html-content><p>Divide by two first</p></q:qti-html-content></q:qti-card>`,
+    ],
+    [
+      `<qti-card support="${HINT_SUPPORT}"><qti-card-entry xml:lang="en"><qti-html-content><p>Divide by two first</p></qti-html-content></qti-card-entry></qti-card>`,
+    ],
+  ])('reads hints in %s', card => {
+    const ns = 'http://www.imsglobal.org/xsd/imsqtiasi_v3p0';
+    const doc = `<qti-assessment-item xmlns="${ns}" xmlns:q="${ns}"><q:qti-catalog-info><q:qti-catalog>${card}</q:qti-catalog></q:qti-catalog-info></qti-assessment-item>`;
+    expect(hintContents(doc)).toEqual(['<p>Divide by two first</p>']);
+  });
   it('reads every hint card, in document order', () => {
     expect(hintContents(CHOICE_ITEM_DOCUMENT_WITH_HINTS)).toEqual([
       '<p>test</p>',
@@ -23,6 +49,19 @@ describe('parseHints', () => {
 
   it('returns nothing for an item with no catalog', () => {
     expect(hintContents(VALID_CHOICE_ITEM_DOCUMENT)).toEqual([]);
+  });
+
+  it('does not read a foreign catalog as item hints', () => {
+    const item = VALID_CHOICE_ITEM_DOCUMENT.replace(
+      '</qti-item-body>',
+      `</qti-item-body>
+      <qti-response-processing><qti-custom-operator xmlns:x="urn:example:metadata">
+        <x:qti-catalog-info><x:qti-catalog><x:qti-card support="${HINT_SUPPORT}">
+          <x:qti-html-content>Not a hint</x:qti-html-content>
+        </x:qti-card></x:qti-catalog></x:qti-catalog-info>
+      </qti-custom-operator></qti-response-processing>`,
+    );
+    expect(parseItem(item).hints).toEqual([]);
   });
 
   it('ignores cards that carry some other support value', () => {

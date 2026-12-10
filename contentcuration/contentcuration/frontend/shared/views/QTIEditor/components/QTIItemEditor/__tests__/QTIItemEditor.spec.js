@@ -162,7 +162,7 @@ describe('QTIItemEditor', () => {
         mode: 'view',
         showAnswers: true,
       });
-      await fireEvent.click(screen.getByRole('button', { name: hintsLabel$() }));
+      await fireEvent.click(await screen.findByRole('button', { name: hintsLabel$() }));
       expect(emitted().open).toBeUndefined();
     });
 
@@ -348,26 +348,6 @@ describe('QTIItemEditor', () => {
     },
   );
 
-  it.each([
-    ['en', '1.50', '1.5'],
-    ['de', '0012', '12'],
-    ['ar-EG', '1.50', '1.5'],
-    ['en', '-0', '0'],
-  ])(
-    'saves a numeric answer stored as other xsd:double once, canonical, on opening in %s (%s)',
-    async (language, stored, canonical) => {
-      const { emitted, updateProps } = renderComponent({
-        item: { ...defaultProps.item, raw_data: NUMERIC_ITEM_DOCUMENT.replace('1234.5', stored) },
-        language,
-      });
-      await updateProps({ mode: 'edit' });
-      await nextTick();
-
-      expect(emitted()['update:rawData']).toHaveLength(1);
-      expect(emitted()['update:rawData'][0][0]).toContain(`<qti-value>${canonical}</qti-value>`);
-    },
-  );
-
   describe('items this editor cannot edit', () => {
     it('shows a read-only message for an item authored elsewhere', () => {
       renderComponent({
@@ -468,78 +448,75 @@ describe('QTIItemEditor', () => {
   });
 
   describe('incomplete indicator', () => {
-    const renderAndValidate = async raw_data => {
+    const renderAndValidate = raw_data =>
       renderComponent({
         item: { assessment_id: 'item-id', type: AssessmentItemTypes.QTI, raw_data },
       });
-      await nextTick();
-    };
 
-    it('is shown for a question missing something the author has to supply', async () => {
-      await renderAndValidate(CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER);
+    it('is shown for a question missing something the author has to supply', () => {
+      renderAndValidate(CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER);
       expect(screen.getByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
     });
 
-    it('is not shown for a complete question', async () => {
-      await renderAndValidate(VALID_CHOICE_ITEM_DOCUMENT);
+    it('is not shown for a complete question', () => {
+      renderAndValidate(VALID_CHOICE_ITEM_DOCUMENT);
       expect(screen.queryByText(incompleteItemIndicatorLabel$())).not.toBeInTheDocument();
     });
 
     // The card reads the item's XML rather than errors an interaction editor reports, so an
     // interaction that reports nothing is covered like any other.
-    it('is shown for an incomplete question of any interaction type', async () => {
-      await renderAndValidate(ORDERING_ITEM_DOCUMENT_NO_PROMPT);
+    it('is shown for an incomplete question of any interaction type', () => {
+      renderAndValidate(ORDERING_ITEM_DOCUMENT_NO_PROMPT);
       expect(screen.getByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
     });
 
     // Publishing reads the stored XML, where these are not xsd:double.
     it.each([
-      ['fr', '1,5', '1.5'],
-      ['fr', '1 234,5', '1234.5'],
-      ['de', '1.234,5', '1234.5'],
-      ['en', '1,234', '1234'],
+      ['fr', '1,5'],
+      ['fr', '1 234,5'],
+      ['de', '1.234,5'],
+      ['en', '1,234'],
     ])(
-      'is shown in %s for a stored numeric answer %s until opening stores %s',
-      async (language, stored, canonical) => {
+      'is shown in %s for a stored numeric answer %s after an untouched Close',
+      async (language, stored) => {
         const item = {
           ...defaultProps.item,
           raw_data: NUMERIC_ITEM_DOCUMENT.replace('1234.5', stored),
         };
         const { emitted, updateProps } = renderComponent({ item, language });
-        await nextTick();
-        expect(screen.getByTestId('incompleteIndicator')).toBeInTheDocument();
+        expect(await screen.findByTestId('incompleteIndicator')).toBeInTheDocument();
 
         await updateProps({ mode: 'edit' });
-        const [rawData] = emitted()['update:rawData'].at(-1);
-        expect(rawData).toContain(`<qti-value>${canonical}</qti-value>`);
-
-        await updateProps({ item: { ...item, raw_data: rawData } });
-        expect(screen.queryByTestId('incompleteIndicator')).not.toBeInTheDocument();
+        await fireEvent.click(screen.getByRole('button', { name: closeBtnLabel$() }));
+        expect(emitted().close).toHaveLength(1);
+        await updateProps({ mode: 'view' });
+        expect(emitted()['update:rawData']).toBeUndefined();
+        expect(screen.getByTestId('incompleteIndicator')).toBeInTheDocument();
       },
     );
 
-    it('is shown for an unsupported item with no interaction, which blocks publishing', async () => {
-      await renderAndValidate(NO_INTERACTION_ITEM_DOCUMENT);
+    it('is shown for an unsupported item with no interaction, which blocks publishing', () => {
+      renderAndValidate(NO_INTERACTION_ITEM_DOCUMENT);
       expect(screen.getByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
     });
 
-    it('is shown for an item whose XML cannot be parsed', async () => {
-      await renderAndValidate('<not-xml');
+    it('is shown for an item whose XML cannot be parsed', () => {
+      renderAndValidate('<not-xml');
       expect(screen.getByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
     });
 
-    it('is shown for a match interaction that cannot be read', async () => {
-      await renderAndValidate(VALID_MATCH_ITEM_DOCUMENT.replace(MATCH_XML, MATCH_THREE_SETS_XML));
+    it('is shown for a match interaction that cannot be read', () => {
+      renderAndValidate(VALID_MATCH_ITEM_DOCUMENT.replace(MATCH_XML, MATCH_THREE_SETS_XML));
       expect(screen.getByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
     });
 
-    it('is not shown for an item whose body the editor cannot reproduce', async () => {
-      await renderAndValidate(CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER_WITH_STIMULUS);
+    it('is not shown for an item whose body the editor cannot reproduce', () => {
+      renderAndValidate(CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER_WITH_STIMULUS);
       expect(screen.queryByTestId('incompleteIndicator')).not.toBeInTheDocument();
     });
 
-    it('is not shown for a valid item with unsupported interactions', async () => {
-      await renderAndValidate(MULTI_INTERACTION_ITEM_DOCUMENT);
+    it('is not shown for a valid item with unsupported interactions', () => {
+      renderAndValidate(MULTI_INTERACTION_ITEM_DOCUMENT);
       expect(screen.queryByText(incompleteItemIndicatorLabel$())).not.toBeInTheDocument();
     });
 
@@ -552,13 +529,11 @@ describe('QTIItemEditor', () => {
           raw_data: FREE_RESPONSE_ITEM_DOCUMENT,
         },
       });
-      await nextTick();
-
-      expect(screen.getByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
+      expect(await screen.findByText(incompleteItemIndicatorLabel$())).toBeInTheDocument();
     });
 
-    it('is not shown for a free-response question where those are accepted', async () => {
-      await renderAndValidate(FREE_RESPONSE_ITEM_DOCUMENT);
+    it('is not shown for a free-response question where those are accepted', () => {
+      renderAndValidate(FREE_RESPONSE_ITEM_DOCUMENT);
       expect(screen.queryByText(incompleteItemIndicatorLabel$())).not.toBeInTheDocument();
     });
     it('is not shown for a question this editor cannot read', async () => {
@@ -675,13 +650,13 @@ describe('QTIItemEditor', () => {
       expect(screen.queryByText(hintsLabel$())).not.toBeInTheDocument();
     });
 
-    it('shows the hints of a closed question when answers are shown', () => {
+    it('shows the hints of a closed question when answers are shown', async () => {
       renderComponent({
         item: { ...defaultProps.item, raw_data: CHOICE_ITEM_DOCUMENT_WITH_HINTS },
         mode: 'view',
         showAnswers: true,
       });
-      expect(screen.getByText(hintsLabel$())).toBeInTheDocument();
+      expect(await screen.findByText(hintsLabel$())).toBeInTheDocument();
     });
 
     it('reports the item XML when a hint changes', async () => {
