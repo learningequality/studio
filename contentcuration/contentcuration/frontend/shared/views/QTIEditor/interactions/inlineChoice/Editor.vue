@@ -102,6 +102,7 @@
           class="editor"
           @update="setPassage"
           @minimize="onPassageMinimize"
+          @blur="touch('passage')"
         />
       </ClickableRegion>
     </div>
@@ -119,11 +120,14 @@
         :dropdown="openDropdown"
         :number="openDropdownNumber"
         :reorderable="!state.shuffle"
-        :errors="errors"
+        :errors="shownErrors"
+        :showsProblems="isRevealed('dropdowns', openDropdown.responseIdentifier)"
         @update="change => passage.updateDropdown(openDropdown.responseIdentifier, change)"
         @undo="passage.undo"
         @redo="passage.redo"
         @close="closeOptions"
+        @add-option="id => markAdded('options', id)"
+        @leave-option="id => touch('options', id)"
       />
     </div>
   </div>
@@ -139,6 +143,7 @@
   import { ValidationError } from '../../constants';
   import { useInlineChoiceInteraction } from '../../composables/useInlineChoiceInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
   import AnswerSettings from '../choice/components/AnswerSettings/index.vue';
@@ -187,12 +192,25 @@
         setShuffle,
       } = useInlineChoiceInteraction(props.interaction, questionTypeRef);
 
-      // Each error names an option, a dropdown or nothing; a chip shows those of its own.
+      // Each error names an option, a dropdown or nothing.
+      const dropdownOf = id =>
+        dropdowns.value.find(d => d.responseIdentifier === id || d.options.some(o => o.id === id));
+
+      // An option's errors wait for it to be left, a dropdown's for its panel, the rest for the
+      // passage. Each sits apart: leaving an option is not leaving its dropdown, nor leaving a
+      // dropdown the passage.
+      const { shownErrors, isRevealed, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: ({ id }) => {
+          const dropdown = id && dropdownOf(id);
+          if (!dropdown) return ['passage'];
+          return id === dropdown.responseIdentifier ? ['dropdowns', id] : ['options', id];
+        },
+      });
+
+      // A chip shows the errors of its own dropdown.
       const errorResponseIdentifiers = computed(() => {
-        const ids = new Set(errors.value.map(e => e.id));
-        return dropdowns.value
-          .filter(d => ids.has(d.responseIdentifier) || d.options.some(o => ids.has(o.id)))
-          .map(d => d.responseIdentifier);
+        const ids = new Set(shownErrors.value.map(e => dropdownOf(e.id)?.responseIdentifier));
+        return dropdowns.value.map(d => d.responseIdentifier).filter(id => ids.has(id));
       });
 
       const passageDescriptionId = generateRandomSlug('passage-description');
@@ -202,12 +220,16 @@
         showAnswers: computed(() => props.mode === 'edit' || props.showAnswers),
         describedBy: passageDescriptionId,
         onChange: setPassage,
+        onDropdownInserted: id => {
+          markAdded('dropdowns', id);
+          dropdownOf(id)?.options.forEach(option => markAdded('options', option.id));
+        },
       });
 
       const hasPrompt = computed(() => hasRichTextContent(state.value.prompt));
       const hasDropdownErrors = computed(() => errorResponseIdentifiers.value.length > 0);
       const hasNoDropdown = computed(() =>
-        errors.value.some(e => e.code === ValidationError.NO_INTERACTION),
+        shownErrors.value.some(e => e.code === ValidationError.NO_INTERACTION),
       );
 
       const isPromptOpen = ref(false);
@@ -251,6 +273,16 @@
           : -1,
       );
       const openDropdown = computed(() => dropdowns.value[openDropdownIndex.value] ?? null);
+
+      // The panel traps focus, so it is left only as it closes or another chip's opens.
+      watch(
+        () => openDropdown.value?.responseIdentifier,
+        (_, left) => {
+          if (!left) return;
+          touch('dropdowns', left);
+          dropdownOf(left)?.options.forEach(option => touch('options', option.id));
+        },
+      );
       const openDropdownNumber = computed(() => openDropdownIndex.value + 1);
 
       /*
@@ -258,16 +290,21 @@
        * shown: a role added to a shown message can be read out over wherever focus has gone, as
        * when a panel closes. Not an alert when something already says it: while a chip's options
        * panel is open, the panel and the chip's name, whose field an alert would also cut off;
-       * while the passage is edited, the announcement of the chip it lost.
+       * while the passage is edited, the announcement of the chip it lost. A message revealed by
+       * leaving the passage is new to the author. Only leaving the passage reveals it, so unlike
+       * gap match, where moving the caret out of a gap reveals one, it needs no focus check.
        */
       const isProblemsAlert = ref(true);
       watch(hasDropdownErrors, isShown => {
         if (isShown) isProblemsAlert.value = !openDropdown.value;
       });
       const isNoDropdownAlert = ref(true);
-      watch(hasNoDropdown, isShown => {
-        if (isShown) isNoDropdownAlert.value = !isPassageOpen.value;
-      });
+      watch(
+        [hasNoDropdown, () => errors.value.some(e => e.code === ValidationError.NO_INTERACTION)],
+        ([isShown], [wasShown, wasWrong]) => {
+          if (isShown && !wasShown) isNoDropdownAlert.value = !isPassageOpen.value || wasWrong;
+        },
+      );
 
       const options = ref(null);
       const optionsWrapper = ref(null);
@@ -350,7 +387,10 @@
         focus: openPrompt,
         EditorImageProcessor,
         state,
-        errors,
+        shownErrors,
+        isRevealed,
+        touch,
+        markAdded,
         passage,
         passageDescriptionId,
         hasPrompt,

@@ -97,6 +97,8 @@ function removedChips(prevDoc, doc) {
  * @param {?string} [options.describedBy] - The id of the passage's helper text, which
  * describes the editor.
  * @param {(html: string) => void} [options.onChange] - Receives the passage's HTML, as above.
+ * @param {(responseIdentifier: string) => void} [options.onDropdownInserted] - Receives each
+ *   dropdown the author inserts.
  * @returns {InlineChoicePassageObject} What the passage's editor and options panel use.
  */
 export function useInlineChoicePassage({
@@ -104,6 +106,7 @@ export function useInlineChoicePassage({
   showAnswers = true,
   describedBy = null,
   onChange = () => {},
+  onDropdownInserted = () => {},
 } = {}) {
   const openResponseIdentifier = ref(null);
   // `setEditable` emits `update`; `editor.isEditable` itself is not reactive.
@@ -248,7 +251,9 @@ export function useInlineChoicePassage({
       let chain = editor.chain().focus(selection.hasCursor ? undefined : 'end');
       if (paragraph) chain = chain.setTextSelection(paragraph);
       chain.insertInlineChoice(responseIdentifier).run();
+      // Once open, so the dropdown is in the synced passage.
       openDropdown(responseIdentifier);
+      onDropdownInserted(responseIdentifier);
     },
   };
 

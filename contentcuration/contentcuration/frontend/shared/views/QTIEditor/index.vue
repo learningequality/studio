@@ -29,6 +29,7 @@
           :allowFreeResponse="allowFreeResponse"
           :language="language"
           :showAnswers="showAnswers"
+          :isNew="newItemIds.includes(item.assessment_id)"
           canDelete
           data-testid="item"
           @open="openItem(item.assessment_id)"
@@ -106,6 +107,9 @@
       const activeId = ref(null);
       const showAnswers = ref(false);
 
+      // Created while this editor is mounted.
+      const newItemIds = ref([]);
+
       function openItem(id) {
         activeId.value = id;
       }
@@ -138,6 +142,7 @@
         const list = [...props.assessments];
         const pos = atIndex !== undefined ? atIndex : list.length;
         list.splice(pos, 0, newItem);
+        newItemIds.value = [...newItemIds.value, newItem.assessment_id];
         emit('update', list);
         activeId.value = newItem.assessment_id;
       }
@@ -192,6 +197,7 @@
         items,
         activeId,
         showAnswers,
+        newItemIds,
         setToolbarRef,
         openItem,
         closeItem,

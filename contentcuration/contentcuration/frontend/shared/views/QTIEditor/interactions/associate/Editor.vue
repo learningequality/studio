@@ -34,6 +34,7 @@
             class="editor"
             @update="setPrompt"
             @minimize="closeOpenTarget"
+            @blur="touch('prompt')"
           />
         </div>
       </ClickableRegion>
@@ -129,6 +130,7 @@
                     class="editor"
                     @update="html => setPairItemContent(index, position, html)"
                     @minimize="closeOpenTarget"
+                    @blur="touch('answers', pairKeys[index], position)"
                   />
                 </div>
               </ClickableRegion>
@@ -238,7 +240,7 @@
         :errorMessages="distractorErrorMessages"
         @open="onDistractorsOpen"
         @close="onDistractorsClose"
-        @add-chip="addDistractor"
+        @add-chip="onAddDistractor"
         @update-chip="setDistractorContent"
         @remove-chip="onRemoveDistractor"
       />
@@ -258,6 +260,8 @@
   import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { useAssociateInteraction } from '../../composables/useAssociateInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
+  import { listErrorSubject } from '../../utils/errorSubject';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -334,7 +338,15 @@
         removeDistractor,
         setDistractorContent,
         setPrompt,
+        pairKeys,
       } = useAssociateInteraction(props.interaction, questionTypeRef);
+
+      const { shownErrors, isRevealed, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: listErrorSubject({
+          rowKey: index => pairKeys.value[index],
+          distractors: () => state.value.distractors,
+        }),
+      });
 
       // At most one card holds an open TipTap editor at a time.
       const openTarget = ref(null);
@@ -378,8 +390,10 @@
         openTarget.value = { kind: OpenTarget.DISTRACTORS };
       }
 
+      // Closing the list leaves every distractor: it names no chip, and ids may repeat.
       function onDistractorsClose() {
         if (isDistractorsOpen()) openTarget.value = null;
+        touch('distractors');
       }
 
       function openPrompt() {
@@ -403,6 +417,7 @@
 
       function onAddPair() {
         addPair();
+        markAdded('answers', pairKeys.value.at(-1));
         openPairItem(state.value.pairs.length - 1, 0);
       }
 
@@ -455,7 +470,7 @@
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
 
-      const errorCodes = computed(() => errors.value.map(e => e.code));
+      const errorCodes = computed(() => shownErrors.value.map(e => e.code));
 
       const promptHasError = computed(() =>
         errorCodes.value.includes(ValidationError.PROMPT_REQUIRED),
@@ -501,11 +516,18 @@
         [ValidationError.REPEATED_PAIR]: errorRepeatedPair$,
       };
 
+      // A pair's own faults show once either of its items is left; an item's, once it is.
+      const isPairRevealed = index => isRevealed('answers', pairKeys.value[index]);
+      const isItemRevealed = (index, position) =>
+        isRevealed('answers', pairKeys.value[index], position);
+
       const pairFaultMessages = computed(() =>
         state.value.pairs.map((_, index) =>
-          errors.value
-            .filter(e => pairMessages[e.code] && e.index === index)
-            .map(e => pairMessages[e.code]()),
+          isPairRevealed(index)
+            ? errors.value
+              .filter(e => pairMessages[e.code] && e.index === index)
+              .map(e => pairMessages[e.code]())
+            : [],
         ),
       );
 
@@ -513,14 +535,16 @@
       const pairErrorMessages = computed(() =>
         state.value.pairs.map((pair, index) => {
           const messages = [...pairFaultMessages.value[index]];
-          if (pair.some(isBlank)) messages.push(errorEmptyChoiceContent$());
-          if (pair.some(isDuplicated)) messages.push(errorDuplicateDistractorContent$());
+          const shownItems = pair.filter((_, position) => isItemRevealed(index, position));
+          if (shownItems.some(isBlank)) messages.push(errorEmptyChoiceContent$());
+          if (shownItems.some(isDuplicated)) messages.push(errorDuplicateDistractorContent$());
           return messages;
         }),
       );
 
       const distractorErrorMessages = computed(() =>
         state.value.distractors.map(choice => {
+          if (!isRevealed('distractors')) return null;
           if (isBlank(choice)) return errorEmptyChoiceContent$();
           if (isDuplicated(choice)) return errorDuplicateDistractorContent$();
           return null;
@@ -537,12 +561,16 @@
 
       // A pair member turns red for its own fault or for the pair's, so the two
       // items of an identical pair are both marked.
+      function isPairItemMarked(index, position) {
+        if (pairFaultMessages.value[index].length > 0) return true;
+        if (!isItemRevealed(index, position)) return false;
+        return choiceHasError(state.value.pairs[index][position]);
+      }
+
       const pairItemStyles = computed(() =>
         state.value.pairs.map((pair, index) =>
-          pair.map((choice, choiceIndex) =>
-            isPairItemOpen(index, choiceIndex)
-              ? {}
-              : borderStyle(pairFaultMessages.value[index].length > 0 || choiceHasError(choice)),
+          pair.map((_, position) =>
+            isPairItemOpen(index, position) ? {} : borderStyle(isPairItemMarked(index, position)),
           ),
         ),
       );
@@ -579,6 +607,12 @@
         }));
       });
 
+      // A committed draft has been left, as an added choice is once left.
+      function onAddDistractor(content) {
+        addDistractor(content);
+        touch('distractors');
+      }
+
       return {
         // Public: opens the question for editing, which focuses it.
         // eslint-disable-next-line vue/no-unused-properties
@@ -601,13 +635,15 @@
         onDistractorsOpen,
         onDistractorsClose,
         setPairItemContent,
-        addDistractor,
+        onAddDistractor,
         setDistractorContent,
         setPrompt,
         onRemovePair,
         onRemoveDistractor,
         onAddPair,
         promptHasError,
+        pairKeys,
+        touch,
         tooFewPairsError,
         tooManyPairsWarning,
         tooManyDistractorsWarning,

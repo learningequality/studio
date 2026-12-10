@@ -117,6 +117,7 @@
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { AssessmentItemTypes, QuestionType } from '../../constants';
   import useQtiItem from '../../composables/useQtiItem';
+  import { provideErrorReveal } from '../../composables/useErrorReveal';
   import { isEditableItem, validateItemShape, validateQtiItem } from '../../validateItem';
   import InteractionSection from '../InteractionSection/index.vue';
   import HintsSection from '../HintsSection/index.vue';
@@ -329,6 +330,16 @@
         { flush: 'post' },
       );
 
+      // The header's indicator still counts every error.
+      provideErrorReveal({
+        isNew: props.isNew,
+        isOpen: () => props.mode === 'edit',
+        questionType: () => currentQuestionType.value,
+        // Already converted when the type changes.
+        bodyXml: () => currentBodyXml.value,
+        responseDeclarations: () => currentResponseDeclarations.value,
+      });
+
       /** Errors the interaction editor reports about the state it holds. */
       const errors = ref([]);
 
@@ -436,6 +447,11 @@
       allowFreeResponse: {
         type: Boolean,
         default: true,
+      },
+      /** Whether the question was created in this session, so its messages wait to be left */
+      isNew: {
+        type: Boolean,
+        default: false,
       },
       /** Whether the toolbar actions offer Delete, so an unfixable question can point to it */
       canDelete: {
