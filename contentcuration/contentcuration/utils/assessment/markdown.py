@@ -1,5 +1,7 @@
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 from latex2mathml.converter import convert
 from markdown_it import MarkdownIt
@@ -9,9 +11,13 @@ from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 from markdown_it.utils import EnvType
 from markdown_it.utils import OptionsDict
+from pydantic import TypeAdapter
+from pydantic import ValidationError
 
 from contentcuration.utils.assessment.qti.mathml.core import Annotation
 from contentcuration.utils.assessment.qti.mathml.core import Semantics
+from contentcuration.utils.assessment.qti.mathml.fields import ColorValue
+from contentcuration.utils.assessment.qti.mathml.fields import LengthPercentage
 
 
 # The QTI 3.0 HTML profile has no <s> or <u>, so a decoration is carried as a style
@@ -120,14 +126,187 @@ def math_block_func(
     return True
 
 
+# MathML 3 named space widths (MathML 3 §2.1.5.2), which MathML Core does not define.
+NAMED_MATH_SPACES = {
+    "thinmathspace": "0.167em",
+    "mediummathspace": "0.222em",
+    "thickmathspace": "0.278em",
+    "negativethinmathspace": "-0.167em",
+    "negativemediummathspace": "-0.222em",
+    "negativethickmathspace": "-0.278em",
+}
+
+_length_percentage = TypeAdapter(LengthPercentage)
+_color_value = TypeAdapter(ColorValue)
+
+ATTRIBUTE_TYPES = {
+    "width": _length_percentage,
+    "height": _length_percentage,
+    "depth": _length_percentage,
+    "lspace": _length_percentage,
+    "linethickness": _length_percentage,
+    "voffset": _length_percentage,
+    "mathcolor": _color_value,
+    "mathbackground": _color_value,
+}
+
+SPACING_ATTRIBUTES = ("lspace", "rspace")
+
+TABLE_ATTRIBUTES = (
+    "columnalign",
+    "columnspacing",
+    "rowspacing",
+    "rowlines",
+    "columnlines",
+)
+
+TOKEN_ELEMENTS = {"mi", "mn", "mo", "mtext", "ms"}
+
+MATHVARIANT_STYLES = {
+    "bold": "BOLD",
+    "italic": "ITALIC",
+    "bold-italic": "BOLD ITALIC",
+    "double-struck": "DOUBLE-STRUCK",
+    "bold-fraktur": "BOLD FRAKTUR",
+    "script": "SCRIPT",
+    "bold-script": "BOLD SCRIPT",
+    "fraktur": "FRAKTUR",
+    "sans-serif": "SANS-SERIF",
+    "bold-sans-serif": "SANS-SERIF BOLD",
+    "sans-serif-italic": "SANS-SERIF ITALIC",
+    "sans-serif-bold-italic": "SANS-SERIF BOLD ITALIC",
+    "monospace": "MONOSPACE",
+}
+
+# Unicode leaves holes in the Mathematical Alphanumeric Symbols block for letters already
+# in Letterlike Symbols, e.g. DOUBLE-STRUCK CAPITAL R, BLACK-LETTER CAPITAL C.
+LETTERLIKE_STYLES = {"FRAKTUR": "BLACK-LETTER"}
+# Unicode fills the MATHEMATICAL ITALIC SMALL H hole with U+210E PLANCK CONSTANT.
+LETTERLIKE_NAMES = {"ITALIC SMALL H": "PLANCK CONSTANT"}
+
+UNICODE_NAME_SCRIPT = re.compile(r"^(LATIN|GREEK) | LETTER")
+
+# MathJax reads a digits-only \unicode argument as decimal; latex2mathml reads it as hex.
+DECIMAL_UNICODE = re.compile(r"\\unicode\s*\{\s*([0-9]+)\s*\}")
+# latex2mathml writes \unicode{<arg>} as "&#x<arg>;" with only a leading "x" stripped,
+# e.g. "&#x0x221E;" or "&#xZZ;", which is not well-formed XML.
+UNICODE_REFERENCE = re.compile(r"&#x(?:0[xX])?([^;]*);")
+HEX_DIGITS = re.compile(r"[0-9a-fA-F]+")
+
+
+def _is_xml_char(codepoint):
+    return (
+        codepoint in (0x9, 0xA, 0xD)
+        or 0x20 <= codepoint <= 0xD7FF
+        or 0xE000 <= codepoint <= 0xFFFD
+        or 0x10000 <= codepoint <= 0x10FFFF
+    )
+
+
+def _unicode_reference(match):
+    if HEX_DIGITS.fullmatch(match[1]) and _is_xml_char(int(match[1], 16)):
+        return f"&#x{match[1]};"
+    return escape(match[0])
+
+
+def _decimal_unicode_to_hex(match):
+    return f"\\unicode{{x{int(match[1]):X}}}"
+
+
+def _is_valid(type_adapter, value):
+    try:
+        type_adapter.validate_python(value)
+    except ValidationError:
+        return False
+    return True
+
+
+def _math_alphanumeric(char, style):
+    suffix = UNICODE_NAME_SCRIPT.sub("", unicodedata.name(char, ""))
+    letterlike_style = LETTERLIKE_STYLES.get(style, style)
+    letterlike_name = f"{letterlike_style} {suffix}"
+    for name in (
+        f"MATHEMATICAL {style} {suffix}",
+        LETTERLIKE_NAMES.get(letterlike_name, letterlike_name),
+    ):
+        try:
+            styled = unicodedata.lookup(name)
+        except KeyError:
+            continue
+        if unicodedata.normalize("NFKC", styled) == char:
+            return styled
+    return char
+
+
+def _apply_mathvariant(element):
+    mathvariant = element.attrib.pop("mathvariant", None)
+    if mathvariant == "normal" and element.tag == "mi":
+        element.set("mathvariant", mathvariant)
+    style = MATHVARIANT_STYLES.get(mathvariant)
+    if style and element.text:
+        element.text = "".join(_math_alphanumeric(c, style) for c in element.text)
+
+
+def _operator_core(element):
+    while element.tag == "mrow" and len(element) == 1:
+        element = element[0]
+    return element if element.tag == "mo" else None
+
+
+def _token_to_mrow(element):
+    is_operator = element.tag == "mo"
+    if is_operator:
+        spacing = {
+            name: element.get(name)
+            for name in SPACING_ATTRIBUTES
+            if name in element.attrib
+        }
+    else:
+        spacing = {name: "0em" for name in SPACING_ATTRIBUTES}
+    element.tag = "mrow"
+    element.attrib.clear()
+    core = _operator_core(element)
+    if core is not None:
+        core.attrib.update(spacing)
+    elif is_operator:
+        if "lspace" in spacing:
+            element.insert(0, ET.Element("mspace", width=spacing["lspace"]))
+        if "rspace" in spacing:
+            element.append(ET.Element("mspace", width=spacing["rspace"]))
+
+
+def _conform_to_mathml_core(math_element):
+    for element in list(math_element.iter()):
+        if element.tag == "menclose":
+            notation = element.get("notation", "")
+            element.tag = "mrow"
+            element.attrib.clear()
+            if "strike" in notation:
+                element.set("style", f"text-decoration: {STRIKETHROUGH_DECORATION};")
+        elif element.tag in TOKEN_ELEMENTS and len(element):
+            _token_to_mrow(element)
+        _apply_mathvariant(element)
+        for name in ("border-color", *TABLE_ATTRIBUTES):
+            element.attrib.pop(name, None)
+        for name in ATTRIBUTE_TYPES.keys() & element.attrib.keys():
+            value = NAMED_MATH_SPACES.get(element.get(name), element.get(name))
+            if _is_valid(ATTRIBUTE_TYPES[name], value):
+                element.set(name, value)
+            else:
+                del element.attrib[name]
+
+
 def _convert(latex, inline=True):
     # Remove the namespace declaration for cleaner output
-    markup = convert(latex, display="inline" if inline else "block").replace(
+    hex_latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
+    markup = convert(hex_latex, display="inline" if inline else "block").replace(
         ' xmlns="http://www.w3.org/1998/Math/MathML"', ""
     )
+    markup = UNICODE_REFERENCE.sub(_unicode_reference, markup)
     # By default latex2mathml encodes operators that don't need to be encoded
     # so we parse it with ElementTree and turn it back into a string here for consistency.
     math_element = ET.fromstring(markup)
+    _conform_to_mathml_core(math_element)
 
     # Create LaTeX annotation
     latex_annotation_element = Annotation(
