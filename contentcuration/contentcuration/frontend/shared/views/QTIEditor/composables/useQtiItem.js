@@ -3,14 +3,14 @@ import { parseItem } from '../serialization/parseItem';
 import { assembleItemXml } from '../serialization/assembleItem';
 
 /**
- * Composable that parses a raw QTI XML string once and exposes the
+ * Composable that parses a raw QTI XML string and exposes the
  * structured item model as reactive refs.
  *
  * Optionally accepts reactive `bodyXml` and `responseDeclarations` refs
  * (owned by the editor) and exposes a `rawData` computed that re-assembles
- * the full item XML whenever any of the five values change.
+ * the full item XML whenever any of its inputs change.
  *
- * @param {string | null | undefined} rawData - Raw QTI XML string from item.raw_data
+ * @param {string | null | undefined} rawXml - Raw QTI XML string from item.raw_data
  * @param {{ bodyXml?: import('vue').Ref<string>,
  *   responseDeclarations?: import('vue').Ref<string[]> }} [editorRefs]
  * @returns {{
@@ -22,6 +22,7 @@ import { assembleItemXml } from '../serialization/assembleItem';
  *   hints: import('vue').Ref<Array<{ id: string, content: string }>>,
  *   parseError: import('vue').Ref<string | null>,
  *   rawData: import('vue').ComputedRef<string>,
+ *   load: (xml: string|null|undefined) => void,
  * }}
  */
 export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {}) {
@@ -38,20 +39,31 @@ export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {
   const hints = ref([]);
   const parseError = ref(null);
 
-  if (rawXml) {
-    try {
-      const model = parseItem(rawXml);
-      identifier.value = model.identifier;
-      title.value = model.title;
-      label.value = model.label;
-      language.value = model.language;
-      itemBodyXml.value = model.itemBodyXml;
-      interactions.value = model.interactions;
-      hints.value = model.hints;
-    } catch (e) {
-      parseError.value = e.message;
+  function load(xml) {
+    let model = {};
+    parseError.value = null;
+    if (xml) {
+      try {
+        model = parseItem(xml);
+      } catch (e) {
+        parseError.value = e.message;
+      }
+    }
+    identifier.value = model.identifier ?? '';
+    title.value = model.title ?? '';
+    label.value = model.label ?? '';
+    language.value = model.language ?? '';
+    itemBodyXml.value = model.itemBodyXml ?? '';
+    interactions.value = model.interactions ?? [];
+    const parsedHints = model.hints ?? [];
+    if (
+      parsedHints.length !== hints.value.length ||
+      parsedHints.some((hint, index) => hint.content !== hints.value[index].content)
+    ) {
+      hints.value = parsedHints;
     }
   }
+  load(rawXml);
 
   /**
    * Re-assembles the full QTI item XML whenever identifier, title, language,
@@ -79,5 +91,6 @@ export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {
     hints,
     parseError,
     rawData,
+    load,
   };
 }

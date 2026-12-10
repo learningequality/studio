@@ -10,38 +10,17 @@ import { currentLanguage } from 'shared/i18n';
  * nothing about how questions are stored. Studio, on the other hand, syncs one change
  * record per assessment item, so the array has to be translated back into per-item writes.
  *
- * Position in the array is the question's order, and `raw_data` is the only field the
- * editor ever rewrites.
- *
- * @param {Array} prevItems - The items currently in the store
- * @param {Array} nextItems - The items the editor emitted
- * @returns {{ orders: Array, added: Array, updated: Array, deleted: Array }}
+ * @param {Array<object>} prevItems - Current Vuex snapshot
+ * @param {Array<object>} nextItems - Full list emitted by the editor
+ * @returns {{ added: Array, deleted: Array }}
  */
 function diffAssessmentItems(prevItems, nextItems) {
-  const prevById = new Map(prevItems.map(item => [item.assessment_id, item]));
+  const prevIds = new Set(prevItems.map(item => item.assessment_id));
   const nextIds = new Set(nextItems.map(item => item.assessment_id));
-
-  const orders = [];
-  const added = [];
-  const updated = [];
-  const deleted = prevItems.filter(item => !nextIds.has(item.assessment_id));
-
-  nextItems.forEach((item, order) => {
-    const previous = prevById.get(item.assessment_id);
-
-    if (!previous) {
-      added.push({ ...item, order });
-      return;
-    }
-    if (previous.order !== order) {
-      orders.push({ assessment_id: item.assessment_id, order });
-    }
-    if (previous.raw_data !== item.raw_data) {
-      updated.push({ assessment_id: item.assessment_id, raw_data: item.raw_data });
-    }
-  });
-
-  return { orders, added, updated, deleted };
+  return {
+    added: nextItems.filter(item => !prevIds.has(item.assessment_id)),
+    deleted: prevItems.filter(item => !nextIds.has(item.assessment_id)),
+  };
 }
 
 /**
@@ -94,29 +73,39 @@ export default function useAssessmentItems(nodeId) {
   /**
    * Persist an edited list of items.
    *
-   * Reordering runs first so that added and removed questions never leave two items
-   * claiming the same position, even briefly.
-   *
-   * @param {Array} nextItems - The full ordered list emitted by the editor
+   * @param {Array<object>} nextItems - Full list emitted by the editor
+   * @param {string} [editedId] - ID of the question whose content changed
+   * @param {{id: string, after: boolean}} [move]
+   * @param {{append?: boolean, anchorId?: string, after?: boolean,
+   *   beforeId?: string, afterId?: string}} [placement]
    */
-  async function applyUpdate(nextItems) {
+  async function applyUpdate(nextItems, editedId, move, placement) {
     const contentnode = unref(nodeId);
-    const { orders, added, updated, deleted } = diffAssessmentItems(
-      assessmentItems.value,
-      nextItems,
-    );
+    if (move) {
+      await store.dispatch('assessmentItem/moveAssessmentItem', { contentnode, ...move });
+      return;
+    }
+    const currentItems = assessmentItems.value;
+    if (editedId !== undefined) {
+      const edited = nextItems.find(item => item.assessment_id === editedId);
+      if (edited && currentItems.some(item => item.assessment_id === editedId)) {
+        await store.dispatch('assessmentItem/updateAssessmentItem', {
+          contentnode,
+          assessment_id: editedId,
+          raw_data: edited.raw_data,
+          type: edited.type,
+        });
+      }
+      return;
+    }
 
-    if (orders.length) {
-      await store.dispatch(
-        'assessmentItem/updateAssessmentItems',
-        orders.map(order => ({ contentnode, ...order })),
-      );
-    }
+    const { added, deleted } = diffAssessmentItems(currentItems, nextItems);
+
     for (const item of added) {
-      await store.dispatch('assessmentItem/addAssessmentItem', { contentnode, ...item });
-    }
-    for (const item of updated) {
-      await store.dispatch('assessmentItem/updateAssessmentItem', { contentnode, ...item });
+      await store.dispatch('assessmentItem/insertAssessmentItem', {
+        item: { contentnode, ...item },
+        ...placement,
+      });
     }
     for (const item of deleted) {
       await store.dispatch('assessmentItem/deleteAssessmentItem', {

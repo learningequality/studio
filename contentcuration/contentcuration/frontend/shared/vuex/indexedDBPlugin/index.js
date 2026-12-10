@@ -10,7 +10,8 @@ export class Listener {
   /**
    * @param {Function} callback
    */
-  constructor(callback) {
+  constructor(callback, { includeResultingRow = false } = {}) {
+    this.includeResultingRow = includeResultingRow;
     this.callback = callback;
     this.tableName = null;
     this.changeType = null;
@@ -49,7 +50,9 @@ export class Listener {
       );
     }
 
-    const listener = new this.constructor(this.callback);
+    const listener = new this.constructor(this.callback, {
+      includeResultingRow: this.includeResultingRow,
+    });
     listener.tableName = tableName;
     listener.changeType = changeType;
     listener.namespacePrefix = namespacePrefix;
@@ -69,7 +72,8 @@ export class Listener {
       return;
     }
 
-    events.addListener(eventName, obj => {
+    const subscribedEvent = this.includeResultingRow ? `${eventName}/row` : eventName;
+    events.addListener(subscribedEvent, obj => {
       this.callback(store, obj);
     });
   }
@@ -81,10 +85,10 @@ export class Listener {
  * @param {String} mutationName
  * @return {Listener}
  */
-export function commitListener(mutationName) {
+export function commitListener(mutationName, options) {
   return new Listener(function (store, obj) {
     store.commit(this.prefix(mutationName), obj);
-  });
+  }, options);
 }
 
 /**
@@ -120,11 +124,17 @@ export default function IndexedDBPlugin(db, listeners = []) {
       if (Object.keys(mods).length === 0 && change.type === CHANGE_TYPES.UPDATED) {
         return;
       }
-      events.emit(getEventName(change.table, change.type), {
+      const eventName = getEventName(change.table, change.type);
+      const payload = {
         // we ensure we invoke the listeners with an object that has the PK
         [db[change.table].schema.primKey.keyPath]: change.key,
         ...mods,
-      });
+      };
+      events.emit(eventName, payload);
+      const rowEvent = `${eventName}/row`;
+      if (events.listenerCount(rowEvent)) {
+        events.emit(rowEvent, { ...payload, resultingRow: omit(change.obj, [LAST_FETCHED]) });
+      }
     });
   });
 
