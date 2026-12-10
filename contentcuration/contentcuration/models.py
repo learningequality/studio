@@ -2125,11 +2125,18 @@ class OrganizationRole(models.Model):
         if user.is_admin:
             return queryset
 
-        return queryset.filter(
-            organization__user_roles__user=user,
-            organization__user_roles__role=ORGANIZATION_ADMIN,
-            organization__user_roles__status=ORGANIZATION_ROLE_STATUS_ACTIVE,
-        ).distinct()
+        return (
+            queryset.filter(
+                organization__user_roles__user=user,
+                organization__user_roles__role=ORGANIZATION_ADMIN,
+                organization__user_roles__status=ORGANIZATION_ROLE_STATUS_ACTIVE,
+            )
+            .exclude(
+                Q(role=ORGANIZATION_ADMIN, status=ORGANIZATION_ROLE_STATUS_ACTIVE)
+                & ~Q(user=user)
+            )
+            .distinct()
+        )
 
     class Meta:
         unique_together = ("user", "organization")

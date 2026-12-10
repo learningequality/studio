@@ -58,6 +58,8 @@
           v-else-if="!loading"
           :organizationId="organizationId"
           :isAdmin="isAdmin"
+          @ownRoleChanged="refresh"
+          @ownMembershipClosed="dialog = false"
         />
       </KTabsPanel>
     </div>
@@ -87,13 +89,16 @@
     },
     mixins: [routerMixin],
     setup(props) {
-      const { loading, organization, update, create } = useOrganization(() => props.organizationId);
+      const { loading, organization, update, create, refresh } = useOrganization(
+        () => props.organizationId,
+      );
 
       return {
         loading,
         organization,
         update,
         create,
+        refresh,
         tabIds: OrganizationEditTabs,
         organizationStrings,
       };

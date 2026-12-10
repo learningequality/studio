@@ -12,8 +12,8 @@
         :members="members"
         :invitations="invitations"
         :loading="membersLoading || invitationsLoading"
-        :changeRole="changeRole"
-        :closeMemberRole="closeMemberRole"
+        :changeRole="changeMemberRole"
+        :closeMemberRole="closeMember"
         :resendInvitation="resendInvitation"
         :revokeInvitation="revokeInvitation"
       />
@@ -21,7 +21,9 @@
 
     <p
       v-else
+      ref="notAdmin"
       class="not-admin"
+      tabindex="-1"
     >
       {{ organizationStrings.notAdmin$() }}
     </p>
@@ -36,6 +38,7 @@
   import { useOrganizationInvitations } from '../../composables/useOrganizationInvitations';
   import InviteOrganizationUserForm from './InviteOrganizationUserForm.vue';
   import OrganizationUsersTable from './OrganizationUsersTable.vue';
+  import useStore from 'shared/composables/useStore';
   import { organizationStrings } from 'shared/strings/organizationStrings';
   import { Invitation } from 'shared/data/resources';
 
@@ -45,12 +48,13 @@
       InviteOrganizationUserForm,
       OrganizationUsersTable,
     },
-    setup(props) {
+    setup(props, { emit }) {
+      const store = useStore();
       const {
         loading: membersLoading,
         members,
         changeRole,
-        close: closeMemberRole,
+        close,
       } = useOrganizationMembers(props.organizationId);
       const {
         loading: invitationsLoading,
@@ -58,6 +62,24 @@
         revoke: revokeInvitation,
         refresh: refreshInvitations,
       } = useOrganizationInvitations({ organization: props.organizationId });
+
+      function changeMemberRole(roleId, role) {
+        return changeRole(roleId, role).then(updated => {
+          if (updated.user === store.getters.currentUserId) {
+            emit('ownRoleChanged');
+          }
+          return updated;
+        });
+      }
+
+      function closeMember(roleId) {
+        const closed = members.value.find(member => member.id === roleId);
+        return close(roleId).then(() => {
+          if (closed.user === store.getters.currentUserId) {
+            emit('ownMembershipClosed');
+          }
+        });
+      }
 
       function sendOrganizationInvitation({ organizationId, email, shareMode }) {
         return Invitation.sendOrganizationInvitation({ organizationId, email, shareMode }).then(
@@ -77,8 +99,8 @@
       return {
         membersLoading,
         members,
-        changeRole,
-        closeMemberRole,
+        changeMemberRole,
+        closeMember,
         invitationsLoading,
         invitations,
         revokeInvitation,
@@ -95,6 +117,13 @@
       isAdmin: {
         type: Boolean,
         default: false,
+      },
+    },
+    watch: {
+      isAdmin(isAdmin) {
+        if (!isAdmin) {
+          this.$nextTick(() => this.$refs.notAdmin.focus());
+        }
       },
     },
   };
