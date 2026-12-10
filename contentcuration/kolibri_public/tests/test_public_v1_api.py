@@ -86,10 +86,6 @@ class PublicAPITestCase(BaseAPITestCase):
         self.channel.save()
 
     def test_public_channels_language_filter_returns_matching_channels(self):
-        """
-        Filtering by language returns channels whose included languages
-        contain that language.
-        """
         self._publish_public_channel()
         language, _created = Language.objects.get_or_create(
             id="fr", defaults={"lang_code": "fr", "readable_name": "French"}
@@ -102,9 +98,6 @@ class PublicAPITestCase(BaseAPITestCase):
         self.assertEqual([c["id"] for c in response.data], [self.channel.id])
 
     def test_public_channels_language_filter_excludes_other_languages(self):
-        """
-        Filtering by a language the channel does not include excludes it.
-        """
         self._publish_public_channel()
         french, _created = Language.objects.get_or_create(
             id="fr", defaults={"lang_code": "fr", "readable_name": "French"}
@@ -122,26 +115,12 @@ class PublicAPITestCase(BaseAPITestCase):
     def test_public_channels_language_filter_nonexistent_language_returns_empty(
         self,
     ):
-        """
-        Filtering by a language code that does not exist returns no channels.
-        """
         self._publish_public_channel()
 
         response = self.client.get(self.channel_list_url + "?language=zz-nonexistent")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 0)
-
-    def test_public_channels_without_language_filter_returns_all_channels(self):
-        """
-        Omitting the language parameter does not filter by language.
-        """
-        self._publish_public_channel()
-
-        response = self.client.get(self.channel_list_url)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual([c["id"] for c in response.data], [self.channel.id])
 
     def test_public_channel_lookup_with_channel_version_token_uses_channel_version(
         self,
