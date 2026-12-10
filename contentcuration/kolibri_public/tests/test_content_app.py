@@ -209,9 +209,10 @@ class ContentNodeAPIBase(object):
         for ordering in ("id", "-id"):
             with self.subTest(ordering=ordering):
                 with mock.patch.object(
-                    models.File.objects, "filter", ordered_filter(ordering)
-                ):
+                    models.File.objects, "filter", wraps=ordered_filter(ordering)
+                ) as patched_filter:
                     response = self._get(reverse("publiccontentnode-list"))
+                    patched_filter.assert_called()
                     self._assert_nodes(response.data, nodes)
 
     def test_contentnode_list_labels(self):
