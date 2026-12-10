@@ -11,7 +11,7 @@
 ```bash
 uv pip sync requirements.txt requirements-dev.txt  # Python deps
 pnpm install                                       # Node deps
-pre-commit install                                 # Required — commits fail without this
+prek install                                       # Required — commits fail without this
 make dcservicesup                                  # Bring up postgres / redis / minio in docker
 pnpm devsetup                                      # Migrate + load sample data + create admin
 pnpm devserver                                     # Django :8080 + Webpack watcher
@@ -100,9 +100,9 @@ Studio has `ValuesViewset` / `ReadOnlyValuesViewset` vendored at `contentcuratio
 - **Frontend:** Jest runner + Vue Testing Library via `@testing-library/vue` (`render`). Write new tests with VTL. `@vue/test-utils` (`mount`/`shallowMount`) still appears in many existing tests but is **deprecated** — there are open issues to remove those tests, so do not add new ones. `describe`/`it`/`expect` are Jest globals — do NOT import them. Use `jest.fn()` and `jest.mock()`.
 - **TDD:** Write a failing test first, then make it pass. Especially for bug fixes — always write a test that reproduces the bug before fixing it.
 
-### ⚠️ Pre-commit Auto-Fixes Files
+### ⚠️ prek Auto-Fixes Files
 
-When a commit fails: pre-commit auto-fixes files → **`git add` the fixed files** → re-commit. Never bypass with `--no-verify`.
+When a commit fails: prek auto-fixes files → **`git add` the fixed files** → re-commit. Never bypass with `--no-verify`.
 
 ## Project Structure
 
@@ -151,7 +151,7 @@ Studio follows the same code-quality principles as Kolibri. → See https://koli
 
 **Vue:** PascalCase filenames. Component `name` must match filename.
 
-**Git:** Imperative commit messages. **PR titles do NOT use Conventional Commits prefix** (e.g. `feat:`, `fix:`) — plain English titles. Individual commit messages may use CC prefixes. Black/Prettier enforced by pre-commit.
+**Git:** Imperative commit messages. **PR titles do NOT use Conventional Commits prefix** (e.g. `feat:`, `fix:`) — plain English titles. Individual commit messages may use CC prefixes. Black/Prettier enforced by prek.
 
 **Don't guess — look at existing code** for patterns: `contentcuration/contentcuration/viewsets/` for API patterns, `contentcuration/contentcuration/frontend/shared/data/` for sync framework, existing `__tests__/` directories for test patterns.
 
@@ -162,11 +162,11 @@ pytest                                                  # all Python tests
 pytest contentcuration/contentcuration/tests/ -k name   # filter by name
 pnpm test                                               # all Jest tests
 pnpm jest --config jest_config/jest.conf.js <path>      # single file
-pre-commit run --all-files                              # lint all
-pre-commit run --files path/to/File.vue                 # lint specific files
+prek run --all-files                                    # lint all
+prek run --files path/to/File.vue                       # lint specific files
 ```
 
-Important: bare `pnpm jest` will NOT load `modulePaths` correctly — always go through `pnpm test` or pass `--config jest_config/jest.conf.js` explicitly. Always go through `pre-commit` — do not invoke ESLint / Black / Flake8 directly.
+Important: bare `pnpm jest` will NOT load `modulePaths` correctly — always go through `pnpm test` or pass `--config jest_config/jest.conf.js` explicitly. Always go through `prek` — do not invoke ESLint / Black / Flake8 directly.
 
 ## Docs Reference
 
