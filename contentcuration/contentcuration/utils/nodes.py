@@ -412,7 +412,6 @@ class ResourceSizeHelper:
         :return: An integer representing the resource size
         """
         sizes = (
-            # SUM ignores NULL, but the isnull filter matches the partial index.
             self.queryset.filter(file_size__isnull=False)
             .values("checksum")
             .distinct()
