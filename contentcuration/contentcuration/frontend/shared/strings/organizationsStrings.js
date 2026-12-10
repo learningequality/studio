@@ -1,14 +1,6 @@
 import { createTranslator } from 'shared/i18n';
 
-export const organizationStrings = createTranslator('OrganizationStrings', {
-  adminRole: {
-    message: 'Admin',
-    context: 'Label for the organization admin role',
-  },
-  editorRole: {
-    message: 'Editor',
-    context: 'Label for the organization editor role',
-  },
+export const organizationsStrings = createTranslator('OrganizationsStrings', {
   viewerRole: {
     message: 'Viewer',
     context: 'Label for the organization viewer role',
@@ -24,10 +16,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   pendingViewerRole: {
     message: 'Pending Viewer',
     context: 'Label shown next to a pending invitation for the viewer role',
-  },
-  cancel: {
-    message: 'Cancel',
-    context: 'A label for an action that cancels a dialog',
   },
   moreOptions: {
     message: 'More options for {name}',
@@ -67,9 +55,9 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'Create organization',
     context: 'Label for the button that creates a new organization',
   },
-  changesSaved: {
-    message: 'Changes saved',
-    context: 'Confirmation message shown after successfully saving organization details',
+  createAction: {
+    message: 'Create',
+    context: 'Button to create an organization beside the channel filter',
   },
   organizationCreated: {
     message: 'Organization created',
@@ -91,9 +79,10 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'Sharing',
     context: 'Label for the organization sharing/members tab',
   },
-  newOrganizationTitle: {
+  newOrganization: {
     message: 'New organization',
-    context: 'Header title shown when creating a new organization',
+    context:
+      'Label for the button on the My Organizations page that starts creating a new organization, and header title shown while creating it',
   },
   editText: {
     message: '{sender} has invited you to edit {organization}',
@@ -115,9 +104,10 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'Decline invitation to {organization}',
     context: 'Accessible tooltip for the button that opens the decline-invitation confirmation',
   },
-  decline: {
+  declineAction: {
     message: 'Decline',
-    context: 'Label for the button that confirms declining an organization invitation',
+    context:
+      'Button that declines an organization invitation, rejects a contested channel migration, or cancels a pending channel migration request',
   },
   decliningInvitation: {
     message: 'Declining invitation',
@@ -136,21 +126,19 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'Users',
     context: 'Heading and accessible caption for the organization members table',
   },
-  name: {
+  nameHeader: {
     message: 'Name',
-    context: "Column header for a member's name in the organization members table",
+    context:
+      "Column header for a member's name in the organization members table, and for the channel name in the organization channels table",
   },
-  email: {
+  emailLabel: {
     message: 'Email',
-    context: "Column header for a member's email in the organization members table",
+    context:
+      "Column header for a member's email in the organization members table, and label for the email text field on the invite-by-email form",
   },
   role: {
     message: 'Role',
     context: "Column header for a member's role in the organization members table",
-  },
-  options: {
-    message: 'Options',
-    context: 'Column header for the row actions menu in the organization members table',
   },
   optionsFor: {
     message: 'Options for {email}',
@@ -163,7 +151,8 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   },
   revokeInvitation: {
     message: 'Revoke invitation',
-    context: 'Label for the menu option that revokes a pending organization invitation',
+    context:
+      'Label for the menu option that revokes a pending organization invitation, and title of its confirmation dialog',
   },
   makeViewer: {
     message: 'Make viewer',
@@ -179,7 +168,8 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   },
   closeRole: {
     message: 'Remove from organization',
-    context: 'Label for the menu option that removes a member from the organization',
+    context:
+      'Label for the menu option that removes a member from the organization, and title of its confirmation dialog',
   },
   invitationResent: {
     message: 'Invitation resent',
@@ -198,10 +188,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     context:
       'Fallback error message shown when a membership action fails without a specific server message',
   },
-  closeRoleTitle: {
-    message: 'Remove from organization',
-    context: 'Title for the confirmation dialog shown when removing a member from the organization',
-  },
   closeRoleText: {
     message: 'Are you sure you want to remove {email} from this organization?',
     context:
@@ -210,11 +196,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   closeRoleConfirm: {
     message: 'Remove',
     context: 'Label for the button that confirms removing a member from the organization',
-  },
-  revokeInvitationTitle: {
-    message: 'Revoke invitation',
-    context:
-      'Title for the confirmation dialog shown when revoking a pending organization invitation',
   },
   revokeInvitationText: {
     message: 'Are you sure you want to revoke the invitation for {email}?',
@@ -228,10 +209,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   inviteUsers: {
     message: 'Invite users',
     context: 'Heading for the invite-by-email form on the organization sharing tab',
-  },
-  emailLabel: {
-    message: 'Email',
-    context: 'Label for the email text field on the invite-by-email form',
   },
   emailRequired: {
     message: 'Email is required',
@@ -257,10 +234,9 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'Organizations',
     context: 'Page heading for the My Organizations page',
   },
-  newOrganization: {
-    message: 'New organization',
-    context:
-      'Label for the button on the My Organizations page that starts creating a new organization',
+  myOrganizations: {
+    message: 'My organizations',
+    context: 'Navigation link and page title for the list of organizations the user belongs to',
   },
   noOrganizationsFound: {
     message: 'You are not a member of any organizations yet.',
@@ -278,10 +254,6 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
   channelsTab: {
     message: 'Channels',
     context: "Label for the organization page tab that lists the organization's channels",
-  },
-  channelNameHeader: {
-    message: 'Name',
-    context: 'Header for the channel name column in the organization channels table',
   },
   channelDescriptionHeader: {
     message: 'Description',
@@ -305,60 +277,84 @@ export const organizationStrings = createTranslator('OrganizationStrings', {
     message: 'This organization has no channels yet.',
     context: 'Message shown on the organization channels tab when the organization has no channels',
   },
-});
-
-export const migrationTableStrings = createTranslator('MigrationTable', {
-  title: { message: 'Contested migrations', context: 'Administration migration table heading' },
-  count: {
+  filterByOrganization: {
+    message: 'Filter by organization',
+    context: 'Label for filtering the current channel list by organization',
+  },
+  allOrganizations: {
+    message: 'All organizations',
+    context: 'Show all channels, including channels without an organization',
+  },
+  unavailableOrganization: {
+    message: 'Unavailable organization',
+    context: 'Selected organization has no accessible channels in this list',
+  },
+  organizationsLoadError: {
+    message: 'Unable to load organizations. Please try again.',
+    context: 'Error loading organization filter options',
+  },
+  migrationsLabel: {
+    message: 'Migrations',
+    context: 'Administration tab listing contested channel migrations',
+  },
+  contestedMigrationsTitle: {
+    message: 'Contested migrations',
+    context: 'Administration migration table heading',
+  },
+  contestedMigrationsCount: {
     message:
       '{count, number} {count, plural, one {contested migration} other {contested migrations}}',
     context: 'Number of pending migration requests',
   },
-  channel: { message: 'Channel', context: 'Migration table column' },
-  organization: { message: 'Organization', context: 'Migration table column' },
-  user: { message: 'Requestor', context: 'Migration table column' },
-  options: { message: 'Options', context: 'Migration actions menu' },
-  accept: { message: 'Accept', context: 'Approve channel migration' },
-  decline: { message: 'Decline', context: 'Reject channel migration' },
-  accepted: {
+  channelHeader: { message: 'Channel', context: 'Migration table column' },
+  organizationHeader: { message: 'Organization', context: 'Migration table column' },
+  requestorHeader: { message: 'Requestor', context: 'Migration table column' },
+  acceptAction: { message: 'Accept', context: 'Approve channel migration' },
+  migrationAccepted: {
     message: 'Migration for {channel} accepted.',
     context: 'Confirmation after approving a channel migration',
   },
-  declined: {
+  migrationDeclined: {
     message: 'Migration for {channel} declined.',
     context: 'Confirmation after rejecting a channel migration',
   },
-  empty: { message: 'No contested migrations', context: 'Empty migration table' },
-  error: {
+  noContestedMigrations: { message: 'No contested migrations', context: 'Empty migration table' },
+  migrationsLoadError: {
     message: 'Unable to load or resolve migrations. Please try again.',
     context: 'Migration API request failed',
   },
-  retry: { message: 'Retry', context: 'Reload migration table' },
-});
-
-export const channelOrganizationStrings = createTranslator('ChannelOrganization', {
-  label: { message: 'Channel organization', context: 'Organization selector label' },
-  select: { message: 'Select an organization', context: 'Organization selector placeholder' },
-  pending: {
+  channelOrganizationLabel: {
+    message: 'Channel organization',
+    context: 'Organization selector label',
+  },
+  selectOrganization: {
+    message: 'Select an organization',
+    context: 'Organization selector placeholder',
+  },
+  migrationPending: {
     message: 'Migration to {organization} is awaiting review.',
     context: 'Pending channel migration notice',
   },
-  declined: {
+  migrationRequestDeclined: {
     message: 'Migration request declined.',
     context: 'Migration cancellation confirmation',
   },
-  saved: { message: 'Channel organization saved.', context: 'Organization save confirmation' },
-  contested: {
+  channelOrganizationSaved: {
+    message: 'Channel organization saved.',
+    context: 'Organization save confirmation',
+  },
+  migrationContested: {
     message:
       'Migration cannot be done automatically. Create a ticket with website administrators below.',
     context: 'Contested channel migration notice',
   },
-  createTicket: { message: 'Create ticket', context: 'Request a channel migration' },
-  decline: { message: 'Decline', context: 'Cancel a channel migration request' },
-  save: { message: 'Save organization', context: 'Save organization from administration' },
-  error: {
+  createTicketAction: { message: 'Create ticket', context: 'Request a channel migration' },
+  saveOrganizationAction: {
+    message: 'Save organization',
+    context: 'Save organization from administration',
+  },
+  organizationUpdateError: {
     message: 'Unable to update the organization. Please try again.',
     context: 'Organization request failed',
   },
-  retry: { message: 'Retry', context: 'Reload organization choices' },
 });

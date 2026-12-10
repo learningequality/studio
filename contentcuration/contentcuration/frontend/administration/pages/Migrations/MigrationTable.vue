@@ -5,7 +5,11 @@
       ref="heading"
       tabindex="-1"
     >
-      {{ loading || error ? strings.title$() : strings.count$({ count: migrations.length }) }}
+      {{
+        loading || error
+          ? strings.contestedMigrationsTitle$()
+          : strings.contestedMigrationsCount$({ count: migrations.length })
+      }}
     </h1>
     <p
       role="status"
@@ -19,16 +23,16 @@
       v-else-if="error"
       role="alert"
     >
-      {{ strings.error$() }}
+      {{ strings.migrationsLoadError$() }}
       <KButton
-        :text="strings.retry$()"
+        :text="retry$()"
         @click="load"
       />
     </p>
-    <p v-else-if="!migrations.length">{{ strings.empty$() }}</p>
+    <p v-else-if="!migrations.length">{{ strings.noContestedMigrations$() }}</p>
     <KTable
       v-else
-      :caption="strings.title$()"
+      :caption="strings.contestedMigrationsTitle$()"
       :headers="headers"
       :rows="rows"
     >
@@ -41,7 +45,7 @@
         />
         <KButton
           v-else-if="colIndex === 3"
-          :text="strings.options$()"
+          :text="optionsLabel$()"
           :data-migration-id="content"
           hasDropdown
           :disabled="Boolean(resolving)"
@@ -71,7 +75,9 @@
   import { computed, nextTick, onMounted, ref } from 'vue';
   import { RouteNames } from '../../constants';
   import { Invitation } from 'shared/data/resources';
-  import { migrationTableStrings as strings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings as strings } from 'shared/strings/organizationsStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+  import { commonStrings } from 'shared/strings/commonStrings';
 
   export default {
     name: 'MigrationTable',
@@ -84,11 +90,12 @@
       const error = ref(false);
       const resolving = ref(null);
       const headers = computed(() =>
-        ['channel', 'organization', 'user', 'options'].map(key => ({
-          label: strings[`${key}$`](),
-          columnId: key,
-          dataType: 'string',
-        })),
+        [
+          ['channel', strings.channelHeader$],
+          ['organization', strings.organizationHeader$],
+          ['user', strings.requestorHeader$],
+          ['options', commonStrings.optionsLabel$],
+        ].map(([columnId, label]) => ({ label: label(), columnId, dataType: 'string' })),
       );
       const rows = computed(() =>
         migrations.value.map(item => [
@@ -99,8 +106,8 @@
         ]),
       );
       const actions = computed(() => [
-        { label: strings.accept$(), value: 'accept' },
-        { label: strings.decline$(), value: 'decline' },
+        { label: strings.acceptAction$(), value: 'accept' },
+        { label: strings.declineAction$(), value: 'decline' },
       ]);
       async function load() {
         loading.value = true;
@@ -127,8 +134,8 @@
           migrations.value = migrations.value.filter(item => item.id !== id);
           confirmation.value =
             action === 'accept'
-              ? strings.accepted$({ channel: migration.channel_name })
-              : strings.declined$({ channel: migration.channel_name });
+              ? strings.migrationAccepted$({ channel: migration.channel_name })
+              : strings.migrationDeclined$({ channel: migration.channel_name });
         } catch (e) {
           error.value = true;
         } finally {
@@ -145,6 +152,8 @@
         heading,
         confirmation,
         strings,
+        retry$: communityChannelsStrings.retry$,
+        optionsLabel$: commonStrings.optionsLabel$,
         channelRoute: RouteNames.CHANNEL,
         migrations,
         loading,

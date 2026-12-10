@@ -1,7 +1,7 @@
 <template>
 
   <div class="organization-users-table">
-    <h2>{{ organizationStrings.users$() }}</h2>
+    <h2>{{ organizationsStrings.users$() }}</h2>
 
     <div
       v-if="show('loader', loading, 500)"
@@ -12,7 +12,7 @@
 
     <KTable
       v-else
-      :caption="organizationStrings.users$()"
+      :caption="organizationsStrings.users$()"
       :headers="headers"
       :rows="rows"
     >
@@ -22,7 +22,7 @@
           v-else-if="!isSoleActiveAdmin(rows[rowIndex][3])"
           icon="optionsVertical"
           appearance="flat-button"
-          :ariaLabel="organizationStrings.optionsFor$({ email: rows[rowIndex][1] })"
+          :ariaLabel="organizationsStrings.optionsFor$({ email: rows[rowIndex][1] })"
         >
           <template #menu>
             <KDropdownMenu
@@ -37,24 +37,24 @@
 
     <KModal
       v-if="closeTarget"
-      :title="organizationStrings.closeRoleTitle$()"
-      :submitText="organizationStrings.closeRoleConfirm$()"
-      :cancelText="organizationStrings.cancel$()"
+      :title="organizationsStrings.closeRole$()"
+      :submitText="organizationsStrings.closeRoleConfirm$()"
+      :cancelText="cancelAction$()"
       @submit="confirmClose"
       @cancel="closeTarget = null"
     >
-      {{ organizationStrings.closeRoleText$({ email: closeTarget.email }) }}
+      {{ organizationsStrings.closeRoleText$({ email: closeTarget.email }) }}
     </KModal>
 
     <KModal
       v-if="revokeTarget"
-      :title="organizationStrings.revokeInvitationTitle$()"
-      :submitText="organizationStrings.revokeInvitationConfirm$()"
-      :cancelText="organizationStrings.cancel$()"
+      :title="organizationsStrings.revokeInvitation$()"
+      :submitText="organizationsStrings.revokeInvitationConfirm$()"
+      :cancelText="cancelAction$()"
       @submit="confirmRevoke"
       @cancel="revokeTarget = null"
     >
-      {{ organizationStrings.revokeInvitationText$({ email: revokeTarget.email }) }}
+      {{ organizationsStrings.revokeInvitationText$({ email: revokeTarget.email }) }}
     </KModal>
   </div>
 
@@ -67,18 +67,20 @@
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { OrganizationRoles, InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+  import { commonStrings } from 'shared/strings/commonStrings';
 
   const roleLabels = {
-    [OrganizationRoles.ADMIN]: 'adminRole',
-    [OrganizationRoles.EDITOR]: 'editorRole',
-    [OrganizationRoles.VIEWER]: 'viewerRole',
+    [OrganizationRoles.ADMIN]: communityChannelsStrings.adminLabel$,
+    [OrganizationRoles.EDITOR]: communityChannelsStrings.editorLabel$,
+    [OrganizationRoles.VIEWER]: organizationsStrings.viewerRole$,
   };
 
   const pendingRoleLabels = {
-    [OrganizationRoles.ADMIN]: 'pendingAdminRole',
-    [OrganizationRoles.EDITOR]: 'pendingEditorRole',
-    [OrganizationRoles.VIEWER]: 'pendingViewerRole',
+    [OrganizationRoles.ADMIN]: organizationsStrings.pendingAdminRole$,
+    [OrganizationRoles.EDITOR]: organizationsStrings.pendingEditorRole$,
+    [OrganizationRoles.VIEWER]: organizationsStrings.pendingViewerRole$,
   };
 
   const shareModeToRole = {
@@ -92,7 +94,8 @@
     setup() {
       const { show } = useKShow();
       const { createSnackbar } = useKSnackbar();
-      return { show, createSnackbar, organizationStrings };
+      const { cancelAction$ } = communityChannelsStrings;
+      return { show, createSnackbar, organizationsStrings, cancelAction$ };
     },
     props: {
       members: {
@@ -133,25 +136,26 @@
     computed: {
       headers() {
         return [
-          { label: organizationStrings.name$(), dataType: 'string', columnId: 'name' },
-          { label: organizationStrings.email$(), dataType: 'string', columnId: 'email' },
-          { label: organizationStrings.role$(), dataType: 'string', columnId: 'role' },
-          { label: organizationStrings.options$(), dataType: 'undefined', columnId: 'options' },
+          { label: organizationsStrings.nameHeader$(), dataType: 'string', columnId: 'name' },
+          { label: organizationsStrings.emailLabel$(), dataType: 'string', columnId: 'email' },
+          { label: organizationsStrings.role$(), dataType: 'string', columnId: 'role' },
+          { label: commonStrings.optionsLabel$(), dataType: 'undefined', columnId: 'options' },
         ];
       },
       rows() {
         const memberRows = this.members.map(member => [
           member.user_name || member.user_email,
           member.user_email,
-          organizationStrings[`${roleLabels[member.role] || member.role}$`](),
+          roleLabels[member.role](),
           { type: 'member', id: member.id, email: member.user_email },
         ]);
         const invitationRows = this.invitations.map(invitation => [
           `${invitation.first_name || ''} ${invitation.last_name || ''}`.trim() || invitation.email,
           invitation.email,
-          organizationStrings[
-            `${pendingRoleLabels[shareModeToRole[invitation.share_mode]] || 'pendingViewerRole'}$`
-          ](),
+          (
+            pendingRoleLabels[shareModeToRole[invitation.share_mode]] ||
+            organizationsStrings.pendingViewerRole$
+          )(),
           { type: 'pending', id: invitation.id, email: invitation.email },
         ]);
         return memberRows.concat(invitationRows);
@@ -168,15 +172,15 @@
       menuOptions(target) {
         if (target.type === 'pending') {
           return [
-            { label: organizationStrings.resendInvitation$(), value: 'resend' },
-            { label: organizationStrings.revokeInvitation$(), value: 'revoke' },
+            { label: organizationsStrings.resendInvitation$(), value: 'resend' },
+            { label: organizationsStrings.revokeInvitation$(), value: 'revoke' },
           ];
         }
         return [
-          { label: organizationStrings.makeViewer$(), value: OrganizationRoles.VIEWER },
-          { label: organizationStrings.makeEditor$(), value: OrganizationRoles.EDITOR },
-          { label: organizationStrings.makeAdmin$(), value: OrganizationRoles.ADMIN },
-          { label: organizationStrings.closeRole$(), value: 'close' },
+          { label: organizationsStrings.makeViewer$(), value: OrganizationRoles.VIEWER },
+          { label: organizationsStrings.makeEditor$(), value: OrganizationRoles.EDITOR },
+          { label: organizationsStrings.makeAdmin$(), value: OrganizationRoles.ADMIN },
+          { label: organizationsStrings.closeRole$(), value: 'close' },
         ];
       },
       handleSelect(option, target) {
@@ -185,7 +189,7 @@
             this.resendInvitation(target.id)
               .then(() => {
                 this.createSnackbar({
-                  text: organizationStrings.invitationResent$(),
+                  text: organizationsStrings.invitationResent$(),
                   announce: true,
                 });
               })
@@ -210,7 +214,7 @@
         this.closeTarget = null;
         this.closeMemberRole(target.id)
           .then(() => {
-            this.createSnackbar({ text: organizationStrings.roleClosed$(), announce: true });
+            this.createSnackbar({ text: organizationsStrings.roleClosed$(), announce: true });
           })
           .catch(error => {
             this.handleMembershipError(error);
@@ -221,7 +225,10 @@
         this.revokeTarget = null;
         this.revokeInvitation(target.id)
           .then(() => {
-            this.createSnackbar({ text: organizationStrings.invitationRevoked$(), announce: true });
+            this.createSnackbar({
+              text: organizationsStrings.invitationRevoked$(),
+              announce: true,
+            });
           })
           .catch(error => {
             this.handleMembershipError(error);
@@ -229,7 +236,7 @@
       },
       handleMembershipError(error) {
         this.createSnackbar({
-          text: getApiErrorMessage(error, organizationStrings.genericMembershipError$()),
+          text: getApiErrorMessage(error, organizationsStrings.genericMembershipError$()),
           announce: true,
         });
       },
