@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
@@ -12,9 +12,11 @@ localVue.use(Vuex);
 
 const router = new VueRouter();
 
-const createStore = () => {
+const createStore = ({ currentUserId = 'user-other', isAdmin = false } = {}) => {
   return new Store({
     getters: {
+      currentUserId: () => currentUserId,
+      isAdmin: () => isAdmin,
       snackbarIsVisible: () => false,
       snackbarOptions: () => null,
     },
@@ -28,6 +30,7 @@ const baseProps = () => ({
   members: [
     {
       id: 'role-1',
+      user: 'user-ann',
       user_first_name: 'Ann',
       user_last_name: 'Admin',
       user_name: 'Ann Admin',
@@ -36,6 +39,7 @@ const baseProps = () => ({
     },
     {
       id: 'role-2',
+      user: 'user-bob',
       user_first_name: 'Bob',
       user_last_name: 'Viewer',
       user_name: 'Bob Viewer',
@@ -59,17 +63,26 @@ const baseProps = () => ({
   revokeInvitation: jest.fn().mockResolvedValue({}),
 });
 
+const secondAdmin = () => ({
+  id: 'role-3',
+  user: 'user-cara',
+  user_first_name: 'Cara',
+  user_last_name: 'Admin',
+  user_name: 'Cara Admin',
+  user_email: 'cara@example.com',
+  role: 'admin',
+});
+
+const openMenuFor = (user, email) =>
+  user.click(screen.getByRole('button', { name: organizationStrings.optionsFor$({ email }) }));
+
 describe('OrganizationUsersTable', () => {
   it('resends the invitation when "Resend invitation" is selected', async () => {
     const props = baseProps();
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
 
     const user = userEvent.setup();
-    await user.click(
-      screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'pending@example.com' }),
-      }),
-    );
+    await openMenuFor(user, 'pending@example.com');
     await user.click(screen.getByText(organizationStrings.resendInvitation$()));
 
     expect(props.resendInvitation).toHaveBeenCalledWith('invite-1');
@@ -80,11 +93,7 @@ describe('OrganizationUsersTable', () => {
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
 
     const user = userEvent.setup();
-    await user.click(
-      screen.getByRole('button', {
-        name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
-      }),
-    );
+    await openMenuFor(user, 'bob@example.com');
     await user.click(screen.getByText(organizationStrings.closeRole$()));
     await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
 
@@ -103,14 +112,7 @@ describe('OrganizationUsersTable', () => {
 
   it('shows the options button for an admin when another active admin exists', () => {
     const props = baseProps();
-    props.members.push({
-      id: 'role-3',
-      user_first_name: 'Cara',
-      user_last_name: 'Admin',
-      user_name: 'Cara Admin',
-      user_email: 'cara@example.com',
-      role: 'admin',
-    });
+    props.members.push(secondAdmin());
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
 
     expect(
@@ -123,5 +125,52 @@ describe('OrganizationUsersTable', () => {
         name: organizationStrings.optionsFor$({ email: 'cara@example.com' }),
       }),
     ).toBeInTheDocument();
+  });
+
+  describe("on the viewer's own row", () => {
+    const renderWithSecondAdmin = storeOptions => {
+      const props = baseProps();
+      props.members.push(secondAdmin());
+      render(OrganizationUsersTable, {
+        localVue,
+        router,
+        store: createStore(storeOptions),
+        props,
+      });
+      return userEvent.setup();
+    };
+
+    it('omits "Remove from organization" for a non-site-admin', async () => {
+      const user = renderWithSecondAdmin({ currentUserId: 'user-ann', isAdmin: false });
+
+      await openMenuFor(user, 'ann@example.com');
+
+      expect(
+        within(screen.getByRole('menu')).getByText(organizationStrings.makeViewer$()),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole('menu')).queryByText(organizationStrings.closeRole$()),
+      ).not.toBeInTheDocument();
+    });
+
+    it('still offers "Remove from organization" on other rows', async () => {
+      const user = renderWithSecondAdmin({ currentUserId: 'user-ann', isAdmin: false });
+
+      await openMenuFor(user, 'bob@example.com');
+
+      expect(
+        within(screen.getByRole('menu')).getByText(organizationStrings.closeRole$()),
+      ).toBeInTheDocument();
+    });
+
+    it('offers "Remove from organization" to a site admin', async () => {
+      const user = renderWithSecondAdmin({ currentUserId: 'user-ann', isAdmin: true });
+
+      await openMenuFor(user, 'ann@example.com');
+
+      expect(
+        within(screen.getByRole('menu')).getByText(organizationStrings.closeRole$()),
+      ).toBeInTheDocument();
+    });
   });
 });
