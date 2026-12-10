@@ -1,10 +1,18 @@
 import { UpdatedDescendantsChange } from '../changes';
-import { ViewerM2M, ChannelUser, Channel, ContentNode, Invitation } from '../resources';
+import {
+  AssessmentItem,
+  ViewerM2M,
+  ChannelUser,
+  Channel,
+  ContentNode,
+  Invitation,
+} from '../resources';
 import db from 'shared/data/db';
 import { CHANGE_TYPES, TABLE_NAMES } from 'shared/data/constants';
 import { ContentKindsNames } from 'shared/leUtils/ContentKinds';
 import { mockChannelScope, resetMockChannelScope } from 'shared/utils/testing';
 import client from 'shared/client';
+import logger from 'shared/logging';
 import urls from 'shared/urls';
 
 const CLIENTID = 'test-client-id';
@@ -250,5 +258,81 @@ describe('Organization migration resources', () => {
     await Invitation.transaction({ mode: 'rw' }, () =>
       Invitation.table.bulkDelete(['migration', 'sharing']),
     );
+  });
+});
+
+describe('AssessmentItem collection requests', () => {
+  const fetchCollectionMock = AssessmentItem.fetchCollection;
+  let get;
+
+  beforeEach(() => {
+    delete AssessmentItem.fetchCollection;
+    get = jest.spyOn(client, 'get').mockReset();
+    jest.spyOn(Date, 'now').mockReturnValue(10000);
+  });
+
+  afterEach(() => {
+    AssessmentItem.fetchCollection = fetchCollectionMock;
+    get.mockReset();
+    jest.restoreAllMocks();
+  });
+
+  it('leaves reporting background HTTP errors to the client', async () => {
+    const error = Object.assign(new Error('Server error'), {
+      isAxiosError: true,
+      response: { status: 500 },
+    });
+    const logError = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    const cached = [{ contentnode: 'cached' }];
+    get.mockRejectedValueOnce(error);
+
+    expect(AssessmentItem.conditionalFetch(cached, { contentnode__in: ['cached'] }, true)).toBe(
+      cached,
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('retries a rejected request within the refresh interval', async () => {
+    const params = { contentnode__in: ['retry'] };
+    const error = new Error('Offline');
+    get.mockRejectedValueOnce(error).mockResolvedValueOnce({ data: [] });
+
+    await expect(AssessmentItem.fetchCollection(params)).rejects.toBe(error);
+    await expect(AssessmentItem.fetchCollection(params)).resolves.toEqual([]);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a newer request cached when the earlier request rejects', async () => {
+    const params = { contentnode__in: ['replacement'] };
+    const error = new Error('Offline');
+    let rejectEarlier;
+    get.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        rejectEarlier = reject;
+      }),
+    );
+    get.mockResolvedValueOnce({ data: [] });
+
+    const earlier = AssessmentItem.fetchCollection(params);
+    Date.now.mockReturnValue(16000);
+    const newer = AssessmentItem.fetchCollection(params);
+    rejectEarlier(error);
+
+    await expect(earlier).rejects.toBe(error);
+    await expect(newer).resolves.toEqual([]);
+    expect(AssessmentItem.fetchCollection(params)).toBe(newer);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses a successful request within the refresh interval', async () => {
+    const params = { contentnode__in: ['reuse'] };
+    get.mockResolvedValueOnce({ data: [] });
+
+    await expect(AssessmentItem.fetchCollection(params)).resolves.toEqual([]);
+    await expect(AssessmentItem.fetchCollection(params)).resolves.toEqual([]);
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });
