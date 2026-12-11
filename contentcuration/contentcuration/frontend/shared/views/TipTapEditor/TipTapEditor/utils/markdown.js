@@ -32,7 +32,12 @@ export const paramsToImageMd = ({ src, alt, width, height, permanentSrc, textAli
 
   const fileName = sourceToSave.split('/').pop();
   const alignSuffix = textAlign && textAlign !== 'left' ? ` align=${textAlign.trim()}` : '';
-  if (Number.isFinite(+width) && Number.isFinite(+height)) {
+  if (
+    width != null &&
+    height != null &&
+    Number.isFinite(+width) &&
+    Number.isFinite(+height)
+  ) {
     return `![${alt || ''}](${IMAGE_PLACEHOLDER}/${fileName} =${width}x${height}${alignSuffix})`;
   }
   return `![${alt || ''}](${IMAGE_PLACEHOLDER}/${fileName}${alignSuffix})`;

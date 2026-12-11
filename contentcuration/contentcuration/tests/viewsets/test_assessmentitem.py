@@ -850,6 +850,139 @@ class SyncTestCase(SyncTestMixin, StudioAPITestCase):
         except models.File.DoesNotExist:
             pass
 
+    def test_create_assessmentitem_with_file_question_with_size_suffix(self):
+        self.client.force_authenticate(user=self.user)
+        assessmentitem = self.assessmentitem_metadata
+        image_file = testdata.fileobj_exercise_image()
+        image_file.uploaded_by = self.user
+        image_file.save()
+        question = "![alt_text](${}/{}.{} =100x200)".format(
+            exercises.CONTENT_STORAGE_PLACEHOLDER,
+            image_file.checksum,
+            image_file.file_format_id,
+        )
+
+        assessmentitem["question"] = question
+        response = self.sync_changes(
+            [
+                generate_create_event(
+                    [assessmentitem["contentnode"], assessmentitem["assessment_id"]],
+                    ASSESSMENTITEM,
+                    assessmentitem,
+                    channel_id=self.channel.id,
+                )
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        ai = models.AssessmentItem.objects.get(
+            assessment_id=assessmentitem["assessment_id"]
+        )
+        self.assertEqual(ai.files.get().id, image_file.id)
+
+    def test_create_assessmentitem_with_file_answer_with_align_suffix(self):
+        self.client.force_authenticate(user=self.user)
+        assessmentitem = self.assessmentitem_metadata
+        image_file = testdata.fileobj_exercise_image()
+        image_file.uploaded_by = self.user
+        image_file.save()
+        answer = "![alt_text](${}/{}.{} align=right)".format(
+            exercises.CONTENT_STORAGE_PLACEHOLDER,
+            image_file.checksum,
+            image_file.file_format_id,
+        )
+        assessmentitem["answers"] = json.dumps(
+            [{"answer": answer, "correct": True, "order": 1}]
+        )
+
+        response = self.sync_changes(
+            [
+                generate_create_event(
+                    [assessmentitem["contentnode"], assessmentitem["assessment_id"]],
+                    ASSESSMENTITEM,
+                    assessmentitem,
+                    channel_id=self.channel.id,
+                )
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        ai = models.AssessmentItem.objects.get(
+            assessment_id=assessmentitem["assessment_id"]
+        )
+        self.assertEqual(ai.files.get().id, image_file.id)
+
+    def test_create_assessmentitem_with_file_hint_with_size_and_align_suffix(self):
+        self.client.force_authenticate(user=self.user)
+        assessmentitem = self.assessmentitem_metadata
+        image_file = testdata.fileobj_exercise_image()
+        image_file.uploaded_by = self.user
+        image_file.save()
+        hint = "![alt_text](${}/{}.{} =50.5x10 align=center)".format(
+            exercises.CONTENT_STORAGE_PLACEHOLDER,
+            image_file.checksum,
+            image_file.file_format_id,
+        )
+        assessmentitem["hints"] = json.dumps([{"hint": hint, "order": 1}])
+
+        response = self.sync_changes(
+            [
+                generate_create_event(
+                    [assessmentitem["contentnode"], assessmentitem["assessment_id"]],
+                    ASSESSMENTITEM,
+                    assessmentitem,
+                    channel_id=self.channel.id,
+                )
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        ai = models.AssessmentItem.objects.get(
+            assessment_id=assessmentitem["assessment_id"]
+        )
+        self.assertEqual(ai.files.get().id, image_file.id)
+
+    def test_update_assessmentitem_remove_file_with_size_suffix(self):
+        self.client.force_authenticate(user=self.user)
+        assessmentitem = models.AssessmentItem.objects.create(
+            **self.assessmentitem_db_metadata
+        )
+        image_file = testdata.fileobj_exercise_image()
+        image_file.uploaded_by = self.user
+        image_file.save()
+        question = "![alt_text](${}/{}.{} =100x200)".format(
+            exercises.CONTENT_STORAGE_PLACEHOLDER,
+            image_file.checksum,
+            image_file.file_format_id,
+        )
+
+        response = self.sync_changes(
+            [
+                generate_update_event(
+                    [assessmentitem.contentnode_id, assessmentitem.assessment_id],
+                    ASSESSMENTITEM,
+                    {"question": question},
+                    channel_id=self.channel.id,
+                )
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(assessmentitem.files.get().id, image_file.id)
+
+        response = self.sync_changes(
+            [
+                generate_update_event(
+                    [assessmentitem.contentnode_id, assessmentitem.assessment_id],
+                    ASSESSMENTITEM,
+                    {"question": "A different question"},
+                    channel_id=self.channel.id,
+                )
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        try:
+            assessmentitem.files.get()
+            self.fail("File was not removed")
+        except models.File.DoesNotExist:
+            pass
+
     def test_update_assessmentitems(self):
 
         assessmentitem1 = models.AssessmentItem.objects.create(

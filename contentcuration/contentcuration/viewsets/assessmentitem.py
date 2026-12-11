@@ -16,6 +16,7 @@ from contentcuration.models import Channel
 from contentcuration.models import ContentNode
 from contentcuration.models import File
 from contentcuration.models import generate_object_storage_name
+from contentcuration.utils.assessment.base import image_pattern
 from contentcuration.utils.assessment.qti.ingest import convert_legacy_question_to_qti
 from contentcuration.utils.assessment.qti.media import get_qti_media_references
 from contentcuration.utils.assessment.qti.validation import validate_qti_item
@@ -31,12 +32,6 @@ from contentcuration.viewsets.common import UUIDRegexField
 
 
 logger = logging.getLogger(__name__)
-
-exercise_image_filename_regex = re.compile(
-    r"\!\[[^]]*\]\(\${placeholder}/([a-f0-9]{{32}}\.[0-9a-z]+)\)".format(
-        placeholder=exercises.CONTENT_STORAGE_PLACEHOLDER
-    )
-)
 
 # Everything else is a legacy type, converted to QTI on read until the global
 # backfill (#6007) makes that permanent and consolidate() goes away.
@@ -60,14 +55,13 @@ def get_filenames_from_assessment(assessment_item):
     # the unicode char in the placeholder will not match
     answers = json.loads(assessment_item.answers)
     hints = json.loads(assessment_item.hints)
+    text = str(
+        assessment_item.question
+        + str([a["answer"] for a in answers])
+        + str([h["hint"] for h in hints])
+    )
     return set(
-        exercise_image_filename_regex.findall(
-            str(
-                assessment_item.question
-                + str([a["answer"] for a in answers])
-                + str([h["hint"] for h in hints])
-            )
-        )
+        match.group(2) for match in re.finditer(image_pattern, text)
     )
 
 

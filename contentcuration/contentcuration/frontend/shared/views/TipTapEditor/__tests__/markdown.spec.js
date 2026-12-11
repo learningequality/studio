@@ -1,5 +1,5 @@
 import { marked } from 'marked';
-import { preprocessMarkdown } from '../TipTapEditor/utils/markdown';
+import { paramsToImageMd, preprocessMarkdown } from '../TipTapEditor/utils/markdown';
 import { storageUrl } from '../../../vuex/file/utils';
 
 // Mock the dependencies at the top level
@@ -87,6 +87,36 @@ describe('preprocessMarkdown', () => {
     it('should rewrite __ spanning multiple words', () => {
       preprocessMarkdown('__multi word underline__');
       expect(marked).toHaveBeenCalledWith('<u>multi word underline</u>');
+    });
+  });
+
+  describe('paramsToImageMd', () => {
+    it('should omit size suffix when width/height are null', () => {
+      const md = paramsToImageMd({
+        src: '/content/storage/checksum.png',
+        alt: 'alt',
+        width: null,
+        height: null,
+      });
+      expect(md).toBe('![alt](${☣ CONTENTSTORAGE}/checksum.png)');
+    });
+
+    it('should omit size suffix when width/height are undefined', () => {
+      const md = paramsToImageMd({
+        src: '/content/storage/checksum.png',
+        alt: 'alt',
+      });
+      expect(md).toBe('![alt](${☣ CONTENTSTORAGE}/checksum.png)');
+    });
+
+    it('should include size suffix when width/height are finite', () => {
+      const md = paramsToImageMd({
+        src: '/content/storage/checksum.png',
+        alt: 'alt',
+        width: 100,
+        height: 200,
+      });
+      expect(md).toBe('![alt](${☣ CONTENTSTORAGE}/checksum.png =100x200)');
     });
   });
 
