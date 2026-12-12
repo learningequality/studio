@@ -10,7 +10,6 @@ from itertools import chain
 
 from django.conf import settings
 from django.contrib.sites.models import Site
-from django.core.files import File
 from django.core.files.storage import default_storage as storage
 from django.core.management import call_command
 from django.db.models import Count
@@ -33,7 +32,6 @@ from kolibri_public.utils.mapper import ChannelMapper
 from le_utils.constants import completion_criteria
 from le_utils.constants import content_kinds
 from le_utils.constants import exercises
-from le_utils.constants import file_formats
 from le_utils.constants import format_presets
 from le_utils.constants import licenses
 from le_utils.constants import modalities
@@ -405,8 +403,6 @@ class TreeMapper:
                 # UNIT topics store their assessment config in options/completion_criteria
                 if node.kind_id == content_kinds.EXERCISE:
                     create_kolibri_assessment_metadata(node, kolibrinode)
-            elif node.kind_id == content_kinds.SLIDESHOW:
-                create_slideshow_manifest(node, user_id=self.user_id)
 
             # TOPIC nodes need to recurse into children, including UNIT topics
             # that also had their assessments processed above
@@ -417,38 +413,6 @@ class TreeMapper:
             map_tags_to_node(kolibrinode, node)
 
         self._node_completed()
-
-
-def create_slideshow_manifest(ccnode, user_id=None):
-    print("Creating slideshow manifest...")  # noqa: T201
-
-    preset = ccmodels.FormatPreset.objects.filter(pk="slideshow_manifest")[0]
-    ext = file_formats.JSON
-    filename = "{0}.{ext}".format(ccnode.title, ext=ext)
-
-    try:
-        with tempfile.NamedTemporaryFile(
-            prefix="slideshow_manifest_", delete=False
-        ) as temp_manifest:
-            temp_filepath = temp_manifest.name
-
-            temp_manifest.write(json.dumps(ccnode.extra_fields).encode("utf-8"))
-
-            size_on_disk = temp_manifest.tell()
-            temp_manifest.seek(0)
-            file_on_disk = File(open(temp_filepath, mode="rb"), name=filename)
-            # Create the file in Studio
-            ccmodels.File.objects.create(
-                file_on_disk=file_on_disk,
-                contentnode=ccnode,
-                file_format_id=file_formats.JSON,
-                preset_id=preset,
-                original_filename=filename,
-                file_size=size_on_disk,
-                uploaded_by_id=user_id,
-            )
-    finally:
-        temp_manifest.close()
 
 
 def create_bare_contentnode(  # noqa: C901

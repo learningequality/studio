@@ -34,7 +34,6 @@ from .helpers import clear_tasks
 from .testdata import channel
 from .testdata import create_studio_file
 from .testdata import node as create_node
-from .testdata import slideshow
 from .testdata import thumbnail_bytes
 from .testdata import tree
 from .utils.restricted_filesystemstorage import RestrictedFileSystemStorage
@@ -46,7 +45,6 @@ from contentcuration.utils.publish import ChannelIncompleteError
 from contentcuration.utils.publish import convert_channel_thumbnail
 from contentcuration.utils.publish import create_content_database
 from contentcuration.utils.publish import create_draft_channel_version
-from contentcuration.utils.publish import create_slideshow_manifest
 from contentcuration.utils.publish import fill_published_fields
 from contentcuration.utils.publish import map_prerequisites
 from contentcuration.utils.publish import MIN_SCHEMA_VERSION
@@ -894,16 +892,6 @@ class ChannelExportUtilityFunctionTestCase(StudioTestCase):
                 actor_id=self.admin_user.id,
             )
             self.assertEqual("this is a test", convert_channel_thumbnail(channel))
-
-    def test_create_slideshow_manifest(self):
-        ccnode = cc.ContentNode.objects.create(
-            kind_id=slideshow(), extra_fields={}, complete=True
-        )
-        create_slideshow_manifest(ccnode)
-        manifest_collection = cc.File.objects.filter(
-            contentnode=ccnode, preset_id="slideshow_manifest"
-        )
-        assert len(manifest_collection) == 1
 
 
 class ChannelExportPrerequisiteTestCase(StudioTestCase):

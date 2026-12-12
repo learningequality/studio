@@ -195,7 +195,7 @@ CHUNKSIZE = 500000
 
 def clean_up_stale_files(last_modified=None):
     """
-    Clean up files that aren't attached to any ContentNode, AssessmentItem, or SlideshowSlide and where
+    Clean up files that aren't attached to any ContentNode or AssessmentItem and where
     the modified date is older than `last_modified`
     """
     if last_modified is None:
@@ -205,7 +205,6 @@ def clean_up_stale_files(last_modified=None):
         files_to_clean_up = File.objects.filter(
             contentnode__isnull=True,
             assessment_item__isnull=True,
-            slideshow_slide__isnull=True,
             modified__lt=last_modified,
         )
 

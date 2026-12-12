@@ -23,6 +23,7 @@ class MigrationTestCase(TransactionTestCase):
         executor = MigrationExecutor(connection)
         old_apps = executor.loader.project_state(migrate_from).apps
 
+        self.addCleanup(management.call_command, "migrate", verbosity=0)
         # Reverse to the original migration
         executor.migrate(migrate_from)
 
@@ -34,11 +35,3 @@ class MigrationTestCase(TransactionTestCase):
         executor.migrate(migrate_to)
 
         self.apps = executor.loader.project_state(migrate_to).apps
-
-    @classmethod
-    def tearDownClass(cls):
-        """
-        Ensures that the DB is reset and fully migrated due to this
-        test class's selective migrations
-        """
-        management.call_command("migrate")
