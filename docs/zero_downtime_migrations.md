@@ -80,6 +80,7 @@ operations = [
         database_operations=[
             migrations.RunSQL(
                 sql=(
+                    "SET LOCAL lock_timeout = '5s';"
                     "DROP TRIGGER IF EXISTS <pgid> ON app_thing;"
                     'ALTER TABLE app_thing DROP COLUMN "field";'
                     'ALTER TABLE app_thing RENAME COLUMN "field_shadow" TO "field";'
@@ -101,6 +102,14 @@ Why the swap is transparent to old pods:
 - Their queries reference the field by name; the swap preserves that name, so they keep working.
 - The net app-visible change has to be backward-compatible on its own — a widening like `int → bigint` is, since the old pods' values still fit.
 - The only disruption is the brief metadata-only lock while the DDL runs; `DROP COLUMN` / `RENAME COLUMN` don't rewrite the table.
+
+Postgres queues every later query on the table behind a waiting `ACCESS EXCLUSIVE` request, so a drop stuck behind a long transaction stalls all traffic to that table. Dropping a table or a foreign-key column also takes `ACCESS EXCLUSIVE` on every table its foreign keys reference, so an open transaction that has only read a referenced table blocks the drop too. Make a migration that drops a column or table fail fast instead:
+
+- Keep it atomic: `SET LOCAL` does nothing outside a transaction.
+- Run `SET LOCAL lock_timeout = '5s';` before the drop.
+- Either as the first operation, `migrations.RunSQL("SET LOCAL lock_timeout = '5s';", reverse_sql=migrations.RunSQL.noop)` (see `0170_remove_slideshowslide`), or as the first statement of the dropping `RunSQL`, as above.
+
+`make migrate` runs `manage.py migrate || true`, so a lock timeout leaves the deploy green with that migration and every later one in the release unapplied, while the release's code rolls out. After deploying a drop, check the deploy log for `LockNotAvailable`; if present, redeploy.
 
 The linter flags the drop and rename as backward-incompatible. Acknowledge that the sequencing makes them safe by naming the migration in `MIGRATION_LINTER_OPTIONS["ignore_name"]`, not with the linter's `IgnoreMigration()` operation — `django-migration-linter` is a dev-only dependency, and importing it from a migration breaks `migrate` in production.
 

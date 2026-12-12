@@ -3250,19 +3250,6 @@ class AssessmentItem(models.Model):
         return super(AssessmentItem, self).delete(*args, **kwargs)
 
 
-class SlideshowSlide(models.Model):
-    contentnode = models.ForeignKey(
-        "ContentNode",
-        related_name="slideshow_slides",
-        blank=True,
-        null=True,
-        db_index=True,
-        on_delete=models.CASCADE,
-    )
-    sort_order = models.FloatField(default=1.0)
-    metadata = JSONField(default=dict)
-
-
 class StagedFile(models.Model):
     """
     Keeps track of files uploaded through Ricecooker to avoid user going over disk quota limit
@@ -3316,14 +3303,6 @@ class File(models.Model):
     )
     assessment_item = models.ForeignKey(
         AssessmentItem,
-        related_name="files",
-        blank=True,
-        null=True,
-        db_index=True,
-        on_delete=models.CASCADE,
-    )
-    slideshow_slide = models.ForeignKey(
-        SlideshowSlide,
         related_name="files",
         blank=True,
         null=True,

@@ -477,7 +477,7 @@ class CleanupStaleFilesTestCase(StudioTestCase):
 
     def test_deletes_correct_files(self):
         """
-        Function should only get files where ContentNode, Assessmentitem, and SlideshowSlide are null
+        Function should only get files where ContentNode and AssessmentItem are null
         and modified date is older than the date specified
         """
         with self.assertRaises(File.DoesNotExist):
