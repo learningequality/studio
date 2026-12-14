@@ -7,6 +7,7 @@ from calendar import timegm
 
 from django.core.cache import cache
 from django.core.management import call_command
+from django.db import connection
 from django.urls import reverse
 from django.utils.http import http_date
 from kolibri_public import models
@@ -410,6 +411,22 @@ class ContentNodeAPITestCase(ContentNodeAPIBase, APITestCase):
             self.assertIn(key, labels)
         for key, values in labels.items():
             self.assertEqual(values, [], key)
+
+    def test_base_languages_partial_index(self):
+        index_name = "kolibri_pub_tree_lang_lft_idx"
+        table = models.ContentNode._meta.db_table
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(cursor, table)
+            cursor.execute(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = %s", [index_name]
+            )
+            (indexdef,) = cursor.fetchone()
+
+        self.assertEqual(
+            constraints[index_name]["columns"],
+            ["tree_id", "lang_id", "lft"],
+        )
+        self.assertTrue(indexdef.endswith("WHERE available"), indexdef)
 
     def test_contentnode_modality_filter(self):
         lesson, _ = self._mark_lesson_and_course()
