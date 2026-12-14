@@ -4,6 +4,8 @@ that should not initiate the Django app registry.
 
 Modified from:
 https://github.com/learningequality/kolibri/blob/0f6bb6781a4453cd9fdc836d52b65dd69e395b20/kolibri/core/content/utils/search.py
+Base language labels, empty labels and the EmptyResultSet guard ported from:
+https://github.com/learningequality/kolibri/blob/500c65315062b65de91c2af318a63b8774b28d02/kolibri/core/content/utils/search.py
 
 With model import references changed to either contentcuration or kolibri_public as appropriate
 and any non-Postgres logic removed in favour of Postgres only.
@@ -12,11 +14,14 @@ import hashlib
 
 from django.contrib.postgres.aggregates import BitOr
 from django.core.cache import cache
+from django.core.exceptions import EmptyResultSet
 from django.db.models import Case
 from django.db.models import F
 from django.db.models import Max
 from django.db.models import Value
 from django.db.models import When
+from kolibri_public.utils.languages import build_base_language_labels
+from le_utils.constants import content_kinds
 from le_utils.constants import modalities
 from le_utils.constants.labels.accessibility_categories import (
     ACCESSIBILITYCATEGORIESLIST,
@@ -33,6 +38,12 @@ contentnode_metadata_lookup = {
     "grade_levels": LEVELSLIST,
     "accessibility_labels": ACCESSIBILITYCATEGORIESLIST,
     "learner_needs": NEEDSLIST,
+}
+contentnode_empty_labels = {
+    "languages": [],
+    "base_languages": [],
+    "channels": [],
+    **{key: [] for key in contentnode_metadata_lookup},
 }
 contentnode_metadata_bitmasks = {}
 contentnode_bitmask_fieldnames = {}
@@ -77,17 +88,24 @@ _populate_bitmask_data(
 )
 
 
-def _get_available_languages(base_queryset):
+def _get_available_language_objects(base_queryset):
     # Updated to use contentcuration Language model
     from contentcuration.models import Language
 
-    langs = Language.objects.filter(
+    return Language.objects.filter(
         id__in=base_queryset.exclude(lang=None)
         .values_list("lang_id", flat=True)
         .distinct()
+    )
+
+
+def _get_available_languages(base_queryset):
+    langs = _get_available_language_objects(base_queryset).values(
         # Updated to use contentcuration field names
         # Convert language objects to dicts mapped to the kolibri field names
-    ).values("id", lang_name=F("native_name"))
+        "id",
+        lang_name=F("native_name"),
+    )
     return list(langs)
 
 
@@ -164,10 +182,13 @@ def get_contentnode_available_metadata_labels(base_queryset):
     content_cache_key = str(
         ChannelMetadata.objects.all().aggregate(updated=Max("last_updated"))["updated"]
     )
-    cache_key = "search-labels:{}:{}".format(
-        content_cache_key,
-        hashlib.md5(str(base_queryset.query).encode("utf8")).hexdigest(),
-    )
+    try:
+        cache_key = "search-labels-v2:{}:{}".format(
+            content_cache_key,
+            hashlib.md5(str(base_queryset.query).encode("utf8")).hexdigest(),
+        )
+    except EmptyResultSet:
+        return contentnode_empty_labels
     if cache_key not in cache:
         base_queryset = base_queryset.order_by()
         aggregates = {}
@@ -183,6 +204,11 @@ def get_contentnode_available_metadata_labels(base_queryset):
                     output[value["field_name"]] = []
                 if bit_value is not None and bit_value & value["bits"]:
                     output[value["field_name"]].append(value["label"])
+        output["base_languages"] = build_base_language_labels(
+            _get_available_language_objects(
+                base_queryset.exclude(kind=content_kinds.TOPIC)
+            ).values_list("id", "lang_code", "native_name")
+        )
         output["languages"] = _get_available_languages(base_queryset)
         output["channels"] = _get_available_channels(base_queryset)
         cache.set(cache_key, output, timeout=None)

@@ -40,6 +40,8 @@ class ContentNodeAPIBase(object):
     @classmethod
     def setUpTestData(cls):
         call_command("loadconstants")
+        # le_utils has no es-419 language.
+        Language.objects.create(id="es-419", lang_code="es", lang_subcode="419")
         builder = ChannelBuilder()
         builder.insert_into_default_db()
         models.ContentNode.objects.all().update(available=True)
@@ -365,6 +367,49 @@ class ContentNodeAPITestCase(ContentNodeAPIBase, APITestCase):
         self._set_modality(lesson, modalities.LESSON)
         self._set_modality(course, modalities.COURSE)
         return lesson, course
+
+    def test_contentnode_list_base_language_labels(self):
+        Language.objects.create(id="qaa-ZZ", lang_code="qaa", native_name="Later name")
+        Language.objects.create(id="qaa-AA", lang_code="qaa", native_name="First name")
+        Language.objects.create(id="qab", lang_code="qab", native_name="")
+        resources = models.ContentNode.objects.exclude(kind=content_kinds.TOPIC)
+        for resource, lang_id in zip(
+            resources, ["es-MX", "es-419", "fuv", "qaa-ZZ", "qaa-AA", "qab"]
+        ):
+            models.ContentNode.objects.filter(id=resource.id).update(lang_id=lang_id)
+        topic = models.ContentNode.objects.filter(kind=content_kinds.TOPIC).first()
+        models.ContentNode.objects.filter(id=topic.id).update(lang_id="de")
+
+        response = self._get(reverse("publiccontentnode-list"), data={"max_results": 5})
+
+        self.assertEqual(response.status_code, 200)
+        labels = response.data["labels"]
+        self.assertEqual(
+            labels["base_languages"],
+            [
+                {"id": "es", "lang_name": "Español"},
+                {"id": "ff", "lang_name": "Fulfulde, Pulaar, Pular"},
+                {"id": "qaa", "lang_name": "First name"},
+                {"id": "qab", "lang_name": "qab"},
+            ],
+        )
+        for language in labels["languages"]:
+            self.assertEqual(set(language), {"id", "lang_name"})
+        self.assertIn("de", [language["id"] for language in labels["languages"]])
+
+    def test_contentnode_list_labels_for_empty_result(self):
+        response = self._get(
+            reverse("publiccontentnode-list"),
+            data={"max_results": 5, "descendant_of": uuid.uuid4().hex},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["results"], [])
+        labels = response.data["labels"]
+        for key in ("base_languages", "languages", "channels"):
+            self.assertIn(key, labels)
+        for key, values in labels.items():
+            self.assertEqual(values, [], key)
 
     def test_contentnode_modality_filter(self):
         lesson, _ = self._mark_lesson_and_course()
