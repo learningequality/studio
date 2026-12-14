@@ -2180,18 +2180,16 @@ class CRUDTestCase(StudioAPITestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(
             any(
-                entry
-                for entry in response.data
-                if entry["target_node"] == contentnode.id
+                entry["target_node"] == contentnode.id
                 and entry["prerequisite"] == prereq.id
+                for entry in response.data
             )
         )
         self.assertTrue(
             any(
-                entry
-                for entry in response.data
-                if entry["target_node"] == postreq.id
+                entry["target_node"] == postreq.id
                 and entry["prerequisite"] == contentnode.id
+                for entry in response.data
             )
         )
 
