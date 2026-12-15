@@ -51,6 +51,11 @@ contentnode_bitmask_fieldnames = {}
 channelmetadata_metadata_lookup = {
     "categories": SUBJECTSLIST,
 }
+channelmetadata_empty_labels = {
+    "languages": [],
+    "countries": [],
+    **{key: [] for key in channelmetadata_metadata_lookup},
+}
 channelmetadata_metadata_bitmasks = {}
 channelmetadata_bitmask_fieldnames = {}
 
@@ -140,16 +145,24 @@ def _get_available_countries(base_queryset):
     )
 
 
-def get_channel_available_metadata_labels(base_queryset):
+def _labels_cache_key(prefix, base_queryset):
+    # Updated to use the kolibri_public ChannelMetadata model
     from kolibri_public.models import ChannelMetadata
 
+    try:
+        query_hash = hashlib.md5(str(base_queryset.query).encode("utf8")).hexdigest()
+    except EmptyResultSet:
+        return None
     content_cache_key = str(
         ChannelMetadata.objects.all().aggregate(updated=Max("last_updated"))["updated"]
     )
-    cache_key = "channel-labels:{}:{}".format(
-        content_cache_key,
-        hashlib.md5(str(base_queryset.query).encode("utf8")).hexdigest(),
-    )
+    return "{}:{}:{}".format(prefix, content_cache_key, query_hash)
+
+
+def get_channel_available_metadata_labels(base_queryset):
+    cache_key = _labels_cache_key("channel-labels", base_queryset)
+    if cache_key is None:
+        return channelmetadata_empty_labels
     if cache_key not in cache:
         base_queryset = base_queryset.order_by()
         aggregates = {}
@@ -176,18 +189,8 @@ def get_channel_available_metadata_labels(base_queryset):
 
 
 def get_contentnode_available_metadata_labels(base_queryset):
-    # Updated to use the kolibri_public ChannelMetadata model
-    from kolibri_public.models import ChannelMetadata
-
-    content_cache_key = str(
-        ChannelMetadata.objects.all().aggregate(updated=Max("last_updated"))["updated"]
-    )
-    try:
-        cache_key = "search-labels-v2:{}:{}".format(
-            content_cache_key,
-            hashlib.md5(str(base_queryset.query).encode("utf8")).hexdigest(),
-        )
-    except EmptyResultSet:
+    cache_key = _labels_cache_key("search-labels-v2", base_queryset)
+    if cache_key is None:
         return contentnode_empty_labels
     if cache_key not in cache:
         base_queryset = base_queryset.order_by()

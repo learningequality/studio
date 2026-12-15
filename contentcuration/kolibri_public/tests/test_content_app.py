@@ -2,19 +2,26 @@
 To run this test, type this in command line <kolibri manage test -- kolibri.core.content>
 """
 import datetime
+import re
 import uuid
 from calendar import timegm
 
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
+from django.db.models import Max
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.http import http_date
 from kolibri_public import models
+from kolibri_public.search import contentnode_metadata_bitmasks
 from kolibri_public.tests.base import ChannelBuilder
 from kolibri_public.tests.base import OKAY_TAG
+from kolibri_public.views import ChannelMetadataFilter
+from kolibri_public.views import ContentNodeFilter
 from le_utils.constants import content_kinds
 from le_utils.constants import modalities
+from le_utils.constants.labels import learning_activities
 from rest_framework.test import APITestCase
 
 from contentcuration.models import generate_storage_url
@@ -428,6 +435,294 @@ class ContentNodeAPITestCase(ContentNodeAPIBase, APITestCase):
         )
         self.assertTrue(indexdef.endswith("WHERE available"), indexdef)
 
+    def _insert_language_trees(self):
+        # Measured on Postgres 16: the planner picks the index for both checks
+        # at these 4,220 analyzed rows, and not at 26.
+        language_ids = ("es", "es-MX", "en", "fr", None)
+        first_tree_id = (
+            models.ContentNode.objects.aggregate(Max("tree_id"))["tree_id__max"] + 1
+        )
+        roots = []
+        for tree_id in range(first_tree_id, first_tree_id + 20):
+            channel_id = uuid.uuid4().hex
+            root = {
+                "id": uuid.uuid4().hex,
+                "lft": 1,
+                "level": 0,
+                "kind": content_kinds.TOPIC,
+            }
+            nodes = [root]
+            lft = 2
+            for topic_index in range(10):
+                topic = {
+                    "id": uuid.uuid4().hex,
+                    "lft": lft,
+                    "level": 1,
+                    "parent_id": root["id"],
+                    "kind": content_kinds.TOPIC,
+                }
+                nodes.append(topic)
+                lft += 1
+                for video_index in range(20):
+                    nodes.append(
+                        {
+                            "id": uuid.uuid4().hex,
+                            "lft": lft,
+                            "rght": lft + 1,
+                            "level": 2,
+                            "parent_id": topic["id"],
+                            "kind": content_kinds.VIDEO,
+                            "lang_id": language_ids[video_index % 5],
+                        }
+                    )
+                    lft += 2
+                topic["rght"] = lft
+                lft += 1
+            root["rght"] = lft
+            models.ContentNode.objects.bulk_create(
+                models.ContentNode(
+                    tree_id=tree_id,
+                    channel_id=channel_id,
+                    content_id=uuid.uuid4().hex,
+                    title="title",
+                    available=True,
+                    **node,
+                )
+                for node in nodes
+            )
+            models.ChannelMetadata.objects.create(
+                id=channel_id, name="Languages", root_id=root["id"], public=True
+            )
+            roots.append(root["id"])
+        with connection.cursor() as cursor:
+            cursor.execute(f"ANALYZE {models.ContentNode._meta.db_table}")
+            cursor.execute(f"ANALYZE {models.ChannelMetadata._meta.db_table}")
+        return roots
+
+    def test_base_languages_topic_index_seek(self):
+        self._insert_language_trees()
+        queryset = ContentNodeFilter(
+            {"base_languages": "es"},
+            queryset=models.ContentNode.objects.filter(available=True),
+        ).qs
+        self.assertRegex(
+            queryset[:25].explain(),
+            re.compile(
+                r"SubPlan.*Index Scan using kolibri_pub_tree_lang_lft_idx", re.DOTALL
+            ),
+        )
+
+    def test_base_languages_channel_index_seek(self):
+        self._insert_language_trees()
+        queryset = ChannelMetadataFilter(
+            {"base_languages": "es", "include_coach_content": "false"},
+            queryset=models.ChannelMetadata.objects.all(),
+        ).qs
+        self.assertIn("kolibri_pub_tree_lang_lft_idx", queryset.explain())
+
+    def _make_node(
+        self,
+        channel_id,
+        kind,
+        lang_id,
+        parent=None,
+        available=True,
+        title=None,
+        **fields,
+    ):
+        return models.ContentNode.objects.create(
+            id=uuid.uuid4().hex,
+            channel_id=channel_id,
+            content_id=uuid.uuid4().hex,
+            title=title or lang_id or "No language",
+            kind=kind,
+            lang_id=lang_id,
+            parent=parent,
+            available=available,
+            **fields,
+        )
+
+    def test_contentnode_base_languages_filter(self):
+        language_ids = (
+            "es",
+            "es-ES",
+            "es-MX",
+            "es-419",
+            "en",
+            "fr",
+            "ful",
+            "fuv",
+            "nya",
+            "swa",
+            "yor",
+        )
+        channel_id = uuid.uuid4().hex
+        root = self._make_node(channel_id, content_kinds.TOPIC, "en")
+        resources = {
+            language_id: self._make_node(
+                channel_id, content_kinds.VIDEO, language_id, root
+            )
+            for language_id in (*language_ids, None)
+        }
+        unavailable_topic = self._make_node(channel_id, content_kinds.TOPIC, None, root)
+        self._make_node(
+            channel_id,
+            content_kinds.VIDEO,
+            "es",
+            unavailable_topic,
+            available=False,
+        )
+        coach_topic = self._make_node(channel_id, content_kinds.TOPIC, None, root)
+        coach_video = self._make_node(
+            channel_id, content_kinds.VIDEO, "es-MX", coach_topic, coach_content=True
+        )
+        other_id = uuid.uuid4().hex
+        other_root = self._make_node(other_id, content_kinds.TOPIC, "en")
+        self._make_node(other_id, content_kinds.VIDEO, "en", other_root)
+        channels = f"{channel_id},{other_id}"
+
+        def list_ids(**params):
+            response = self._get(
+                reverse("publiccontentnode-list"),
+                data={"channels": channels, **params},
+            )
+            self.assertEqual(response.status_code, 200)
+            return [node["id"] for node in response.data]
+
+        spanish = [resources[code].id for code in ("es", "es-ES", "es-MX", "es-419")]
+        spanish_with_coach = [root.id, coach_topic.id, coach_video.id, *spanish]
+        for codes, expected in (
+            ("es", spanish_with_coach),
+            ("es,fr", [*spanish_with_coach, resources["fr"].id]),
+            ("ff", [root.id, resources["ful"].id, resources["fuv"].id]),
+            ("ny", [root.id, resources["nya"].id]),
+            ("sw", [root.id, resources["swa"].id]),
+            ("yo", [root.id, resources["yor"].id]),
+        ):
+            with self.subTest(codes=codes):
+                self.assertCountEqual(list_ids(base_languages=codes), expected)
+
+        self.assertCountEqual(
+            list_ids(base_languages="es", include_coach_content="false"),
+            [root.id, *spanish],
+        )
+
+        tree_url = reverse("publiccontentnode_tree-detail", kwargs={"pk": root.id})
+        response = self._get(tree_url, data={"base_languages": "fr"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["id"], root.id)
+        self.assertEqual(
+            [child["id"] for child in response.data["children"]["results"]],
+            [resources["fr"].id],
+        )
+        response = self._get(tree_url, data={"base_languages": "de"})
+        self.assertEqual(response.status_code, 404)
+
+        response = self._get(
+            reverse("publiccontentnode-list"),
+            data={"base_languages": "zz", "max_results": 5},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["results"], [])
+
+    def _fixture_resources(self):
+        return models.ContentNode.objects.filter(tree_id=self.root.tree_id).exclude(
+            kind=content_kinds.TOPIC
+        )
+
+    def _list_channel_names(self, **params):
+        response = self._get(reverse("publicchannel-list"), data=params)
+        self.assertEqual(response.status_code, 200)
+        return [channel["name"] for channel in response.data]
+
+    def _assert_channel_listed_only_when_its_tree_matches(
+        self, tagged_node, tagged_fields, listed_by_coach
+    ):
+        self._fixture_resources().update(lang_id="en")
+        models.ContentNode.objects.filter(id=tagged_node.id).update(
+            lang_id="es-MX", **tagged_fields
+        )
+        tree_url = reverse("publiccontentnode_tree-detail", kwargs={"pk": self.root.id})
+        for include_coach_content, listed in listed_by_coach.items():
+            params = {
+                "base_languages": "es",
+                "include_coach_content": include_coach_content,
+            }
+            with self.subTest(params=params):
+                self.assertEqual(
+                    self.channel_data["name"] in self._list_channel_names(**params),
+                    listed,
+                )
+                response = self._get(tree_url, data=params)
+                self.assertEqual(response.status_code, 200 if listed else 404)
+
+    def test_base_language_channel_unlisted_when_only_topic_tagged(self):
+        self._assert_channel_listed_only_when_its_tree_matches(
+            self.root, {}, {"true": False, "false": False}
+        )
+
+    def test_base_language_channel_unlisted_for_learners_when_only_coach_content(self):
+        self._assert_channel_listed_only_when_its_tree_matches(
+            self._fixture_resources().first(),
+            {"coach_content": True},
+            {"true": True, "false": False},
+        )
+
+    def test_base_language_channel_unlisted_when_only_unavailable(self):
+        self._assert_channel_listed_only_when_its_tree_matches(
+            self._fixture_resources().first(),
+            {"available": False},
+            {"true": False, "false": False},
+        )
+
+    def test_channelmetadata_base_languages_filter(self):
+        models.ContentNode.objects.filter(
+            id=self._fixture_resources().first().id
+        ).update(lang_id="es")
+        for language_id in ("fr", "en"):
+            channel_id = uuid.uuid4().hex
+            root = self._make_node(channel_id, content_kinds.TOPIC, language_id)
+            self._make_node(channel_id, content_kinds.VIDEO, language_id, root)
+            models.ChannelMetadata.objects.create(
+                id=channel_id, name=f"{language_id} resources", root=root, public=True
+            )
+
+        self.assertCountEqual(
+            self._list_channel_names(base_languages="es,fr"),
+            [self.channel_data["name"], "fr resources"],
+        )
+
+    def test_channelmetadata_base_languages_without_match_skips_channel_versions(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self._list_channel_names(base_languages="de"), [])
+
+        for query in queries.captured_queries:
+            self.assertNotIn("contentcuration_channelversion", query["sql"])
+
+    def test_contentnode_base_languages_with_label_filter(self):
+        resource = self._fixture_resources().first()
+        activity = learning_activities.WATCH
+        bitmask = contentnode_metadata_bitmasks["learning_activities"][activity]
+        models.ContentNode.objects.filter(id=resource.id).update(lang_id="es")
+        models.ContentNode.objects.filter(id__in=[resource.id, self.root.id]).update(
+            **{bitmask["bitmask_field_name"]: bitmask["bits"]}
+        )
+        tree_url = reverse("publiccontentnode_tree-detail", kwargs={"pk": self.root.id})
+        for url, extra in (
+            (reverse("publiccontentnode-list"), {}),
+            (reverse("publiccontentnode-list"), {"max_results": 1}),
+            (tree_url, {}),
+        ):
+            params = {"base_languages": "es", "learning_activities": activity, **extra}
+            with self.subTest(url=url, params=params):
+                response = self._get(url, data=params)
+                self.assertEqual(response.status_code, 200)
+
+        self.assertIn(
+            resource.id,
+            self._list_ids(base_languages="es", learning_activities=activity),
+        )
+
     def test_contentnode_modality_filter(self):
         lesson, _ = self._mark_lesson_and_course()
 
@@ -490,6 +785,19 @@ class ContentNodeAPITestCase(ContentNodeAPIBase, APITestCase):
             set(quiz.get_ancestors(include_self=True).values_list("id", flat=True)),
         )
         self.assertEqual(self._list_ids(contains_quiz="false"), self._available_ids())
+
+    def test_contentnode_contains_quiz_filter_ignores_coach_quizzes_for_learners(self):
+        quiz = self._fixture_resources().first()
+        models.ContentNode.objects.filter(id=quiz.id).update(
+            modality=modalities.QUIZ, coach_content=True
+        )
+        params = {"contains_quiz": "true", "kind": content_kinds.TOPIC}
+
+        self.assertEqual(
+            self._list_ids(include_coach_content="true", **params),
+            set(quiz.get_ancestors().values_list("id", flat=True)),
+        )
+        self.assertEqual(self._list_ids(include_coach_content="false", **params), set())
 
     def test_contentnode_search(self):
         photo, resp = models.ContentNode.objects.exclude(
