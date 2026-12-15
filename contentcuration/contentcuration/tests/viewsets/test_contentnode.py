@@ -1,3 +1,4 @@
+import json
 import uuid
 
 import mock
@@ -1939,6 +1940,62 @@ class SyncTestCase(SyncTestMixin, StudioAPITestCase):
         self.assertEqual(new_node.parent_id, self.channel.main_tree_id)
         self.assertEqual(new_node.kind_id, content_kinds.HTML5)
         self.assertEqual(new_node.extra_fields["options"]["entry"], "index.html")
+
+    def test_sync_create_with_invalid_jsonb_chars(self):
+        html5_node = self.contentnode_metadata
+        html5_node["kind"] = content_kinds.HTML5
+        html5_node["extra_fields"] = {
+            "options": {"entry": "El problema de T\udbe0Conejo\x00.html"}
+        }
+        other_node = self.contentnode_metadata
+
+        # DRF's test JSON renderer can't encode lone surrogates; json.dumps escapes
+        # them as \udbe0, the same as JSON.stringify in browsers.
+        response = self.client.post(
+            self.sync_url,
+            json.dumps(
+                {
+                    "changes": [
+                        generate_create_event(
+                            node["id"], CONTENTNODE, node, channel_id=self.channel.id
+                        )
+                        for node in (html5_node, other_node)
+                    ],
+                    "channel_revs": {self.channel.id: 0},
+                }
+            ),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(len(response.json()["allowed"]), 2)
+        self.assertEqual(response.json()["errors"], [])
+        self.assertEqual(
+            models.ContentNode.objects.filter(
+                id__in=[html5_node["id"], other_node["id"]]
+            ).count(),
+            2,
+        )
+
+    def test_sync_delete_with_invalid_jsonb_chars(self):
+        contentnode = models.ContentNode.objects.create(**self.contentnode_db_metadata)
+        change = generate_delete_event(
+            contentnode.id, CONTENTNODE, channel_id=self.channel.id
+        )
+        change["oldObj"] = {
+            "id": contentnode.id,
+            "extra_fields": {"options": {"entry": "T\udbe0Conejo\x00.html"}},
+        }
+
+        response = self.client.post(
+            self.sync_url,
+            json.dumps({"changes": [change], "channel_revs": {self.channel.id: 0}}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["errors"], [])
+        self.assertFalse(models.ContentNode.objects.filter(id=contentnode.id).exists())
 
     def test_create_exercise_contentnode_requires_randomize(self):
         """
