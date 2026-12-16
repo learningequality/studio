@@ -1,20 +1,32 @@
-import { render, screen, within } from '@testing-library/vue';
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
+import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
 import AssociateEditor from '../Editor.vue';
+import { renderFocused } from '../../__tests__/renderFocused';
 
 import {
   ASSOCIATE_XML,
   ASSOCIATE_DECL_XML,
   mockInteractionBlock as block,
   mockInteractionBlockWithDecl as blockWithDecl,
+  updates,
 } from '../../../utils/testingFixtures';
 import { QuestionType } from '../../../constants';
 import { parseXML } from '../../../serialization/xml';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
+
+jest.mock('kolibri-design-system/lib/composables/useKLiveRegion');
+
+let sendPoliteMessage;
+
+beforeEach(() => {
+  sendPoliteMessage = jest.fn();
+  useKLiveRegion.mockReturnValue({ sendPoliteMessage });
+});
 
 let mockWindowIsLarge = true;
 let mockWindowIsSmall = false;
@@ -100,8 +112,9 @@ const queryButton = name => screen.queryByRole('button', { name });
 
 const editPairItem = (number, position) => tr.$tr('editPairItemLabel', { number, position });
 
-const renderEditor = (props = {}) =>
-  render(AssociateEditor, {
+// `focused` renders it as its card does when the card opens.
+const renderEditor = (props = {}, { focused = false } = {}) =>
+  (focused ? renderFocused : render)(AssociateEditor, {
     props: {
       mode: 'edit',
       questionType: QuestionType.ASSOCIATE,
@@ -111,7 +124,9 @@ const renderEditor = (props = {}) =>
     routes: new VueRouter(),
   });
 
-const updates = emitted => emitted()['update:interaction'] || [];
+const pairRows = () =>
+  within(screen.getByRole('list', { name: tr.$tr('correctPairsLabel') })).getAllByRole('listitem');
+
 const latestBodyXml = emitted => updates(emitted).at(-1)[0].bodyXml;
 
 describe('AssociateEditor', () => {
@@ -153,15 +168,25 @@ describe('AssociateEditor', () => {
       expect(button(tr.$tr('addDistractorBtn'))).toBeInTheDocument();
     });
 
-    it('opens the prompt for editing when the prompt is already written', () => {
-      renderEditor();
+    it('opens the prompt for editing, and focuses it, when its card opens', async () => {
+      renderEditor({}, { focused: true });
+      await nextTick();
       expect(queryButton(tr.$tr('editQuestionLabel'))).not.toBeInTheDocument();
       expect(button(editPairItem(1, 1))).toBeInTheDocument();
+      await waitFor(() => expect(openTextarea()).toHaveFocus());
     });
 
-    it('opens the prompt for editing when there is no prompt yet', () => {
-      renderEditor({ interaction: block('') });
+    it('opens the prompt for editing when its card opens and there is no prompt yet', async () => {
+      renderEditor({ interaction: block('') }, { focused: true });
+      await nextTick();
       expect(queryButton(tr.$tr('editQuestionLabel'))).not.toBeInTheDocument();
+    });
+
+    it('leaves the prompt closed, and focus where it was, when it only mounts', async () => {
+      renderEditor();
+      await nextTick();
+      expect(button(tr.$tr('editQuestionLabel'))).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
     });
   });
 
@@ -184,8 +209,8 @@ describe('AssociateEditor', () => {
 
     it('writes the typed prompt into the emitted XML', async () => {
       const user = userEvent.setup();
-      // The prompt opens on mount.
       const { emitted } = renderEditor();
+      await user.click(button(tr.$tr('editQuestionLabel')));
       await user.type(openTextarea(), 'Who rivals whom?');
       expect(latestBodyXml(emitted)).toContain('Who rivals whom?');
     });
@@ -224,11 +249,6 @@ describe('AssociateEditor', () => {
   });
 
   describe('pair layout below the large breakpoint', () => {
-    const pairRows = () =>
-      within(screen.getByRole('list', { name: tr.$tr('correctPairsLabel') })).getAllByRole(
-        'listitem',
-      );
-
     it('stacks only the row whose editor is open', async () => {
       mockWindowIsLarge = false;
       const user = userEvent.setup();
@@ -397,6 +417,134 @@ describe('AssociateEditor', () => {
     });
   });
 
+  describe('too many pairs and distractors warnings', () => {
+    const pairsWarning = () => tr.$tr('warningTooManyPairs', { count: 5 });
+    const distractorsWarning = () => tr.$tr('warningTooManyDistractors', { count: 5 });
+    const range = count => Array.from({ length: count }, (_, i) => i);
+    const choice = (id, content) =>
+      `<qti-simple-associable-choice identifier="${id}" match-max="1">${content}</qti-simple-associable-choice>`;
+    const countedXml = (
+      pairs,
+      distractors,
+    ) => `<qti-associate-interaction response-identifier="RESPONSE">
+      <qti-prompt><p>Match each character to his adversary.</p></qti-prompt>
+      ${range(pairs)
+        .map(i => choice(`left${i}`, `Left ${i}`) + choice(`right${i}`, `Right ${i}`))
+        .join('')}
+      ${range(distractors)
+        .map(i => choice(`extra${i}`, `Extra ${i}`))
+        .join('')}
+    </qti-associate-interaction>`;
+    const countedDecl =
+      pairs => `<qti-response-declaration identifier="RESPONSE" cardinality="multiple" base-type="pair">
+      <qti-correct-response>
+        ${range(pairs)
+          .map(i => `<qti-value>left${i} right${i}</qti-value>`)
+          .join('')}
+      </qti-correct-response>
+    </qti-response-declaration>`;
+    const renderCounted = (pairs, distractors, props = {}) =>
+      renderEditor({
+        interaction: blockWithDecl(countedXml(pairs, distractors), countedDecl(pairs)),
+        ...props,
+      });
+
+    it('does not warn at 5 pairs and 5 distractors', () => {
+      renderCounted(5, 5);
+      expect(screen.queryByText(pairsWarning())).not.toBeInTheDocument();
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+      expect(sendPoliteMessage).not.toHaveBeenCalled();
+    });
+
+    it('warns only about pairs at 6 pairs, without reporting an error', () => {
+      const { emitted } = renderCounted(6, 5);
+      expect(
+        within(screen.getByTestId('pairsSection')).getByText(pairsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(pairsWarning());
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+      expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+    });
+
+    it('warns only about distractors at 6 distractors, without reporting an error', () => {
+      const { emitted } = renderCounted(5, 6);
+      expect(
+        within(screen.getByTestId('distractorsSection')).getByText(distractorsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(distractorsWarning());
+      expect(screen.queryByText(pairsWarning())).not.toBeInTheDocument();
+      expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+    });
+
+    it('warns and announces both at 6 pairs and 6 distractors', () => {
+      renderCounted(6, 6);
+      expect(
+        within(screen.getByTestId('pairsSection')).getByText(pairsWarning()),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId('distractorsSection')).getByText(distractorsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(pairsWarning());
+      expect(sendPoliteMessage).toHaveBeenCalledWith(distractorsWarning());
+    });
+
+    it('warns and announces as soon as a blank 6th pair is added', async () => {
+      const user = userEvent.setup();
+      renderCounted(5, 0);
+      await user.click(button(tr.$tr('addPairBtn')));
+      expect(
+        within(screen.getByTestId('pairsSection')).getByText(pairsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(pairsWarning());
+    });
+
+    it('warns and announces once a 6th distractor is saved', async () => {
+      const user = userEvent.setup();
+      renderCounted(1, 5);
+      await user.click(button(tr.$tr('addDistractorBtn')));
+      await user.type(openTextarea(), 'Demetrius');
+      await user.click(button(tr.$tr('saveChipBtn')));
+      expect(
+        within(screen.getByTestId('distractorsSection')).getByText(distractorsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(distractorsWarning());
+    });
+
+    it('stops warning once a pair is deleted, leaving 5', async () => {
+      const user = userEvent.setup();
+      renderCounted(6, 0);
+      await user.click(button(tr.$tr('deletePairBtn', { number: 6 })));
+      expect(screen.queryByText(pairsWarning())).not.toBeInTheDocument();
+    });
+
+    it('stops warning once a distractor is deleted, leaving 5', async () => {
+      const user = userEvent.setup();
+      renderCounted(1, 6);
+      await user.click(button(tr.$tr('deleteDistractorBtn', { number: 6 })));
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+    });
+
+    it('still adds a 7th pair, without announcing the warning again', async () => {
+      const user = userEvent.setup();
+      renderCounted(6, 0);
+      await user.click(button(tr.$tr('addPairBtn')));
+      expect(
+        within(screen.getByTestId('pairsSection')).getByText(
+          tr.$tr('pairNumberLabel', { number: 7 }),
+        ),
+      ).toBeInTheDocument();
+      expect(openTextarea()).toHaveFocus();
+      expect(sendPoliteMessage.mock.calls.filter(([m]) => m === pairsWarning())).toHaveLength(1);
+    });
+
+    it('does not warn in view mode', () => {
+      renderCounted(6, 6, { mode: 'view', showAnswers: true });
+      expect(screen.queryByText(pairsWarning())).not.toBeInTheDocument();
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+      expect(sendPoliteMessage).not.toHaveBeenCalled();
+    });
+  });
+
   describe('view mode', () => {
     const viewProps = { mode: 'view' };
 
@@ -512,6 +660,13 @@ describe('AssociateEditor', () => {
       expect(Array.isArray(payload.responseDeclarations)).toBe(true);
     });
 
+    it('emits update:interaction for an edit made as the card closes', async () => {
+      const { emitted, updateProps } = renderEditor();
+      fireEvent.click(button(tr.$tr('addPairBtn')));
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
+    });
+
     it('does not emit update:interaction when moving between editors changes nothing', async () => {
       const user = userEvent.setup();
       const { emitted } = renderEditor();
@@ -529,8 +684,11 @@ describe('AssociateEditor', () => {
 
   describe('validation', () => {
     it('shows no errors for a question that is already complete', () => {
-      renderEditor();
+      const { container } = renderEditor();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      for (const key of ['errorEmptyChoiceContent', 'errorDuplicateDistractorContent']) {
+        expect(within(container).queryByText(tr.$tr(key))).not.toBeInTheDocument();
+      }
     });
 
     it('reports the prompt and too-few-pairs errors as soon as the state changes', async () => {
@@ -553,6 +711,26 @@ describe('AssociateEditor', () => {
       expect(screen.getByText(tr.$tr('errorDuplicatePairContent'))).toBeInTheDocument();
     });
 
+    it('flags both pairs when one repeats the other in reverse', async () => {
+      const user = userEvent.setup();
+      renderEditor();
+      // The default fixture's pair 1 is Antonio ↔ Prospero; pair 2 is rewritten as its reverse.
+      for (const [position, content] of [
+        [1, 'Prospero'],
+        [2, 'Antonio'],
+      ]) {
+        await user.click(button(editPairItem(2, position)));
+        await user.clear(openTextarea());
+        await user.type(openTextarea(), content);
+      }
+      // Opening pair 1 closes pair 2's open editor, which commits its change.
+      await user.click(button(editPairItem(1, 1)));
+      await nextTick();
+      for (const row of pairRows()) {
+        expect(within(row).getByText(tr.$tr('errorRepeatedPair'))).toBeInTheDocument();
+      }
+    });
+
     it('flags a distractor parsed with no content', async () => {
       renderEditor({ interaction: blockWithDecl(BLANK_DISTRACTOR_XML, ONE_PAIR_DECL_XML) });
       await nextTick();
@@ -566,14 +744,34 @@ describe('AssociateEditor', () => {
       await user.type(openTextarea(), 'Antonio');
       await user.click(button(editPairItem(1, 2)));
       await nextTick();
-      const distractors = screen.getByRole('list', { name: tr.$tr('distractorsLabel') });
       const pairs = screen.getByRole('list', { name: tr.$tr('correctPairsLabel') });
-      expect(
-        within(distractors).getByText(tr.$tr('errorDuplicateDistractorContent')),
-      ).toBeInTheDocument();
+      expect(button(tr.$tr('editDistractorLabel', { number: 2 }))).toHaveAccessibleDescription(
+        tr.$tr('errorDuplicateDistractorContent'),
+      );
       expect(
         within(pairs).getByText(tr.$tr('errorDuplicateDistractorContent')),
       ).toBeInTheDocument();
+    });
+
+    it('shows the message shared by two equal distractors once, describing both', async () => {
+      const user = userEvent.setup();
+      const { container } = renderEditor();
+      for (const content of ['Romeo', 'Romeo']) {
+        await user.click(button(tr.$tr('addDistractorBtn')));
+        await user.type(openTextarea(), content);
+      }
+      // Opening pair 1 closes the second distractor's open editor, which commits it.
+      await user.click(button(editPairItem(1, 1)));
+      await nextTick();
+      expect(
+        within(container).getAllByText(tr.$tr('errorDuplicateDistractorContent')),
+      ).toHaveLength(1);
+      // The default fixture's one distractor is Lysander, so the two added are 2 and 3.
+      for (const number of [2, 3]) {
+        expect(button(tr.$tr('editDistractorLabel', { number }))).toHaveAccessibleDescription(
+          tr.$tr('errorDuplicateDistractorContent'),
+        );
+      }
     });
 
     it('stacks both faults on a pair that repeats itself and a distractor', async () => {

@@ -55,9 +55,17 @@
     <div
       v-if="mode === 'edit' || showAnswers"
       class="editor-section"
+      data-testid="pairsSection"
     >
       <ValidationMessage v-if="tooFewPairsError">
         {{ errorTooFewPairs$() }}
+      </ValidationMessage>
+      <ValidationMessage
+        v-if="tooManyPairsWarning"
+        key="too-many-pairs-warning"
+        warning
+      >
+        {{ tooManyPairsWarning }}
       </ValidationMessage>
 
       <div class="section-headers">
@@ -196,7 +204,14 @@
     <div
       v-if="mode === 'edit'"
       class="editor-section"
+      data-testid="distractorsSection"
     >
+      <ValidationMessage
+        v-if="tooManyDistractorsWarning"
+        warning
+      >
+        {{ tooManyDistractorsWarning }}
+      </ValidationMessage>
       <div class="section-headers">
         <h4
           class="section-label"
@@ -237,12 +252,12 @@
 
   import { computed, nextTick, ref, watch } from 'vue';
   import flatten from 'lodash/flatten';
-  import isEqual from 'lodash/isEqual';
   import useKResponsiveWindow from 'kolibri-design-system/lib/composables/useKResponsiveWindow';
   import { themeTokens } from 'kolibri-design-system/lib/styles/theme';
   import { qtiEditorStrings } from '../../qtiEditorStrings';
-  import { ValidationError } from '../../constants';
+  import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { useAssociateInteraction } from '../../composables/useAssociateInteraction';
+  import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -298,8 +313,11 @@
         editDistractorLabel$,
         errorTooFewPairs$,
         errorDuplicatePairContent$,
+        errorRepeatedPair$,
         errorDuplicateDistractorContent$,
         errorEmptyChoiceContent$,
+        warningTooManyPairs$,
+        warningTooManyDistractors$,
       } = qtiEditorStrings;
 
       const questionTypeRef = computed(() => props.questionType);
@@ -423,20 +441,16 @@
           // a commit would go unreported.
           if (newMode !== 'edit') {
             openTarget.value = null;
-            return;
           }
-          // Open the question, the first thing in the card, so the card opens at its start.
-          openPrompt();
         },
         { immediate: true },
       );
 
-      // Rebuilding yields a fresh object on every state change, so compare by
-      // value — reopening an editor or retyping the same text is not a change.
-      watch(workingInteraction, (newVal, oldVal) => {
-        if (props.mode !== 'edit' || isEqual(newVal, oldVal)) return;
-        emit('update:interaction', newVal);
-      });
+      useInteractionUpdates(
+        workingInteraction,
+        () => props.mode,
+        newVal => emit('update:interaction', newVal),
+      );
 
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
@@ -449,6 +463,18 @@
 
       const tooFewPairsError = computed(() =>
         errorCodes.value.includes(ValidationError.TOO_FEW_PAIRS),
+      );
+
+      const tooManyPairsText = warningTooManyPairs$({ count: RECOMMENDED_MAX_OPTIONS });
+      const tooManyPairsWarning = computed(() =>
+        props.mode === 'edit' && state.value.pairs.length > RECOMMENDED_MAX_OPTIONS
+          ? tooManyPairsText
+          : null,
+      );
+
+      const tooManyDistractorsText = warningTooManyDistractors$({ count: RECOMMENDED_MAX_OPTIONS });
+      const tooManyDistractorsWarning = computed(() =>
+        state.value.distractors.length > RECOMMENDED_MAX_OPTIONS ? tooManyDistractorsText : null,
       );
 
       // Blankness is re-derived from the content rather than read off the
@@ -470,20 +496,23 @@
         return duplicatedTexts.value.has(richTextComparisonKey(choice.content));
       }
 
-      const duplicatePairIndexes = computed(
-        () =>
-          new Set(
-            errors.value
-              .filter(e => e.code === ValidationError.DUPLICATE_PAIR_CONTENT)
-              .map(e => e.index),
-          ),
+      const pairMessages = {
+        [ValidationError.DUPLICATE_PAIR_CONTENT]: errorDuplicatePairContent$,
+        [ValidationError.REPEATED_PAIR]: errorRepeatedPair$,
+      };
+
+      const pairFaultMessages = computed(() =>
+        state.value.pairs.map((_, index) =>
+          errors.value
+            .filter(e => pairMessages[e.code] && e.index === index)
+            .map(e => pairMessages[e.code]()),
+        ),
       );
 
       // Every fault that reddens a card in the row is also named under the row.
       const pairErrorMessages = computed(() =>
         state.value.pairs.map((pair, index) => {
-          const messages = [];
-          if (duplicatePairIndexes.value.has(index)) messages.push(errorDuplicatePairContent$());
+          const messages = [...pairFaultMessages.value[index]];
           if (pair.some(isBlank)) messages.push(errorEmptyChoiceContent$());
           if (pair.some(isDuplicated)) messages.push(errorDuplicateDistractorContent$());
           return messages;
@@ -513,7 +542,7 @@
           pair.map((choice, choiceIndex) =>
             isPairItemOpen(index, choiceIndex)
               ? {}
-              : borderStyle(duplicatePairIndexes.value.has(index) || choiceHasError(choice)),
+              : borderStyle(pairFaultMessages.value[index].length > 0 || choiceHasError(choice)),
           ),
         ),
       );
@@ -551,6 +580,9 @@
       });
 
       return {
+        // Public: opens the question for editing, which focuses it.
+        // eslint-disable-next-line vue/no-unused-properties
+        focus: openPrompt,
         EditorImageProcessor,
         addPairButton,
         deletePairButtons,
@@ -577,6 +609,8 @@
         onAddPair,
         promptHasError,
         tooFewPairsError,
+        tooManyPairsWarning,
+        tooManyDistractorsWarning,
         pairErrorMessages,
         distractorErrorMessages,
         pairItemStyles,

@@ -1,3 +1,5 @@
+default_language_version:
+  python: python3.10
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
@@ -19,7 +21,6 @@ repos:
     rev: v3.14.0
     hooks:
       - id: reorder-python-imports
-        language_version: python3
   - repo: local
     hooks:
       - id: frontend-lint
@@ -95,6 +96,9 @@ repos:
     rev: 20.8b1
     hooks:
       - id: black
+        # black 20.8b1's hook manifest sets `language_version: python3`, overriding
+        # default_language_version; it needs typed-ast, which has no wheel past CPython 3.11.
+        language_version: python3.10
         additional_dependencies: [
           'click==8.0.4'
         ]

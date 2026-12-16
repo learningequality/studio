@@ -1,9 +1,6 @@
-// The resolver does not read package `exports` subpaths.
-/* eslint-disable import/no-unresolved */
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
-/* eslint-enable import/no-unresolved */
 import {
   Node,
   combineTransactionSteps,
@@ -132,6 +129,11 @@ function targetRange(view, event) {
     from: view.posAtDOM(range.startContainer, range.startOffset),
     to: view.posAtDOM(range.endContainer, range.endOffset),
   };
+}
+
+function aimsAtGap(view, event) {
+  const range = targetRange(view, event);
+  return Boolean(range) && touchesGap(view.state.doc.resolve(range.from));
 }
 
 const PLACEHOLDER = String.fromCharCode(0x200b);
@@ -290,7 +292,8 @@ export const GapNode = Node.create({
           handleDOMEvents: {
             // Chrome puts text typed at the edge of a gap, or into a blank one, outside the gap,
             // removes a gap when a delete empties its answer, and leaves the caret inside a gap
-            // after a delete beside it. So these edits go through ProseMirror instead.
+            // after a delete beside it. Chrome also aims text typed after a space that ends a
+            // paragraph into the gap before it.
             beforeinput(view, event) {
               const { selection, tr } = view.state;
               const { $from, $to } = selection;
@@ -307,7 +310,7 @@ export const GapNode = Node.create({
                 selection.empty &&
                 event.inputType === 'insertText' &&
                 event.data &&
-                touchesGap($from)
+                (touchesGap($from) || aimsAtGap(view, event))
               ) {
                 tr.insertText(event.data);
               } else {

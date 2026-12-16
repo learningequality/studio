@@ -185,10 +185,14 @@ export const qtiEditorStrings = createTranslator('QTIEditorStrings', {
     message: 'Answers within a pair cannot be the same',
     context: 'Validation error when both items of a pair have identical content',
   },
+  errorRepeatedPair: {
+    message: 'Pairs cannot repeat another pair',
+    context: 'Validation error when a pair has the same two items as another pair, in either order',
+  },
   errorDuplicateDistractorContent: {
-    message: 'Distractors cannot repeat another item',
+    message: 'Distractors cannot match an existing item or distractor',
     context:
-      'Validation error when a distractor has the same content as another distractor or as an item in a pair',
+      'Validation error when a distractor has the same content as another distractor, as an item in a pair (Associate questions), as an answer (Match questions), or as a gap answer (Gap match questions)',
   },
   matchingRowsLabel: {
     message: 'Prompts and responses',
@@ -382,6 +386,42 @@ export const qtiEditorStrings = createTranslator('QTIEditorStrings', {
     message: 'This question has only one answer option. Did you mean to add more?',
     context:
       'Warning shown when a single-choice or multiple-select question has only one answer option. It does not block saving the question.',
+  },
+  warningTooManyChoices: {
+    message:
+      'Questions with more than {count, plural, one {# option} other {# options}} can be harder for learners to follow. Consider using fewer.',
+    context:
+      'Warning shown when a single-choice or multiple-select question has more answer options than recommended. {count} is the recommended maximum. It does not block saving the question.',
+  },
+  warningTooManyOrderItems: {
+    message:
+      'Questions with more than {count, plural, one {# item} other {# items}} to order can be harder for learners to follow. Consider using fewer.',
+    context:
+      'Warning shown when an ordering question has more items to put in order than recommended. {count} is the recommended maximum. It does not block saving the question.',
+  },
+  warningTooManyPairs: {
+    message:
+      'Questions with more than {count, plural, one {# pair} other {# pairs}} can be harder for learners to follow. Consider using fewer.',
+    context:
+      'Warning shown when an associate question has more correct pairs than recommended. {count} is the recommended maximum. It does not block saving the question.',
+  },
+  warningTooManyRows: {
+    message:
+      'Questions with more than {count, plural, one {# row} other {# rows}} can be harder for learners to follow. Consider using fewer.',
+    context:
+      'Warning shown when a match question has more matching rows than recommended. {count} is the recommended maximum. It does not block saving the question.',
+  },
+  warningTooManyDistractors: {
+    message:
+      'Questions with more than {count, plural, one {# distractor} other {# distractors}} can be harder for learners to follow. Consider using fewer.',
+    context:
+      'Warning shown when an associate or match question has more distractors (wrong options that match nothing) than recommended. {count} is the recommended maximum. It does not block saving the question.',
+  },
+  warningTooManyInlineChoiceOptions: {
+    message:
+      'This dropdown has more than {count, plural, one {# option} other {# options}}, which can be harder for learners to follow. Consider using fewer.',
+    context:
+      'Warning shown in the options panel of a dropdown in an inline choice question when the dropdown has more options than recommended. {count} is the recommended maximum. It does not block saving the question.',
   },
   errorEmptyChoiceContent: {
     message: 'Answer cannot be blank',
@@ -703,5 +743,74 @@ export const qtiEditorStrings = createTranslator('QTIEditorStrings', {
     message: 'Gap {number}',
     context:
       'Accessible name of a gap in a preview of a gap match question that hides the answers. {number} is its position in the passage',
+  },
+  changeQuestionTypeTitle: {
+    message: 'Change question type?',
+    context:
+      'Title of the dialog asking an author to confirm a change of question type that would remove or change some of the question',
+  },
+  changeQuestionTypeIntro: {
+    message: 'Switching to {type} will change this question:',
+    context:
+      "Opens the list of what changing the question's type would remove or change. {type} is the new question type, e.g. 'Numeric input'",
+  },
+  changeQuestionTypeAction: {
+    message: 'Change',
+    context: 'Button that confirms changing the question type',
+  },
+  cancelAction: {
+    message: 'Cancel',
+    context: 'Button that closes a dialog without doing anything',
+  },
+  answersRemovedLoss: {
+    message: 'All answers will be removed.',
+    context:
+      'Listed when changing the question type: the new type has no place for the answers the question has',
+  },
+  incorrectAnswersRemovedLoss: {
+    message: 'Answers not marked as correct will be removed.',
+    context:
+      'Listed when changing a choice question to a type whose answers are all correct, such as numeric input or text entry',
+  },
+  anyCorrectAnswerAcceptedLoss: {
+    message: 'Learners will only need to give one of the correct answers.',
+    context:
+      'Listed when changing a choice question with several correct answers to numeric input or text entry, where any one accepted answer is enough',
+  },
+  correctAnswersReducedLoss: {
+    message: 'Only the first correct answer will stay marked as correct.',
+    context:
+      'Listed when changing a question with several correct answers to single choice, which can only have one',
+  },
+  correctAnswersNotKeptLoss: {
+    message: 'Answers will no longer be marked as correct.',
+    context:
+      'Listed when changing a choice question to ordering, where an answer is not correct or incorrect by itself',
+  },
+  orderBecomesAnswerLoss: {
+    message: 'The current order will become the correct order.',
+    context: 'Listed when changing a question to ordering: the answers keep their current order',
+  },
+  orderNotKeptLoss: {
+    message: "The correct order won't be kept.",
+    context:
+      'Listed when changing an ordering question to a choice question, which has no correct order',
+  },
+  formattingRemovedLoss: {
+    message:
+      'Formatting, images and formulas in answers will be removed. Answers with only an image or formula will be removed entirely.',
+    context:
+      'Listed when changing the question type to one whose answers can only hold text, such as text entry',
+  },
+  passageAddedToQuestionLoss: {
+    message:
+      'The passage will be added to the question, with each blank shown as "{blank}". Its answers will be removed.',
+    context:
+      'Listed when changing an inline choice question to a type with no passage. {blank} is what each blank becomes, a row of underscores',
+  },
+  settingsRemovedLoss: {
+    message: 'Settings specific to this question type will be lost.',
+    context:
+      'Listed when changing the question type removes settings the author changed that the new type does not have, such as shuffling the answers or case-sensitive answers',
   },
 });

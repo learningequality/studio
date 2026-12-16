@@ -138,6 +138,7 @@
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { ValidationError } from '../../constants';
   import { useInlineChoiceInteraction } from '../../composables/useInlineChoiceInteraction';
+  import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
   import AnswerSettings from '../choice/components/AnswerSettings/index.vue';
@@ -233,10 +234,7 @@
       watch(
         () => props.mode,
         newMode => {
-          if (newMode === 'edit') {
-            // Open the question, the first thing in the card, so the card opens at its start.
-            openPrompt();
-          } else {
+          if (newMode !== 'edit') {
             isPromptOpen.value = false;
             isPassageOpen.value = false;
             passage.openDropdown(null);
@@ -337,12 +335,19 @@
         bodyXml: bodyXml.value,
         responseDeclarations: responseDeclarations.value,
       }));
-      watch(workingInteraction, newVal => emit('update:interaction', newVal), { immediate: true });
+      useInteractionUpdates(
+        workingInteraction,
+        () => props.mode,
+        newVal => emit('update:interaction', newVal),
+      );
 
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
 
       return {
+        // Public: opens the question for editing, which focuses it.
+        // eslint-disable-next-line vue/no-unused-properties
+        focus: openPrompt,
         EditorImageProcessor,
         state,
         errors,

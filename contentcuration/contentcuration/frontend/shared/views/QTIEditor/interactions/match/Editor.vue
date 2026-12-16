@@ -52,9 +52,19 @@
     </KeepAlive>
 
     <!-- Matching rows -->
-    <div class="editor-section">
+    <div
+      class="editor-section"
+      data-testid="rowsSection"
+    >
       <ValidationMessage v-if="tooFewRowsError">
         {{ errorTooFewRows$() }}
+      </ValidationMessage>
+      <ValidationMessage
+        v-if="tooManyRowsWarning"
+        key="too-many-rows-warning"
+        warning
+      >
+        {{ tooManyRowsWarning }}
       </ValidationMessage>
 
       <div class="section-headers">
@@ -257,7 +267,14 @@
     <div
       v-if="mode === 'edit'"
       class="editor-section"
+      data-testid="distractorsSection"
     >
+      <ValidationMessage
+        v-if="tooManyDistractorsWarning"
+        warning
+      >
+        {{ tooManyDistractorsWarning }}
+      </ValidationMessage>
       <div class="section-headers">
         <h4
           class="section-label"
@@ -298,12 +315,12 @@
 
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import groupBy from 'lodash/groupBy';
-  import isEqual from 'lodash/isEqual';
   import useKResponsiveWindow from 'kolibri-design-system/lib/composables/useKResponsiveWindow';
   import { themeTokens } from 'kolibri-design-system/lib/styles/theme';
   import { qtiEditorStrings } from '../../qtiEditorStrings';
-  import { ValidationError } from '../../constants';
+  import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { useMatchInteraction } from '../../composables/useMatchInteraction';
+  import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -371,6 +388,8 @@
         errorDuplicateMatchContent$,
         errorDuplicateDistractorContent$,
         errorEmptyChoiceContent$,
+        warningTooManyRows$,
+        warningTooManyDistractors$,
       } = qtiEditorStrings;
 
       const questionTypeRef = computed(() => props.questionType);
@@ -542,20 +561,16 @@
           if (newMode !== 'edit') {
             openTarget.value = null;
             releaseErrors();
-            return;
           }
-          // Open the question, the first thing in the card, so the card opens at its start.
-          openPrompt();
         },
         { immediate: true },
       );
 
-      // Rebuilding yields a fresh object on every state change, so compare by
-      // value — reopening an editor or retyping the same text is not a change.
-      watch(workingInteraction, (newVal, oldVal) => {
-        if (props.mode !== 'edit' || isEqual(newVal, oldVal)) return;
-        emit('update:interaction', newVal);
-      });
+      useInteractionUpdates(
+        workingInteraction,
+        () => props.mode,
+        newVal => emit('update:interaction', newVal),
+      );
 
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
@@ -569,6 +584,18 @@
       // A valid row needs an answer, so this is a message about the answers.
       const tooFewRowsError = computed(
         () => showsAnswers.value && getErrorsWith(ValidationError.TOO_FEW_ROWS).length > 0,
+      );
+
+      const tooManyRowsText = warningTooManyRows$({ count: RECOMMENDED_MAX_OPTIONS });
+      const tooManyRowsWarning = computed(() =>
+        props.mode === 'edit' && state.value.rows.length > RECOMMENDED_MAX_OPTIONS
+          ? tooManyRowsText
+          : null,
+      );
+
+      const tooManyDistractorsText = warningTooManyDistractors$({ count: RECOMMENDED_MAX_OPTIONS });
+      const tooManyDistractorsWarning = computed(() =>
+        state.value.distractors.length > RECOMMENDED_MAX_OPTIONS ? tooManyDistractorsText : null,
       );
 
       const rowMessages = {
@@ -676,6 +703,9 @@
       ]);
 
       return {
+        // Public: opens the question for editing, which focuses it.
+        // eslint-disable-next-line vue/no-unused-properties
+        focus: openPrompt,
         EditorImageProcessor,
         OpenTarget,
         windowIsSmall,
@@ -707,6 +737,8 @@
         onRemoveRow,
         promptHasError,
         tooFewRowsError,
+        tooManyRowsWarning,
+        tooManyDistractorsWarning,
         rowErrorMessages,
         matchErrorMessages,
         distractorErrorMessages,
@@ -970,12 +1002,10 @@
     padding: 8px;
   }
 
-  // Like the prompt card, the answer box sits on the tinted row.
   .row-answers {
     grid-area: answers;
     align-self: stretch;
     min-width: 0;
-    background-color: v-bind('$themeTokens.surface');
   }
 
   .row-actions {

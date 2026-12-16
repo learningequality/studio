@@ -6,6 +6,8 @@ import { gapMatchInteractionDescriptor as descriptor } from '../Descriptor';
 import { getGaps } from '../parse';
 import { QuestionType, ValidationError } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { updates } from '../../../utils/testingFixtures';
+import { renderFocused } from '../../__tests__/renderFocused';
 import { gap } from './renderPassage';
 import { stubProseMirrorLayout } from 'shared/utils/testing';
 
@@ -77,6 +79,31 @@ describe('GapMatchEditor', () => {
     expect(section(tr.distractorsLabel$())).toHaveTextContent(tr.distractorsDescription$());
   });
 
+  it('opens on the question, focused, with the passage closed, when its card opens', async () => {
+    renderFocused(GapMatchEditor, {
+      props: { interaction: interactionOf(), questionType: QuestionType.GAP_MATCH, mode: 'edit' },
+      routes: new VueRouter(),
+    });
+    const editPassage = await screen.findByRole('button', { name: tr.editPassageLabel$() });
+    await waitFor(() =>
+      expect(screen.getByText('Fill in the seasons').closest('.ProseMirror')).toHaveFocus(),
+    );
+    expect(screen.queryByRole('button', { name: tr.insertGap$() })).not.toBeInTheDocument();
+    expect(editPassage).toBeInTheDocument();
+  });
+
+  it('leaves the question closed, and focus where it was, when it only mounts', async () => {
+    render(GapMatchEditor, {
+      props: { interaction: interactionOf(), questionType: QuestionType.GAP_MATCH, mode: 'edit' },
+      routes: new VueRouter(),
+    });
+    await screen.findByRole('button', { name: tr.editPassageLabel$() });
+    expect(
+      await screen.findByRole('button', { name: tr.editQuestionLabel$() }),
+    ).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
   it('shows each gap, named by its answer and position', async () => {
     await renderEditor();
 
@@ -146,8 +173,14 @@ describe('GapMatchEditor', () => {
   });
 
   it('restores the question, every answer and the distractors when a saved item reopens', async () => {
-    const { emitted, unmount } = await renderEditor();
-    const [interaction] = emitted()['update:interaction'].at(-1);
+    const { user, emitted, unmount } = await renderEditor({
+      interaction: interactionOf({
+        distractors: [...DISTRACTORS, { id: 'choice_x', content: 'x' }],
+      }),
+    });
+    await user.click(screen.getByRole('button', { name: tr.deleteDistractorBtn$({ number: 2 }) }));
+    await waitFor(() => expect(updates(emitted)).toHaveLength(1));
+    const [interaction] = updates(emitted).at(-1);
     unmount();
 
     await renderEditor({ interaction });
@@ -164,8 +197,41 @@ describe('GapMatchEditor', () => {
     expect(section(tr.questionOptionalLabel$())).toHaveTextContent('Fill in the seasons');
   });
 
+  describe('emits', () => {
+    it('does not emit update:interaction on opening the passage editor', async () => {
+      const { emitted } = await renderEditor();
+      await waitFor(() => expect(screen.getAllByRole('group', GAP)).toHaveLength(2));
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('does not emit update:interaction when the mode changes', async () => {
+      const { emitted, updateProps } = await renderEditor({ mode: 'view' });
+      await updateProps({ mode: 'edit' });
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('does not emit update:interaction when the question is left without content', async () => {
+      const { user, emitted } = await renderEditor({ interaction: interactionOf({ prompt: '' }) });
+      await user.click(screen.getByRole('button', { name: tr.editQuestionLabel$() }));
+      const question = await within(section(tr.questionOptionalLabel$())).findByRole('textbox', {
+        name: /text editor/,
+      });
+      question.querySelector('.ProseMirror').editor.chain().focus().insertContent(' ').run();
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('emits update:interaction for an edit made as the card closes', async () => {
+      const { emitted, updateProps } = await renderEditor();
+      screen.getByRole('button', { name: tr.deleteDistractorBtn$({ number: 1 }) }).click();
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
+    });
+  });
+
   describe('validation', () => {
-    const distractorItems = () => within(section(tr.distractorsLabel$())).getAllByRole('listitem');
+    const distractorChip = number =>
+      screen.getByRole('button', { name: tr.editDistractorLabel$({ number }) });
 
     it('shows a gap with no answer and marks the question incomplete', async () => {
       const { emitted } = await renderEditor({
@@ -196,7 +262,7 @@ describe('GapMatchEditor', () => {
       expect(lastErrors(emitted())).toEqual([{ code: ValidationError.NO_CORRECT_ANSWER }]);
     });
 
-    it('shows a blank distractor under it', async () => {
+    it('describes a blank distractor’s chip by its message', async () => {
       const { emitted } = await renderEditor({
         interaction: interactionOf({
           distractors: [
@@ -206,16 +272,15 @@ describe('GapMatchEditor', () => {
         }),
       });
 
-      const [valid, blank] = distractorItems();
-      expect(blank).toHaveTextContent(tr.errorEmptyChoiceContent$());
-      expect(valid).not.toHaveTextContent(tr.errorEmptyChoiceContent$());
+      expect(distractorChip(2)).toHaveAccessibleDescription(tr.errorEmptyChoiceContent$());
+      expect(distractorChip(1)).not.toHaveAccessibleDescription();
       expect(lastErrors(emitted())).toContainEqual({
         code: ValidationError.EMPTY_CHOICE_CONTENT,
         id: 'choice_x',
       });
     });
 
-    it('shows a distractor that repeats an answer under it', async () => {
+    it('describes the chip of a distractor that repeats an answer by its message', async () => {
       const { emitted } = await renderEditor({
         interaction: interactionOf({
           distractors: [
@@ -225,9 +290,8 @@ describe('GapMatchEditor', () => {
         }),
       });
 
-      const [valid, repeated] = distractorItems();
-      expect(repeated).toHaveTextContent(tr.errorDuplicateDistractorContent$());
-      expect(valid).not.toHaveTextContent(tr.errorDuplicateDistractorContent$());
+      expect(distractorChip(2)).toHaveAccessibleDescription(tr.errorDuplicateDistractorContent$());
+      expect(distractorChip(1)).not.toHaveAccessibleDescription();
       expect(lastErrors(emitted())).toContainEqual(
         expect.objectContaining({ code: ValidationError.DUPLICATE_DISTRACTOR_CONTENT }),
       );

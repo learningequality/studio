@@ -133,11 +133,7 @@
     <div class="mb-1 mt-3">
       <label>{{ $tr('targetRegionsLabel') }}</label>
     </div>
-    <CountryField
-      v-model="location"
-      :box="false"
-      :menu-props="{ zIndex: 1, offsetY: true }"
-    />
+    <CountryField v-model="location" />
     <KTextbox
       v-model="import_count"
       :invalid="errors.import_count"
@@ -396,7 +392,7 @@
       channelName(channel) {
         return `${channel.name} (${channel.id})`;
       },
-      // eslint-disable-next-line kolibri/vue-no-unused-methods, vue/no-unused-properties
+      // eslint-disable-next-line vue/no-unused-properties
       onValidationFailed() {
         // Scroll to error banner
         if (this.$refs.form.scrollIntoView) {
@@ -405,7 +401,7 @@
         this.sendPoliteMessage(this.errorText());
       },
 
-      // eslint-disable-next-line kolibri/vue-no-unused-methods, vue/no-unused-properties
+      // eslint-disable-next-line vue/no-unused-properties
       onSubmit(formData) {
         // Convert list-based fields to comma-separated string
         // Can use commas as storage email needs to be in English

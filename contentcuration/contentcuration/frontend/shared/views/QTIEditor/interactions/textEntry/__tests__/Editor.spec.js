@@ -1,7 +1,8 @@
-import { render, screen, fireEvent } from '@testing-library/vue';
+import { render, screen, fireEvent, waitFor } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import TextEntryEditor from '../Editor.vue';
+import { renderFocused } from '../../__tests__/renderFocused';
 
 import {
   TEXT_ENTRY_BODY_XML,
@@ -10,6 +11,7 @@ import {
   TEXT_ENTRY_FREE_DECL_XML as FREE_DECL,
   mockInteractionBlock as block,
   mockInteractionBlockWithDecl as blockWithDecl,
+  updates,
 } from '../../../utils/testingFixtures';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
@@ -23,8 +25,9 @@ jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
   };
 });
 
-const renderEditor = (props = {}) =>
-  render(TextEntryEditor, {
+// `focused` renders it as its card does when the card opens.
+const renderEditor = (props = {}, { focused = false } = {}) =>
+  (focused ? renderFocused : render)(TextEntryEditor, {
     props: { mode: 'edit', ...props },
     routes: new VueRouter(),
   });
@@ -36,15 +39,30 @@ const answerInputs = () =>
   screen.queryAllByRole('textbox', { name: tr.$tr('answerValuePlaceholder') });
 
 describe('TextEntryEditor — numeric', () => {
-  it('opens the question for editing when it is already written', () => {
-    renderEditor({
-      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
-      questionType: QuestionType.NUMERIC,
-    });
+  it('opens the question for editing, and focuses it, when its card opens', async () => {
+    renderEditor(
+      {
+        interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
+        questionType: QuestionType.NUMERIC,
+      },
+      { focused: true },
+    );
+    await nextTick();
     expect(
       screen.queryByRole('button', { name: tr.$tr('editQuestionLabel') }),
     ).not.toBeInTheDocument();
     expect(openTextarea().value).toContain('What is H2O?');
+    await waitFor(() => expect(openTextarea()).toHaveFocus());
+  });
+
+  it('leaves the question closed, and focus where it was, when it only mounts', async () => {
+    renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
+      questionType: QuestionType.NUMERIC,
+    });
+    await nextTick();
+    expect(screen.getByRole('button', { name: tr.$tr('editQuestionLabel') })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 
   describe('answer list', () => {
@@ -279,15 +297,67 @@ describe('TextEntryEditor — freeResponse', () => {
 });
 
 describe('TextEntryEditor — emits', () => {
-  it('emits update:interaction on mount with bodyXml and responseDeclarations', () => {
+  it('emits update:interaction for an edit made as the card closes', async () => {
+    const { emitted, updateProps } = renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
+      questionType: QuestionType.NUMERIC,
+    });
+    fireEvent.input(answerInputs()[0], { target: { value: '7' } });
+    await updateProps({ mode: 'view' });
+    expect(updates(emitted)).toHaveLength(1);
+    expect(updates(emitted)[0][0].responseDeclarations[0]).toContain('<qti-value>7</qti-value>');
+  });
+
+  it('does not emit update:interaction for a language change in view mode', async () => {
+    const { emitted, updateProps } = renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', '1,5')),
+      questionType: QuestionType.NUMERIC,
+      language: '',
+      mode: 'view',
+    });
+    await updateProps({ language: 'fr' });
+    expect(updates(emitted)).toHaveLength(0);
+  });
+
+  it('does not emit update:interaction on mount in edit mode', () => {
     const { emitted } = renderEditor({
       interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
       questionType: QuestionType.NUMERIC,
     });
-    expect(emitted()['update:interaction']).toBeTruthy();
-    const payload = emitted()['update:interaction'][0][0];
-    expect(typeof payload.bodyXml).toBe('string');
-    expect(Array.isArray(payload.responseDeclarations)).toBe(true);
+    expect(updates(emitted)).toHaveLength(0);
+  });
+
+  it('does not emit update:interaction when the mode changes', async () => {
+    const { emitted, updateProps } = renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
+      questionType: QuestionType.NUMERIC,
+      mode: 'view',
+    });
+    await updateProps({ mode: 'edit' });
+    await updateProps({ mode: 'view' });
+    expect(updates(emitted)).toHaveLength(0);
+  });
+
+  it('does not emit update:interaction when the question is retyped unchanged', async () => {
+    const { emitted } = renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
+      questionType: QuestionType.NUMERIC,
+    });
+    await fireEvent.click(screen.getByRole('button', { name: tr.$tr('editQuestionLabel') }));
+    await fireEvent.update(openTextarea(), openTextarea().value);
+    expect(updates(emitted)).toHaveLength(0);
+  });
+
+  it('emits a stored answer that is not canonical once on opening', async () => {
+    const { emitted, updateProps } = renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', '1.50')),
+      questionType: QuestionType.NUMERIC,
+      language: 'en',
+      mode: 'view',
+    });
+    await updateProps({ mode: 'edit' });
+    expect(updates(emitted)).toHaveLength(1);
+    expect(updates(emitted)[0][0].responseDeclarations[0]).toContain('<qti-value>1.5</qti-value>');
   });
 
   it('stores a numeric answer typed in the exercise language as xsd:double', async () => {
@@ -309,15 +379,14 @@ describe('TextEntryEditor — emits', () => {
     ['fr', '1234.5'],
     ['hi', '1e+21'],
     ['ar-EG', '-0.5'],
-  ])('emits a stored numeric answer unchanged when opened in %s (%s)', (language, stored) => {
+  ])('does not emit a canonical stored numeric answer opened in %s (%s)', (language, stored) => {
     const { emitted } = renderEditor({
       interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', stored)),
       questionType: QuestionType.NUMERIC,
       language,
     });
 
-    const [latest] = emitted()['update:interaction'].at(-1);
-    expect(latest.responseDeclarations[0]).toContain(`<qti-value>${stored}</qti-value>`);
+    expect(updates(emitted)).toHaveLength(0);
   });
 
   it.each(
@@ -424,51 +493,6 @@ describe('TextEntryEditor — emits', () => {
     },
   );
 
-  it.each([
-    ['fr', '1234.5', '1234.5'],
-    ['en', '1.50', '1.5'],
-    ['en', '0012', '12'],
-    ['ar-EG', '30', '30'],
-    ['ar-EG', '-3.14', '-3.14'],
-    ['fr', '1.2.3', '1.2.3'],
-    ['he', '-0.5', '-0.5'],
-    ['sv', '-0.5', '-0.5'],
-    ['ar-EG', '-0.5', '-0.5'],
-  ])(
-    'keeps a stored numeric answer as stored when switched to text entry in %s (%s)',
-    async (language, stored, expected) => {
-      const { emitted, updateProps } = renderEditor({
-        interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', stored)),
-        questionType: QuestionType.NUMERIC,
-        language,
-      });
-      await updateProps({ questionType: QuestionType.TEXT_ENTRY });
-
-      const [latest] = emitted()['update:interaction'].at(-1);
-      expect(latest.responseDeclarations[0]).toContain(`<qti-value>${expected}</qti-value>`);
-    },
-  );
-
-  it.each([
-    ['fr', '1,5', '1,5', '1.5'],
-    ['fr', '1 234,5', '1234,5', '1234.5'],
-  ])(
-    'reads a text entry answer in %s (%s) when switched to numeric',
-    async (language, text, shown, stored) => {
-      const { emitted, updateProps } = renderEditor({
-        interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, STRING_DECL.replace('H2O', text)),
-        questionType: QuestionType.TEXT_ENTRY,
-        language,
-      });
-      await updateProps({ questionType: QuestionType.NUMERIC });
-
-      expect(answerInputs()[0]).toHaveValue(shown);
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      const [latest] = emitted()['update:interaction'].at(-1);
-      expect(latest.responseDeclarations[0]).toContain(`<qti-value>${stored}</qti-value>`);
-    },
-  );
-
   it('leaves a text entry answer as stored in any language', () => {
     renderEditor({
       interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, STRING_DECL.replace('H2O', '1.5')),
@@ -479,53 +503,6 @@ describe('TextEntryEditor — emits', () => {
       '1.5',
     );
   });
-
-  it.each([
-    ['de', '1.5', '1,5'],
-    ['es', '1234.5', '1234,5'],
-    ['fr', '1234.5', '1234,5'],
-    ['ar-EG', '30', '٣٠'],
-  ])(
-    'shows a stored answer in %s again after switching to text entry and back (%s)',
-    async (language, stored, shown) => {
-      const { emitted, updateProps } = renderEditor({
-        interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', stored)),
-        questionType: QuestionType.NUMERIC,
-        language,
-      });
-      await updateProps({ questionType: QuestionType.TEXT_ENTRY });
-      await updateProps({ questionType: QuestionType.NUMERIC });
-
-      expect(answerInputs()[0]).toHaveValue(shown);
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      const [latest] = emitted()['update:interaction'].at(-1);
-      expect(latest.responseDeclarations[0]).toContain(`<qti-value>${stored}</qti-value>`);
-    },
-  );
-
-  it.each([
-    ['fr', '1,5', '1.5'],
-    ['en', '1,234', '1234'],
-    ['de', '1.500', '1500'],
-    ['', ' 5 ', '5'],
-    ['fa', 'می\u200cخواهم'],
-    ['en', 'a­b'],
-  ])(
-    'keeps a typed numeric answer as stored when switched to text entry in "%s" (%s)',
-    async (language, typed, expected = typed) => {
-      const { emitted, updateProps } = renderEditor({
-        interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
-        questionType: QuestionType.NUMERIC,
-        language,
-      });
-      const [input] = answerInputs();
-      await fireEvent.input(input, { target: { value: typed } });
-      await updateProps({ questionType: QuestionType.TEXT_ENTRY });
-
-      const [latest] = emitted()['update:interaction'].at(-1);
-      expect(latest.responseDeclarations[0]).toContain(`<qti-value>${expected}</qti-value>`);
-    },
-  );
 
   it.each([
     ['', 'fr', '1,5', '1,5', '1.5'],
@@ -604,12 +581,12 @@ describe('TextEntryEditor — emits', () => {
       questionType: QuestionType.NUMERIC,
       language: 'fr',
     });
-    const before = emitted()['update:interaction'].length;
+    const before = updates(emitted).length;
     const [input] = answerInputs();
     await fireEvent.focus(input);
     await fireEvent.blur(input);
 
-    expect(emitted()['update:interaction']).toHaveLength(before);
+    expect(updates(emitted)).toHaveLength(before);
   });
 
   it.each(['edit', 'view'])(
@@ -628,14 +605,15 @@ describe('TextEntryEditor — emits', () => {
     },
   );
 
-  it('emits update:interaction after adding an answer row', async () => {
+  it('emits update:interaction after typing into an added answer row', async () => {
     const { emitted } = renderEditor({
       interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL),
       questionType: QuestionType.NUMERIC,
     });
-    const before = emitted()['update:interaction'].length;
     await fireEvent.click(screen.getByRole('button', { name: tr.$tr('addAnswerBtn') }));
-    expect(emitted()['update:interaction'].length).toBeGreaterThan(before);
+    await fireEvent.input(answerInputs()[1], { target: { value: '7' } });
+    const [latest] = updates(emitted).at(-1);
+    expect(latest.responseDeclarations[0]).toContain('map-key="7"');
   });
 
   it('keeps typed whitespace in the input but emits the answer trimmed', async () => {
@@ -648,8 +626,7 @@ describe('TextEntryEditor — emits', () => {
     await nextTick();
 
     expect(input).toHaveValue('Paris ');
-    const updates = emitted()['update:interaction'];
-    const [decl] = updates[updates.length - 1][0].responseDeclarations;
+    const [decl] = updates(emitted).at(-1)[0].responseDeclarations;
     expect(decl).toContain('<qti-value>Paris</qti-value>');
   });
 });

@@ -85,13 +85,13 @@ def rewrite_schema_locations():
         path.write_text(text)
 
 
-def run_pre_commit():
+def run_prek():
     # Applies the repo's trailing-whitespace/end-of-file-fixer hooks (the only
     # hooks whose `files:` patterns match .xsd) so the vendored tree matches
     # the same convention already applied to the committed copies. Exit code
     # 1 just means files were modified; that's expected, not a failure.
     subprocess.run(
-        ["pre-commit", "run", "--files"]
+        ["prek", "run", "--files"]
         + [str(path) for path in sorted(XSD_DIR.glob("*.xsd"))],
         check=False,
     )
@@ -113,7 +113,7 @@ def verify_compiles_offline():
 def main():
     download()
     rewrite_schema_locations()
-    run_pre_commit()
+    run_prek()
     verify_compiles_offline()
     print("Vendored schema refreshed in %s" % XSD_DIR)  # noqa: T201
 

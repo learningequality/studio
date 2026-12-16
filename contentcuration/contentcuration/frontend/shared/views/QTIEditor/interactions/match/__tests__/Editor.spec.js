@@ -1,20 +1,32 @@
-import { fireEvent, render, screen, within } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
+import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
 import { themePalette, themeTokens } from 'kolibri-design-system/lib/styles/theme';
 import MatchEditor from '../Editor.vue';
+import { renderFocused } from '../../__tests__/renderFocused';
 
 import {
   MATCH_XML,
   MATCH_DECL_XML,
   mockInteractionBlock as block,
   mockInteractionBlockWithDecl as blockWithDecl,
+  updates,
 } from '../../../utils/testingFixtures';
 import { QuestionType, ValidationError } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
+
+jest.mock('kolibri-design-system/lib/composables/useKLiveRegion');
+
+let sendPoliteMessage;
+
+beforeEach(() => {
+  sendPoliteMessage = jest.fn();
+  useKLiveRegion.mockReturnValue({ sendPoliteMessage });
+});
 
 let mockWindowIsLarge = true;
 let mockWindowIsSmall = false;
@@ -143,9 +155,16 @@ const rowAnswers = number =>
   screen.getByRole('list', { name: tr.$tr('rowAnswersLabel', { number }) });
 const answerItems = number => within(rowAnswers(number)).queryAllByRole('listitem');
 const distractorList = () => screen.getByRole('list', { name: tr.$tr('distractorsLabel') });
+const chipMessages = element =>
+  [
+    'errorEmptyChoiceContent',
+    'errorDuplicateMatchContent',
+    'errorDuplicateDistractorContent',
+  ].flatMap(key => within(element).queryAllByText(tr.$tr(key)));
 
-const renderEditor = (props = {}) =>
-  render(MatchEditor, {
+// `focused` renders it as its card does when the card opens.
+const renderEditor = (props = {}, { focused = false } = {}) =>
+  (focused ? renderFocused : render)(MatchEditor, {
     props: {
       mode: 'edit',
       questionType: QuestionType.MATCH,
@@ -162,7 +181,6 @@ const writeAnswer = async (user, rowNumber, text) => {
   await user.click(button(tr.$tr('editQuestionLabel')));
 };
 
-const updates = emitted => emitted()['update:interaction'] || [];
 const latestBodyXml = emitted => updates(emitted).at(-1)[0].bodyXml;
 const latestErrorCodes = emitted =>
   emitted()
@@ -194,10 +212,19 @@ describe('MatchEditor', () => {
       expect(screen.queryByText(tr.$tr('pairNumberLabel', { number: 1 }))).not.toBeInTheDocument();
     });
 
-    it('opens the question prompt for editing when it is already written', () => {
-      renderEditor();
+    it('opens the question prompt for editing, and focuses it, when its card opens', async () => {
+      renderEditor({}, { focused: true });
+      await nextTick();
       expect(queryButton(tr.$tr('editQuestionLabel'))).not.toBeInTheDocument();
       expect(button(editRow(1))).toBeInTheDocument();
+      await waitFor(() => expect(openTextarea()).toHaveFocus());
+    });
+
+    it('leaves the question prompt closed, and focus where it was, when it only mounts', async () => {
+      renderEditor();
+      await nextTick();
+      expect(button(tr.$tr('editQuestionLabel'))).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
     });
 
     it('shows a placeholder in a blank row prompt until it opens', async () => {
@@ -209,8 +236,9 @@ describe('MatchEditor', () => {
       expect(within(rows()[0]).queryByText(placeholder)).not.toBeInTheDocument();
     });
 
-    it('opens the question prompt for editing when it is blank', () => {
-      renderEditor({ interaction: block('') });
+    it('opens the question prompt for editing when its card opens and it is blank', async () => {
+      renderEditor({ interaction: block('') }, { focused: true });
+      await nextTick();
       expect(queryButton(tr.$tr('editQuestionLabel'))).not.toBeInTheDocument();
       expect(button(editRow(1))).toBeInTheDocument();
     });
@@ -235,8 +263,8 @@ describe('MatchEditor', () => {
 
     it('writes the typed question prompt into the emitted XML', async () => {
       const user = userEvent.setup();
-      // The question prompt opens on mount.
       const { emitted } = renderEditor();
+      await user.click(button(tr.$tr('editQuestionLabel')));
       await user.type(openTextarea(), 'Which class?');
       expect(latestBodyXml(emitted)).toContain('Which class?');
     });
@@ -657,8 +685,9 @@ describe('MatchEditor', () => {
 
   describe('validation', () => {
     it('shows no errors for a question that is already complete', () => {
-      renderEditor();
+      const { container } = renderEditor();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(chipMessages(container)).toHaveLength(0);
     });
 
     it('reports the prompt and too-few-rows errors as soon as the state changes', async () => {
@@ -709,27 +738,31 @@ describe('MatchEditor', () => {
 
     it('flags each answer a row repeats', async () => {
       const user = userEvent.setup();
-      renderEditor();
+      const { container } = renderEditor();
       await writeAnswer(user, 1, 'Mammal');
-      expect(within(rowAnswers(1)).getAllByText(tr.$tr('errorDuplicateMatchContent'))).toHaveLength(
-        2,
-      );
+      expect(within(container).getAllByText(tr.$tr('errorDuplicateMatchContent'))).toHaveLength(1);
+      for (const position of [1, 2]) {
+        expect(button(editMatch(1, position))).toHaveAccessibleDescription(
+          tr.$tr('errorDuplicateMatchContent'),
+        );
+      }
     });
 
     it('holds a new repeat unflagged until the pointer comes up', async () => {
       const user = userEvent.setup();
-      renderEditor();
+      const { container } = renderEditor();
       await writeAnswer(user, 1, 'Canine');
       await user.click(button(editMatch(1, 2)));
       await fireEvent.pointerDown(document.body);
       await user.clear(openTextarea());
       await user.type(openTextarea(), 'Mammal', { skipClick: true });
       await nextTick();
-      expect(within(rowAnswers(1)).queryByRole('alert')).not.toBeInTheDocument();
+      expect(chipMessages(rows()[0])).toHaveLength(0);
 
       await fireEvent.pointerUp(document.body);
-      expect(within(rowAnswers(1)).getAllByText(tr.$tr('errorDuplicateMatchContent'))).toHaveLength(
-        2,
+      expect(within(container).getAllByText(tr.$tr('errorDuplicateMatchContent'))).toHaveLength(1);
+      expect(button(editMatch(1, 1))).toHaveAccessibleDescription(
+        tr.$tr('errorDuplicateMatchContent'),
       );
     });
 
@@ -804,9 +837,9 @@ describe('MatchEditor', () => {
 
     it('flags an answer parsed with no content', () => {
       renderEditor({ interaction: blockWithDecl(BLANK_ANSWER_XML, ONE_ROW_DECL_XML) });
-      expect(
-        within(rowAnswers(1)).getByText(tr.$tr('errorEmptyChoiceContent')),
-      ).toBeInTheDocument();
+      expect(button(editMatch(1, 1))).toHaveAccessibleDescription(
+        tr.$tr('errorEmptyChoiceContent'),
+      );
     });
 
     it('flags a distractor repeating an answer on both the distractor and the answer', async () => {
@@ -816,21 +849,150 @@ describe('MatchEditor', () => {
       await user.type(openTextarea(), 'Mammal');
       await user.click(button(editRow(1)));
       await nextTick();
-      expect(
-        within(distractorList()).getByText(tr.$tr('errorDuplicateDistractorContent')),
-      ).toBeInTheDocument();
-      expect(
-        within(rowAnswers(1)).getByText(tr.$tr('errorDuplicateDistractorContent')),
-      ).toBeInTheDocument();
-      expect(within(rowAnswers(2)).queryByRole('alert')).not.toBeInTheDocument();
+      for (const chip of [tr.$tr('editDistractorLabel', { number: 2 }), editMatch(1, 1)]) {
+        expect(button(chip)).toHaveAccessibleDescription(tr.$tr('errorDuplicateDistractorContent'));
+      }
+      expect(chipMessages(rows()[1])).toHaveLength(0);
     });
 
     it('accepts the same answer in two rows', async () => {
       const user = userEvent.setup();
-      renderEditor();
+      const { container } = renderEditor();
       await writeAnswer(user, 2, 'Mammal');
       expect(within(rowAnswers(2)).getByText('Mammal')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(chipMessages(container)).toHaveLength(0);
+    });
+  });
+
+  describe('too many rows and distractors warnings', () => {
+    const rowsWarning = () => tr.$tr('warningTooManyRows', { count: 5 });
+    const distractorsWarning = () => tr.$tr('warningTooManyDistractors', { count: 5 });
+    const range = count => Array.from({ length: count }, (_, i) => i);
+    const choice = (id, content) =>
+      `<qti-simple-associable-choice identifier="${id}" match-max="1">${content}</qti-simple-associable-choice>`;
+    const countedXml = (
+      rowCount,
+      distractors,
+    ) => `<qti-match-interaction response-identifier="RESPONSE">
+      <qti-prompt><p>Match each animal to its class.</p></qti-prompt>
+      <qti-simple-match-set>
+        ${range(rowCount)
+          .map(i => choice(`row${i}`, `Row ${i}`))
+          .join('')}
+      </qti-simple-match-set>
+      <qti-simple-match-set>
+        ${range(rowCount)
+          .map(i => choice(`answer${i}`, `Answer ${i}`))
+          .join('')}
+        ${range(distractors)
+          .map(i => choice(`extra${i}`, `Extra ${i}`))
+          .join('')}
+      </qti-simple-match-set>
+    </qti-match-interaction>`;
+    const countedDecl =
+      rowCount => `<qti-response-declaration identifier="RESPONSE" cardinality="multiple" base-type="directedPair">
+      <qti-correct-response>
+        ${range(rowCount)
+          .map(i => `<qti-value>row${i} answer${i}</qti-value>`)
+          .join('')}
+      </qti-correct-response>
+    </qti-response-declaration>`;
+    const renderCounted = (rowCount, distractors, props = {}) =>
+      renderEditor({
+        interaction: blockWithDecl(countedXml(rowCount, distractors), countedDecl(rowCount)),
+        ...props,
+      });
+
+    it('does not warn at 5 rows and 5 distractors', () => {
+      renderCounted(5, 5);
+      expect(screen.queryByText(rowsWarning())).not.toBeInTheDocument();
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+      expect(sendPoliteMessage).not.toHaveBeenCalled();
+    });
+
+    it('warns only about rows at 6 rows, without reporting an error', () => {
+      const { emitted } = renderCounted(6, 5);
+      expect(
+        within(screen.getByTestId('rowsSection')).getByText(rowsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(rowsWarning());
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+      expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+    });
+
+    it('warns only about distractors at 6 distractors, without reporting an error', () => {
+      const { emitted } = renderCounted(5, 6);
+      expect(
+        within(screen.getByTestId('distractorsSection')).getByText(distractorsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(distractorsWarning());
+      expect(screen.queryByText(rowsWarning())).not.toBeInTheDocument();
+      expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+    });
+
+    it('warns and announces both at 6 rows and 6 distractors', () => {
+      renderCounted(6, 6);
+      expect(
+        within(screen.getByTestId('rowsSection')).getByText(rowsWarning()),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId('distractorsSection')).getByText(distractorsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(rowsWarning());
+      expect(sendPoliteMessage).toHaveBeenCalledWith(distractorsWarning());
+    });
+
+    it('warns and announces as soon as a blank 6th row is added', async () => {
+      const user = userEvent.setup();
+      renderCounted(5, 0);
+      await user.click(button(tr.$tr('addRowBtn')));
+      expect(
+        within(screen.getByTestId('rowsSection')).getByText(rowsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(rowsWarning());
+    });
+
+    it('warns and announces once a 6th distractor is saved', async () => {
+      const user = userEvent.setup();
+      renderCounted(1, 5);
+      await user.click(button(tr.$tr('addDistractorBtn')));
+      await user.type(openTextarea(), 'Fish');
+      await user.click(button(tr.$tr('saveChipBtn')));
+      expect(
+        within(screen.getByTestId('distractorsSection')).getByText(distractorsWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(distractorsWarning());
+    });
+
+    it('stops warning once a row is deleted, leaving 5', async () => {
+      const user = userEvent.setup();
+      renderCounted(6, 0);
+      await user.click(button(deleteRow(6)));
+      expect(screen.queryByText(rowsWarning())).not.toBeInTheDocument();
+    });
+
+    it('stops warning once a distractor is deleted, leaving 5', async () => {
+      const user = userEvent.setup();
+      renderCounted(1, 6);
+      await user.click(button(tr.$tr('deleteDistractorBtn', { number: 6 })));
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+    });
+
+    it('still adds a 7th row, without announcing the warning again', async () => {
+      const user = userEvent.setup();
+      renderCounted(6, 0);
+      await user.click(button(tr.$tr('addRowBtn')));
+      expect(rows()).toHaveLength(7);
+      expect(openTextarea()).toHaveFocus();
+      expect(sendPoliteMessage.mock.calls.filter(([m]) => m === rowsWarning())).toHaveLength(1);
+    });
+
+    it('does not warn in view mode', () => {
+      renderCounted(6, 6, { mode: 'view', showAnswers: true });
+      expect(screen.queryByText(rowsWarning())).not.toBeInTheDocument();
+      expect(screen.queryByText(distractorsWarning())).not.toBeInTheDocument();
+      expect(sendPoliteMessage).not.toHaveBeenCalled();
     });
   });
 
@@ -954,6 +1116,13 @@ describe('MatchEditor', () => {
     it('does not emit update:interaction on mount in edit mode', () => {
       const { emitted } = renderEditor();
       expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('emits update:interaction for an edit made as the card closes', async () => {
+      const { emitted, updateProps } = renderEditor();
+      fireEvent.click(button(tr.$tr('addRowBtn')));
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
     });
 
     it('does not emit update:interaction when moving between editors changes nothing', async () => {

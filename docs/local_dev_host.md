@@ -91,6 +91,11 @@ Now you may install Studio's Python dependencies:
 uv pip sync requirements.txt requirements-dev.txt
 ```
 
+Install [prek](https://github.com/j178/prek)'s git hook so Studio's linters run on every commit:
+```bash
+prek install
+```
+
 To deactivate the virtual environment, when you're finished developing on Studio for the time being:
 ```bash
 deactivate

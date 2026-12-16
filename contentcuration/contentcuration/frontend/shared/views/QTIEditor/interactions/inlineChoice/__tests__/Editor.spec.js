@@ -7,6 +7,8 @@ import { inlineChoiceInteractionDescriptor as descriptor } from '../Descriptor';
 import { getDropdowns } from '../parse';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { updates } from '../../../utils/testingFixtures';
+import { renderFocused } from '../../__tests__/renderFocused';
 import { CHIP, chip } from './renderPassage';
 import { dragSortStrings as dragTr } from 'shared/views/dragSort/dragSortStrings';
 import { getTipTapEditorStrings } from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditorStrings';
@@ -97,7 +99,7 @@ const section = name => screen.getByRole('heading', { name }).parentElement;
 
 /** The dropdowns of the last interaction the editor emitted, as saved and read back. */
 function savedDropdowns(emitted) {
-  const [interaction] = emitted['update:interaction'].at(-1);
+  const [interaction] = updates(emitted).at(-1);
   const state = descriptor.parse(interaction.bodyXml, interaction.responseDeclarations);
   return getDropdowns(state.passage);
 }
@@ -142,8 +144,8 @@ describe('InlineChoiceEditor', () => {
     expect(passage).toHaveAccessibleDescription(tr.passageEditorDescription$());
   });
 
-  it('opens on the question, focused, with the passage closed', async () => {
-    render(InlineChoiceEditor, {
+  it('opens on the question, focused, with the passage closed, when its card opens', async () => {
+    renderFocused(InlineChoiceEditor, {
       props: {
         interaction: interactionOf(),
         questionType: QuestionType.INLINE_CHOICE,
@@ -161,6 +163,23 @@ describe('InlineChoiceEditor', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('button', CHIP)).not.toBeInTheDocument();
     expect(editPassage).toBeInTheDocument();
+  });
+
+  it('leaves the question closed, and focus where it was, when it only mounts', async () => {
+    render(InlineChoiceEditor, {
+      props: {
+        interaction: interactionOf(),
+        questionType: QuestionType.INLINE_CHOICE,
+        mode: 'edit',
+        teleportTargetId: 'settings-target',
+      },
+      routes: new VueRouter(),
+    });
+    await screen.findByRole('button', { name: tr.editPassageLabel$() });
+    expect(
+      await screen.findByRole('button', { name: tr.editQuestionLabel$() }),
+    ).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 
   it('shows no options panel until a chip is opened', async () => {
@@ -216,7 +235,7 @@ describe('InlineChoiceEditor', () => {
 
       expect(input).toHaveValue('spins');
       expect(chips()[1]).toHaveTextContent('spins');
-      expect(savedDropdowns(emitted())[1].options).toEqual([
+      expect(savedDropdowns(emitted)[1].options).toEqual([
         { id: 'revolves', text: 'spins' },
         { id: 'circles', text: 'circles' },
       ]);
@@ -231,7 +250,7 @@ describe('InlineChoiceEditor', () => {
       await waitFor(() => expect(optionInputs()[2]).toHaveFocus());
       await user.keyboard('rotates');
       expect(chips()[1]).toHaveTextContent(/^3/);
-      expect(savedDropdowns(emitted())[1].options.map(o => o.text)).toEqual([
+      expect(savedDropdowns(emitted)[1].options.map(o => o.text)).toEqual([
         'revolves',
         'circles',
         'rotates',
@@ -248,7 +267,7 @@ describe('InlineChoiceEditor', () => {
       expect(optionInputs().map(input => input.value)).toEqual(['Sun', 'Stars']);
       // The chip needs a correct answer, so its count is in its name, beside the error icon.
       expect(chips()[0]).toHaveAccessibleName(/2 options/);
-      expect(savedDropdowns(emitted())[0].options.map(o => o.text)).toEqual(['Sun', 'Stars']);
+      expect(savedDropdowns(emitted)[0].options.map(o => o.text)).toEqual(['Sun', 'Stars']);
     });
 
     it('keeps focus in the panel on the option that takes a removed one’s place', async () => {
@@ -295,7 +314,7 @@ describe('InlineChoiceEditor', () => {
       expect(radio(2)).not.toBeChecked();
       expect(radio(3)).toBeChecked();
       expect(chips()[0]).toHaveTextContent('Stars');
-      expect(savedDropdowns(emitted())[0].correctId).toBe('stars');
+      expect(savedDropdowns(emitted)[0].correctId).toBe('stars');
     });
 
     it('keeps the correct mark on the same option when it moves', async () => {
@@ -313,7 +332,7 @@ describe('InlineChoiceEditor', () => {
       expect(
         screen.getByRole('radio', { name: tr.markInlineChoiceOptionCorrect$({ number: 2 }) }),
       ).toBeChecked();
-      const [, dropdown] = savedDropdowns(emitted());
+      const [, dropdown] = savedDropdowns(emitted);
       expect(dropdown.options.map(o => o.text)).toEqual(['circles', 'revolves', 'rotates']);
       expect(dropdown.correctId).toBe('revolves');
     });
@@ -327,7 +346,7 @@ describe('InlineChoiceEditor', () => {
       );
 
       expect(chips()[1]).toHaveTextContent(tr.errorNoCorrectAnswer$());
-      expect(savedDropdowns(emitted())[1].correctId).toBeNull();
+      expect(savedDropdowns(emitted)[1].correctId).toBeNull();
     });
 
     it('restores the list when the edit is undone in the passage', async () => {
@@ -519,7 +538,7 @@ describe('InlineChoiceEditor', () => {
       const { emitted, user } = await renderEditor();
       await user.click(shuffle());
 
-      const [interaction] = emitted()['update:interaction'].at(-1);
+      const [interaction] = updates(emitted).at(-1);
       expect([...interaction.bodyXml.matchAll(/shuffle="(\w+)"/g)].map(m => m[1])).toEqual([
         'true',
         'true',
@@ -690,7 +709,7 @@ describe('InlineChoiceEditor', () => {
     await screen.findByRole('dialog');
     await waitFor(() => expect(optionInputs()[0]).toHaveFocus());
     await user.keyboard('Venus');
-    const saved = savedDropdowns(emitted());
+    const saved = savedDropdowns(emitted);
     expect(saved).toHaveLength(3);
     expect(saved.map(d => d.options.map(o => o.text))).toContainEqual(['Venus']);
   });
@@ -717,16 +736,36 @@ describe('InlineChoiceEditor', () => {
     await openChip(user, 1);
     await user.type(optionInputs()[0], 's');
 
-    const [interaction] = emitted()['update:interaction'].at(-1);
+    const [interaction] = updates(emitted).at(-1);
     expect(interaction.bodyXml).toContain(`src="${image}"`);
     expect(interaction.bodyXml).not.toContain('/content/storage/');
   });
 
-  it('does not save which chip is open', async () => {
-    const { emitted, user } = await renderEditor();
-    const before = emitted()['update:interaction'].at(-1)[0].bodyXml;
-    await openChip(user, 0);
-    expect(emitted()['update:interaction'].at(-1)[0].bodyXml).toBe(before);
+  describe('emits', () => {
+    it('emits update:interaction for an edit made as the card closes', async () => {
+      const { emitted, updateProps } = await renderEditor();
+      fireEvent.click(screen.getByRole('checkbox', { name: tr.shuffleAnswersLabel$() }));
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
+    });
+
+    it('does not emit update:interaction on mount in edit mode', async () => {
+      const { emitted } = await renderEditor();
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('does not emit update:interaction when the mode changes', async () => {
+      const { emitted, updateProps } = await renderEditor({ mode: 'view' });
+      await updateProps({ mode: 'edit' });
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('does not emit update:interaction on opening a chip', async () => {
+      const { emitted, user } = await renderEditor();
+      await openChip(user, 0);
+      expect(updates(emitted)).toHaveLength(0);
+    });
   });
 
   it('restores every chip’s options and correct answer when reopened', async () => {
@@ -735,7 +774,7 @@ describe('InlineChoiceEditor', () => {
     await user.click(
       screen.getByRole('radio', { name: tr.markInlineChoiceOptionCorrect$({ number: 3 }) }),
     );
-    const [saved] = emitted()['update:interaction'].at(-1);
+    const [saved] = updates(emitted).at(-1);
     unmount();
 
     await renderEditor({ interaction: saved });
@@ -753,13 +792,13 @@ describe('InlineChoiceEditor', () => {
       const { user } = await renderEditor({
         interaction: interactionOf({ passage: `<p>The ${chip('r1', [['sun', '']])}</p>` }),
       });
-      mockSendAssertiveMessage.mockClear();
+      mockSendPoliteMessage.mockClear();
       await openChip(user, 0);
       expect(dialog()).toHaveAccessibleDescription(
         `${tr.errorNoCorrectAnswer$()} ${tr.errorTooFewInlineChoiceOptions$({ count: 2 })}`,
       );
       expect(within(dialog()).queryAllByRole('alert')).toHaveLength(0);
-      expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
+      expect(mockSendPoliteMessage).not.toHaveBeenCalled();
     });
 
     it('keeps the passage’s problems no alert when the panel they appeared in closes', async () => {
@@ -840,24 +879,23 @@ describe('InlineChoiceEditor', () => {
       expect(
         within(dialog()).getByText(tr.errorTooFewInlineChoiceOptions$({ count: 2 })),
       ).toBeInTheDocument();
-      // Remove moves focus to the next option: what appeared waits for that field to be read.
       expect(mockSendPoliteMessage).toHaveBeenCalledWith(
         tr.errorTooFewInlineChoiceOptions$({ count: 2 }),
       );
-      expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
 
       // The option Add option focuses reads its own error, so it is not announced as well.
-      mockSendAssertiveMessage.mockClear();
+      mockSendPoliteMessage.mockClear();
       await user.click(screen.getByRole('button', { name: tr.addInlineChoiceOptionBtn$() }));
       await waitFor(() => expect(optionInputs()[1]).toHaveFocus());
       expect(optionInputs()[1]).toHaveAccessibleDescription(tr.errorEmptyChoiceContent$());
-      expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
+      expect(mockSendPoliteMessage).not.toHaveBeenCalled();
 
       // An error that appears as the author types is announced, once for rows that share it.
       await user.keyboard('revolves');
       expect(within(dialog()).getAllByText(tr.errorDuplicateChoiceContent$())).toHaveLength(2);
-      expect(mockSendAssertiveMessage).toHaveBeenCalledTimes(1);
-      expect(mockSendAssertiveMessage).toHaveBeenCalledWith(tr.errorDuplicateChoiceContent$());
+      expect(mockSendPoliteMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendPoliteMessage).toHaveBeenCalledWith(tr.errorDuplicateChoiceContent$());
+      expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
     });
 
     it('asks for a second option on a dropdown with one in its panel', async () => {
@@ -940,6 +978,55 @@ describe('InlineChoiceEditor', () => {
       expect(within(dialog()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
       expect(optionInputs()[2]).toHaveAccessibleDescription(tr.errorEmptyChoiceContent$());
       expect(optionInputs()[0]).not.toHaveAttribute('aria-describedby');
+    });
+
+    describe('too many options warning', () => {
+      const tooManyWarning = () => tr.warningTooManyInlineChoiceOptions$({ count: 5 });
+      const renderWithOptions = count => {
+        const options = Array.from({ length: count }, (_, i) => [`o${i}`, `Option text ${i}`]);
+        return renderEditor({
+          interaction: interactionOf({ passage: `<p>The ${chip('r1', options, 'o0')} rises</p>` }),
+        });
+      };
+      const openClearingAnnouncements = async user => {
+        mockSendAssertiveMessage.mockClear();
+        mockSendPoliteMessage.mockClear();
+        return openChip(user, 0);
+      };
+
+      it('does not warn on a dropdown with 5 options', async () => {
+        const { user } = await renderWithOptions(5);
+        await openChip(user, 0);
+        expect(within(dialog()).queryByText(tooManyWarning())).not.toBeInTheDocument();
+      });
+
+      it('describes the panel of a dropdown with 6 options with it, unannounced', async () => {
+        const { emitted, user } = await renderWithOptions(6);
+        expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+        await openClearingAnnouncements(user);
+        expect(dialog()).toHaveAccessibleDescription(tooManyWarning());
+        expect(mockSendPoliteMessage).not.toHaveBeenCalled();
+        expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
+      });
+
+      it('announces it politely once when a 6th option is added', async () => {
+        const { user } = await renderWithOptions(5);
+        await openClearingAnnouncements(user);
+        await user.click(screen.getByRole('button', { name: tr.addInlineChoiceOptionBtn$() }));
+        await waitFor(() => expect(mockSendPoliteMessage).toHaveBeenCalled());
+        expect(mockSendPoliteMessage.mock.calls).toEqual([[tooManyWarning()]]);
+        expect(within(dialog()).getByText(tooManyWarning())).toBeInTheDocument();
+        expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
+      });
+
+      it('stops warning once an option is removed, leaving 5', async () => {
+        const { user } = await renderWithOptions(6);
+        await openChip(user, 0);
+        await user.click(
+          screen.getByRole('button', { name: tr.deleteInlineChoiceOptionBtn$({ number: 6 }) }),
+        );
+        expect(within(dialog()).queryByText(tooManyWarning())).not.toBeInTheDocument();
+      });
     });
 
     it('shows a passage without dropdowns on the passage editor', async () => {

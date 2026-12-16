@@ -1,9 +1,10 @@
-import { render, screen, fireEvent, within } from '@testing-library/vue';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
 import ChoiceInteractionEditor from '../Editor.vue';
+import { renderFocused } from '../../__tests__/renderFocused';
 
 import {
   CHOICE_SINGLE_SELECT_XML,
@@ -13,6 +14,7 @@ import {
   CHOICE_MULTI_DECL_XML as MULTI_DECL,
   mockInteractionBlock as block,
   mockInteractionBlockWithDecl as blockWithDecl,
+  updates,
 } from '../../../utils/testingFixtures';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
@@ -61,12 +63,16 @@ afterEach(() => {
 const choiceLabel = number => tr.$tr('choiceItemLabel', { number });
 const moveUpName = number => dragTr.$tr('moveItemUpLabel', { item: choiceLabel(number) });
 const moveDownName = number => dragTr.$tr('moveItemDownLabel', { item: choiceLabel(number) });
+const deleteButtons = () => screen.getAllByRole('button', { name: tr.$tr('deleteChoiceBtn') });
 
-const renderEditor = (props = {}) =>
-  render(ChoiceInteractionEditor, {
+// `focused` renders it as its card does when the card opens.
+const renderEditor = (props = {}, { focused = false } = {}) =>
+  (focused ? renderFocused : render)(ChoiceInteractionEditor, {
     props: { mode: 'edit', teleportTargetId: 'test-settings-target', ...props },
     routes: new VueRouter(),
   });
+
+const openTextarea = () => screen.queryAllByRole('textbox').find(el => el.tagName === 'TEXTAREA');
 
 const dragFirstRowToLast = async () => {
   const { options, el } = mockSortableInstances[mockSortableInstances.length - 1];
@@ -358,17 +364,29 @@ describe('ChoiceInteractionEditor', () => {
       expect(screen.getAllByRole('radio')).toHaveLength(2);
     });
 
-    it('opens the question for editing when it is already written', () => {
-      renderEditor({
-        interaction: block(CHOICE_SINGLE_SELECT_XML),
-        questionType: QuestionType.SINGLE_SELECT,
-      });
+    it('opens the question for editing, and focuses it, when its card opens', async () => {
+      renderEditor(
+        { interaction: block(CHOICE_SINGLE_SELECT_XML), questionType: QuestionType.SINGLE_SELECT },
+        { focused: true },
+      );
+      await nextTick();
       expect(
         screen.queryByRole('button', { name: tr.$tr('editQuestionLabel') }),
       ).not.toBeInTheDocument();
       expect(
         screen.getByRole('button', { name: tr.$tr('editAnswerOptionLabel', { number: 1 }) }),
       ).toBeInTheDocument();
+      await waitFor(() => expect(document.activeElement.tagName).toBe('TEXTAREA'));
+    });
+
+    it('leaves the question closed, and focus where it was, when it only mounts', async () => {
+      renderEditor({
+        interaction: block(CHOICE_SINGLE_SELECT_XML),
+        questionType: QuestionType.SINGLE_SELECT,
+      });
+      await nextTick();
+      expect(screen.getByRole('button', { name: tr.$tr('editQuestionLabel') })).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
     });
 
     it('opens the prompt for editing via keyboard (Enter)', async () => {
@@ -530,8 +548,6 @@ describe('ChoiceInteractionEditor', () => {
         interaction: blockWithDecl(CHOICE_SINGLE_SELECT_XML, SINGLE_DECL),
         questionType: QuestionType.SINGLE_SELECT,
       });
-      const deleteButtons = () =>
-        screen.getAllByRole('button', { name: tr.$tr('deleteChoiceBtn') });
       // Delete Venus and Earth, keeping Mercury, the correct choice.
       await fireEvent.click(deleteButtons()[2]);
       const lastDeleteButton = deleteButtons()[1];
@@ -589,6 +605,78 @@ describe('ChoiceInteractionEditor', () => {
       });
       expect(screen.queryByText(tr.$tr('warningSingleChoice'))).not.toBeInTheDocument();
       expect(sendPoliteMessage).not.toHaveBeenCalledWith(tr.$tr('warningSingleChoice'));
+    });
+  });
+
+  describe('too many choices warning', () => {
+    const tooManyWarning = () => tr.$tr('warningTooManyChoices', { count: 5 });
+    const choicesXml =
+      count => `<qti-choice-interaction response-identifier="RESPONSE" max-choices="1">
+      <qti-prompt>Pick one.</qti-prompt>
+      ${Array.from(
+        { length: count },
+        (_, i) => `<qti-simple-choice identifier="c${i}">Option ${i}</qti-simple-choice>`,
+      ).join('')}
+    </qti-choice-interaction>`;
+    const choicesDecl =
+      cardinality => `<qti-response-declaration identifier="RESPONSE" cardinality="${cardinality}" base-type="identifier">
+      <qti-correct-response><qti-value>c0</qti-value></qti-correct-response>
+    </qti-response-declaration>`;
+    const renderWithChoices = (count, questionType, cardinality, props = {}) =>
+      renderEditor({
+        interaction: blockWithDecl(choicesXml(count), choicesDecl(cardinality)),
+        questionType,
+        ...props,
+      });
+    describe.each([
+      [QuestionType.SINGLE_SELECT, 'single'],
+      [QuestionType.MULTI_SELECT, 'multiple'],
+    ])('%s', (questionType, cardinality) => {
+      it('does not warn at 5 choices', () => {
+        renderWithChoices(5, questionType, cardinality);
+        expect(screen.queryByText(tooManyWarning())).not.toBeInTheDocument();
+        expect(sendPoliteMessage).not.toHaveBeenCalledWith(tooManyWarning());
+      });
+
+      it('warns and announces at 6 choices without reporting an error', () => {
+        const { emitted } = renderWithChoices(6, questionType, cardinality);
+        expect(
+          within(screen.getByTestId('answersSection')).getByText(tooManyWarning()),
+        ).toBeInTheDocument();
+        expect(sendPoliteMessage).toHaveBeenCalledWith(tooManyWarning());
+        expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+      });
+
+      it('warns and announces as soon as a blank 6th choice is added', async () => {
+        renderWithChoices(5, questionType, cardinality);
+        await fireEvent.click(screen.getByRole('button', { name: tr.$tr('addChoiceBtn') }));
+        expect(
+          within(screen.getByTestId('answersSection')).getByText(tooManyWarning()),
+        ).toBeInTheDocument();
+        expect(sendPoliteMessage).toHaveBeenCalledWith(tooManyWarning());
+      });
+
+      it('stops warning once a choice is deleted, leaving 5', async () => {
+        renderWithChoices(6, questionType, cardinality);
+        await fireEvent.click(deleteButtons()[5]);
+        expect(screen.queryByText(tooManyWarning())).not.toBeInTheDocument();
+      });
+
+      it('still adds a 7th choice, without announcing the warning again', async () => {
+        renderWithChoices(6, questionType, cardinality);
+        await fireEvent.click(screen.getByRole('button', { name: tr.$tr('addChoiceBtn') }));
+        expect(deleteButtons()).toHaveLength(7);
+        expect(openTextarea()).toHaveFocus();
+        expect(sendPoliteMessage.mock.calls.filter(([m]) => m === tooManyWarning())).toHaveLength(
+          1,
+        );
+      });
+
+      it('does not warn in view mode', () => {
+        renderWithChoices(6, questionType, cardinality, { mode: 'view', showAnswers: true });
+        expect(screen.queryByText(tooManyWarning())).not.toBeInTheDocument();
+        expect(sendPoliteMessage).not.toHaveBeenCalledWith(tooManyWarning());
+      });
     });
   });
 
@@ -655,15 +743,53 @@ describe('ChoiceInteractionEditor', () => {
   });
 
   describe('emits', () => {
-    it('emits update:interaction on mount with the rebuilt XML and declarations', () => {
+    it('emits update:interaction for an edit made as the card closes', async () => {
+      const { emitted, updateProps } = renderEditor({
+        interaction: block(CHOICE_SINGLE_SELECT_XML),
+        questionType: QuestionType.SINGLE_SELECT,
+      });
+      fireEvent.click(screen.getByRole('button', { name: /add choice/i }));
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
+    });
+
+    it('does not emit update:interaction on mount in edit mode', () => {
       const { emitted } = renderEditor({
         interaction: block(CHOICE_SINGLE_SELECT_XML),
         questionType: QuestionType.SINGLE_SELECT,
       });
-      expect(emitted()['update:interaction']).toBeTruthy();
-      const payload = emitted()['update:interaction'][0][0];
-      expect(typeof payload.bodyXml).toBe('string');
-      expect(Array.isArray(payload.responseDeclarations)).toBe(true);
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('does not emit update:interaction when the mode changes', async () => {
+      const { emitted, updateProps } = renderEditor({
+        interaction: block(CHOICE_SINGLE_SELECT_XML),
+        questionType: QuestionType.SINGLE_SELECT,
+        mode: 'view',
+      });
+      await updateProps({ mode: 'edit' });
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('does not emit update:interaction when the question is retyped unchanged', async () => {
+      const { emitted } = renderEditor({
+        interaction: block(CHOICE_SINGLE_SELECT_XML),
+        questionType: QuestionType.SINGLE_SELECT,
+      });
+      await fireEvent.click(screen.getByRole('button', { name: tr.$tr('editQuestionLabel') }));
+      await fireEvent.update(openTextarea(), openTextarea().value);
+      expect(updates(emitted)).toHaveLength(0);
+    });
+
+    it('emits update:interaction once when switching to multiple select', async () => {
+      const { emitted, updateProps } = renderEditor({
+        interaction: block(CHOICE_SINGLE_SELECT_XML),
+        questionType: QuestionType.SINGLE_SELECT,
+      });
+      await updateProps({ questionType: QuestionType.MULTI_SELECT });
+      expect(updates(emitted)).toHaveLength(1);
+      expect(updates(emitted)[0][0].responseDeclarations[0]).toContain('cardinality="multiple"');
     });
 
     it('emits update:interaction after adding a choice', async () => {
@@ -671,9 +797,9 @@ describe('ChoiceInteractionEditor', () => {
         interaction: block(CHOICE_SINGLE_SELECT_XML),
         questionType: QuestionType.SINGLE_SELECT,
       });
-      const before = emitted()['update:interaction'].length;
       await fireEvent.click(screen.getByRole('button', { name: /add choice/i }));
-      expect(emitted()['update:interaction'].length).toBeGreaterThan(before);
+      const { bodyXml } = updates(emitted).at(-1)[0];
+      expect(bodyXml.match(/<qti-simple-choice/g)).toHaveLength(4);
     });
   });
 

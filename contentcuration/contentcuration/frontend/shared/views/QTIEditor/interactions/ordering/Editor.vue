@@ -43,9 +43,17 @@
     <div
       v-if="mode === 'edit' || showAnswers"
       class="editor-section"
+      data-testid="itemsSection"
     >
       <ValidationMessage v-if="tooFewItemsError">
         {{ errorTooFewChoices$() }}
+      </ValidationMessage>
+      <ValidationMessage
+        v-if="tooManyItemsWarning"
+        key="too-many-items-warning"
+        warning
+      >
+        {{ tooManyItemsWarning }}
       </ValidationMessage>
 
       <!-- Section header -->
@@ -200,8 +208,9 @@
   import { computed, ref, watch } from 'vue';
   import { themeTokens } from 'kolibri-design-system/lib/styles/theme';
   import { qtiEditorStrings } from '../../qtiEditorStrings';
-  import { ValidationError } from '../../constants';
+  import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { useOrderingInteraction } from '../../composables/useOrderingInteraction';
+  import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -240,6 +249,7 @@
         errorTooFewChoices$,
         errorEmptyItemContent$,
         errorDuplicateItemContent$,
+        warningTooManyOrderItems$,
         editQuestionLabel$,
         editAnswerOptionLabel$,
       } = qtiEditorStrings;
@@ -302,11 +312,7 @@
       watch(
         () => props.mode,
         newMode => {
-          if (newMode === 'edit') {
-            // Open the question, the first thing in the card, so the card opens at its start.
-            openPrompt();
-            emit('update:interaction', workingInteraction.value);
-          } else {
+          if (newMode !== 'edit') {
             isPromptOpen.value = false;
             openItemId.value = null;
           }
@@ -314,10 +320,11 @@
         { immediate: true },
       );
 
-      watch(workingInteraction, newVal => {
-        if (props.mode !== 'edit') return;
-        emit('update:interaction', newVal);
-      });
+      useInteractionUpdates(
+        workingInteraction,
+        () => props.mode,
+        newVal => emit('update:interaction', newVal),
+      );
 
       const isOnlyItem = computed(() => state.value.items.length <= 1);
 
@@ -332,6 +339,13 @@
 
       const tooFewItemsError = computed(
         () => errors.value.length > 0 && errorCodes.value.includes(ValidationError.TOO_FEW_CHOICES),
+      );
+
+      const tooManyItemsText = warningTooManyOrderItems$({ count: RECOMMENDED_MAX_OPTIONS });
+      const tooManyItemsWarning = computed(() =>
+        props.mode === 'edit' && state.value.items.length > RECOMMENDED_MAX_OPTIONS
+          ? tooManyItemsText
+          : null,
       );
 
       const emptyItemIds = computed(
@@ -402,11 +416,15 @@
       }
 
       return {
+        // Public: opens the question for editing, which focuses it.
+        // eslint-disable-next-line vue/no-unused-properties
+        focus: openPrompt,
         EditorImageProcessor,
         state,
         isOnlyItem,
         promptHasError,
         tooFewItemsError,
+        tooManyItemsWarning,
         emptyItemIds,
         duplicateItemIds,
         isPromptOpen,

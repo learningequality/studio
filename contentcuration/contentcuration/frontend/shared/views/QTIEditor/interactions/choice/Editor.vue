@@ -59,6 +59,7 @@
     <div
       v-if="mode === 'edit' || showAnswers"
       class="choice-editor__section"
+      data-testid="answersSection"
     >
       <ValidationMessage v-if="noCorrectAnswerError">
         {{ errorNoCorrectAnswer$() }}
@@ -73,6 +74,13 @@
         warning
       >
         {{ warningSingleChoice$() }}
+      </ValidationMessage>
+      <ValidationMessage
+        v-if="tooManyChoicesWarning"
+        key="too-many-choices-warning"
+        warning
+      >
+        {{ tooManyChoicesWarning }}
       </ValidationMessage>
       <h4
         :id="answersHeaderId"
@@ -267,9 +275,10 @@
   import useKResponsiveWindow from 'kolibri-design-system/lib/composables/useKResponsiveWindow';
   import { themePalette, themeTokens } from 'kolibri-design-system/lib/styles/theme';
   import { qtiEditorStrings } from '../../qtiEditorStrings';
-  import { ValidationError } from '../../constants';
+  import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { generateRandomSlug } from '../../utils/generateRandomSlug';
   import { useChoiceInteraction } from '../../composables/useChoiceInteraction';
+  import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -311,6 +320,7 @@
         errorEmptyChoiceContent$,
         errorDuplicateChoiceContent$,
         warningSingleChoice$,
+        warningTooManyChoices$,
         questionLabel$,
         answersLabel$,
         answersDescriptionSingleChoice$,
@@ -380,10 +390,7 @@
       watch(
         () => props.mode,
         newMode => {
-          if (newMode === 'edit') {
-            // Open the question, the first thing in the card, so the card opens at its start.
-            openQuestion();
-          } else {
+          if (newMode !== 'edit') {
             isQuestionOpen.value = false;
             openChoiceId.value = null;
           }
@@ -395,7 +402,11 @@
         bodyXml: bodyXml.value,
         responseDeclarations: responseDeclarations.value,
       }));
-      watch(workingInteraction, newVal => emit('update:interaction', newVal), { immediate: true });
+      useInteractionUpdates(
+        workingInteraction,
+        () => props.mode,
+        newVal => emit('update:interaction', newVal),
+      );
 
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
@@ -451,6 +462,12 @@
       const singleChoiceWarning = computed(
         () =>
           props.mode === 'edit' && errors.value.length === 0 && state.value.choices.length === 1,
+      );
+      const tooManyChoicesText = warningTooManyChoices$({ count: RECOMMENDED_MAX_OPTIONS });
+      const tooManyChoicesWarning = computed(() =>
+        props.mode === 'edit' && state.value.choices.length > RECOMMENDED_MAX_OPTIONS
+          ? tooManyChoicesText
+          : null,
       );
 
       function onToggleCorrect(id) {
@@ -537,6 +554,9 @@
       const answersHeaderId = generateRandomSlug('answers-header');
 
       return {
+        // Public: opens the question for editing, which focuses it.
+        // eslint-disable-next-line vue/no-unused-properties
+        focus: openQuestion,
         EditorImageProcessor,
         getPromptWrapperClass,
         promptWrapperStyle,
@@ -557,6 +577,7 @@
         noCorrectAnswerError,
         tooManyCorrectError,
         singleChoiceWarning,
+        tooManyChoicesWarning,
         emptyChoiceIds,
         duplicateChoiceIds,
         choiceHasError,
