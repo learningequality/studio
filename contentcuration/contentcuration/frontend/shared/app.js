@@ -124,6 +124,7 @@ import BaseMenu from 'shared/views/BaseMenu.vue';
 import Divider from 'shared/views/Divider';
 import { initializeDB, resetDB } from 'shared/data';
 import { Session, injectVuexStore } from 'shared/data/resources';
+import { syncStrandedChanges } from 'shared/data/serverSync';
 
 // just say yes to devtools (in debug mode)
 if (process.env.NODE_ENV !== 'production') {
@@ -325,8 +326,9 @@ export default async function startApp({ store, router, index }) {
   }
 
   let subscription;
+  const isLoggedIn = currentUser.id !== undefined && currentUser.id !== null;
 
-  if (currentUser.id !== undefined && currentUser.id !== null) {
+  if (isLoggedIn) {
     // The user is logged on, so persist that to the session table in indexeddb
     await store.dispatch('saveSession', currentUser, { root: true });
     // Also watch in case the user logs out, then we should redirect to the login page
@@ -347,6 +349,10 @@ export default async function startApp({ store, router, index }) {
   }
 
   await Session.setChannelScope();
+
+  if (isLoggedIn) {
+    syncStrandedChanges();
+  }
 
   const config = {
     el: 'app',
