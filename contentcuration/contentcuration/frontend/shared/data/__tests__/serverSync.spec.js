@@ -1,5 +1,6 @@
-import { queueChange, debouncedSyncChanges } from '../serverSync';
+import { queueChange, debouncedSyncChanges, syncStrandedChanges } from '../serverSync';
 import { CreatedChange } from '../changes';
+import { changeRevs } from '../registry';
 import db from '../db';
 import { Channel, Session, Task } from 'shared/data/resources';
 import client from 'shared/client';
@@ -44,6 +45,54 @@ describe('Debounce behaviour', () => {
     await debouncedSyncChanges();
     // Check that client.post was called only once
     expect(client.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('syncStrandedChanges', () => {
+  beforeEach(async () => {
+    await db[CHANGES_TABLE].clear();
+    await Session.table.put({ id: 0, CURRENT_USER });
+    client.post.mockReset();
+    await mockChannelScope('test-123');
+  });
+
+  afterEach(async () => {
+    await resetMockChannelScope();
+    await db[CHANGES_TABLE].clear();
+  });
+
+  it('should sync unsynced changes that were not queued on this page load', async () => {
+    const rev = await makeChange(1);
+
+    await syncStrandedChanges();
+
+    expect(client.post).toHaveBeenCalledTimes(1);
+    expect(client.post.mock.calls[0][1].changes.map(c => c.rev)).toEqual([rev]);
+  });
+
+  it('should keep changes queued during the request for the next sync', async () => {
+    await makeChange(1);
+    await makeChange(2);
+    let queuedRev;
+    client.post.mockImplementationOnce(async () => {
+      queuedRev = await makeChange(3);
+      changeRevs.push(queuedRev);
+    });
+
+    await syncStrandedChanges();
+    await debouncedSyncChanges();
+
+    expect(client.post).toHaveBeenCalledTimes(2);
+    expect(client.post.mock.calls[1][1].changes.map(c => c.rev)).toEqual([queuedRev]);
+  });
+
+  it('should not make a request if every change is already synced', async () => {
+    const rev = await makeChange(1);
+    await db[CHANGES_TABLE].update(rev, { synced: true });
+
+    await syncStrandedChanges();
+
+    expect(client.post).not.toHaveBeenCalled();
   });
 });
 
