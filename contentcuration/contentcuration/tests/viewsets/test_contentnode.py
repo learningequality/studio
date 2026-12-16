@@ -1970,11 +1970,41 @@ class SyncTestCase(SyncTestMixin, StudioAPITestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(len(response.json()["allowed"]), 2)
         self.assertEqual(response.json()["errors"], [])
+        self.assertTrue(models.ContentNode.objects.filter(id=other_node["id"]).exists())
+        saved_node = models.ContentNode.objects.get(id=html5_node["id"])
         self.assertEqual(
-            models.ContentNode.objects.filter(
-                id__in=[html5_node["id"], other_node["id"]]
-            ).count(),
-            2,
+            saved_node.extra_fields["options"]["entry"],
+            "El problema de T\N{REPLACEMENT CHARACTER}Conejo\N{REPLACEMENT CHARACTER}.html",
+        )
+
+    def test_sync_update_with_invalid_jsonb_chars(self):
+        contentnode = models.ContentNode.objects.create(**self.contentnode_db_metadata)
+
+        response = self.client.post(
+            self.sync_url,
+            json.dumps(
+                {
+                    "changes": [
+                        generate_update_event(
+                            contentnode.id,
+                            CONTENTNODE,
+                            {"extra_fields.options.entry": "T\udbe0Conejo\x00.html"},
+                            channel_id=self.channel.id,
+                        )
+                    ],
+                    "channel_revs": {self.channel.id: 0},
+                }
+            ),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["errors"], [])
+        self.assertEqual(
+            models.ContentNode.objects.get(id=contentnode.id).extra_fields["options"][
+                "entry"
+            ],
+            "T\N{REPLACEMENT CHARACTER}Conejo\N{REPLACEMENT CHARACTER}.html",
         )
 
     def test_sync_delete_with_invalid_jsonb_chars(self):
