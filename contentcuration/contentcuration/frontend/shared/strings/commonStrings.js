@@ -22,6 +22,14 @@ export const commonStrings = createTranslator('CommonStrings', {
     message: 'Close',
     context: 'A label for an action that closes a dialog or window',
   },
+  previousPageAction: {
+    message: 'Previous',
+    context: 'Button text to navigate to the previous page',
+  },
+  nextPageAction: {
+    message: 'Next',
+    context: 'Button text to navigate to the next page',
+  },
   genericErrorMessage: {
     message: 'Sorry! Something went wrong, please try again.',
     context: 'Default error message for operation errors.',
