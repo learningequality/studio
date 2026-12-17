@@ -45,6 +45,13 @@ const TEST_CASES = {
     },
     expectedMD5: '461a08dc38d2b7dae48c2bc2e641b958',
   },
+  non_ascii_paths: {
+    files: {
+      'El problema de Tío Conejo.html': '<html></html>',
+      'ユーザー/style.css': 'body {}',
+    },
+    expectedMD5: '6c671df75db7c13396ebfa9ce7ae2260',
+  },
 };
 
 function readBytes(blob) {
@@ -80,6 +87,14 @@ describe('createPredictableZip', () => {
     const zipData2 = await zipFiles(files, Object.keys(files).reverse());
     expect(await getMD5(zipData1)).toBe(await getMD5(zipData2));
   });
+
+  it.each(['El problema de Tío Conejo.html', 'Canción.html', 'ユーザー.html'])(
+    'writes %s so that it is read back as the same entry point',
+    async path => {
+      const zipData = await zipFiles({ [path]: '<html></html>' });
+      expect(await findFirstHtml(zipData)).toBe(path);
+    },
+  );
 });
 
 describe('findFirstHtml function', () => {
