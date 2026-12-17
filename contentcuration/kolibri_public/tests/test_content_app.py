@@ -711,6 +711,11 @@ class ContentNodeAPITestCase(ContentNodeAPIBase, APITestCase):
         for url, extra in (
             (reverse("publiccontentnode-list"), {}),
             (reverse("publiccontentnode-list"), {"max_results": 1}),
+            (reverse("publiccontentnode-list"), {"language_variant": "es-MX"}),
+            (
+                reverse("publiccontentnode-list"),
+                {"language_variant": "es-MX", "max_results": 1},
+            ),
             (tree_url, {}),
         ):
             params = {"base_languages": "es", "learning_activities": activity, **extra}
@@ -722,6 +727,303 @@ class ContentNodeAPITestCase(ContentNodeAPIBase, APITestCase):
             resource.id,
             self._list_ids(base_languages="es", learning_activities=activity),
         )
+
+    def _make_variant_channel(self, resources, name="Variants"):
+        root = self._make_node(
+            uuid.uuid4().hex, content_kinds.TOPIC, None, title="root"
+        )
+        models.ChannelMetadata.objects.create(
+            id=root.channel_id, name=name, root=root, public=True
+        )
+        nodes = {"root": root}
+        for title, language_id in resources:
+            nodes[title] = self._make_node(
+                root.channel_id, content_kinds.VIDEO, language_id, root, title=title
+            )
+        return nodes
+
+    def _follow_more(self, **params):
+        ids = []
+        for _ in range(20):
+            response = self._get(reverse("publiccontentnode-list"), data=params)
+            self.assertEqual(response.status_code, 200)
+            ids.extend(node["id"] for node in response.data["results"])
+            if response.data["more"] is None:
+                return ids
+            params = response.data["more"].dict()
+        raise self.failureException("more did not end within 20 pages")
+
+    VARIANT_RESOURCES = (
+        ("es-1", "es"),
+        ("es-ES-1", "es-ES"),
+        ("fr-1", "fr"),
+        ("en-1", "en"),
+        ("es-AR-1", "es-AR"),
+        ("es-419-1", "es-419"),
+        ("es-MX-1", "es-MX"),
+        ("es-ES-2", "es-ES"),
+        ("es-MX-2", "es-MX"),
+        ("es-419-2", "es-419"),
+        ("pt-BR-1", "pt-BR"),
+        ("pt-PT-1", "pt-PT"),
+        ("zh-Hant-1", "zh-Hant"),
+        ("zh-Hans-CN-1", "zh-Hans-CN"),
+        ("zh-Hans-1", "zh-Hans"),
+        ("zh-TW-1", "zh-TW"),
+        ("zh-CN-1", "zh-CN"),
+    )
+
+    def test_language_variant_orders_list_by_rank_across_pages(self):
+        nodes = self._make_variant_channel(self.VARIANT_RESOURCES)
+        for variant, base_languages, expected in (
+            (
+                "es-MX",
+                "es",
+                "root es-MX-1 es-MX-2 es-AR-1 es-419-1 es-419-2 es-1 es-ES-1 es-ES-2",
+            ),
+            (
+                "es-419",
+                "es",
+                "root es-419-1 es-419-2 es-AR-1 es-MX-1 es-MX-2 es-1 es-ES-1 es-ES-2",
+            ),
+            (
+                "es-es",
+                "es",
+                "root es-ES-1 es-ES-2 es-1 es-AR-1 es-419-1 es-MX-1 es-MX-2 es-419-2",
+            ),
+            ("pt-br", "pt", "root pt-BR-1 pt-PT-1"),
+            ("pt-mz", "pt", "root pt-PT-1 pt-BR-1"),
+            (
+                "zh-hans",
+                "zh",
+                "root zh-Hans-1 zh-Hans-CN-1 zh-CN-1 zh-Hant-1 zh-TW-1",
+            ),
+            ("en", "en,fr", "root fr-1 en-1"),
+        ):
+            with self.subTest(variant=variant):
+                self.assertEqual(
+                    self._follow_more(
+                        base_languages=base_languages,
+                        language_variant=variant,
+                        channels=nodes["root"].channel_id,
+                        max_results=2,
+                    ),
+                    [nodes[title].id for title in expected.split()],
+                )
+
+    def test_language_variant_ranks_topics_by_visible_descendants(self):
+        nodes = self._make_variant_channel(())
+        root = nodes["root"]
+        for topic, resources in (
+            ("spain", (("spain-es-ES", "es-ES", False),)),
+            ("mexico", (("mexico-es-MX", "es-MX", False),)),
+            (
+                "coach",
+                (("coach-es-MX", "es-MX", True), ("coach-es-ES", "es-ES", False)),
+            ),
+        ):
+            nodes[topic] = self._make_node(
+                root.channel_id, content_kinds.TOPIC, None, root, title=topic
+            )
+            for title, language_id, coach_content in resources:
+                nodes[title] = self._make_node(
+                    root.channel_id,
+                    content_kinds.VIDEO,
+                    language_id,
+                    nodes[topic],
+                    title=title,
+                    coach_content=coach_content,
+                )
+        self.assertEqual(
+            self._follow_more(
+                base_languages="es",
+                language_variant="es-MX",
+                include_coach_content="false",
+                channels=root.channel_id,
+                max_results=2,
+            ),
+            [
+                nodes[title].id
+                for title in (
+                    "root",
+                    "mexico",
+                    "mexico-es-MX",
+                    "spain",
+                    "spain-es-ES",
+                    "coach",
+                    "coach-es-ES",
+                )
+            ],
+        )
+
+    def test_language_variant_ignored_outside_its_base_language(self):
+        nodes = self._make_variant_channel(self.VARIANT_RESOURCES)
+        channel_id = nodes["root"].channel_id
+        for topic, language_ids in (("english", ("en",)), ("mixed", ("en", "es-MX"))):
+            parent = self._make_node(
+                channel_id, content_kinds.TOPIC, None, nodes["root"], title=topic
+            )
+            for language_id in language_ids:
+                self._make_node(
+                    channel_id,
+                    content_kinds.VIDEO,
+                    language_id,
+                    parent,
+                    title=f"{topic}-{language_id}",
+                )
+        for params in ({}, {"base_languages": "en"}):
+            params = {**params, "channels": channel_id, "max_results": 2}
+            with self.subTest(params=params):
+                self.assertEqual(
+                    self._follow_more(language_variant="es-MX", **params),
+                    self._follow_more(**params),
+                )
+
+    def test_language_variant_reuses_labels_cache_key(self):
+        nodes = self._make_variant_channel(self.VARIANT_RESOURCES)
+        params = {
+            "base_languages": "es",
+            "channels": nodes["root"].channel_id,
+            "max_results": 2,
+        }
+        unranked = self._get(reverse("publiccontentnode-list"), data=params)
+        self._make_node(
+            nodes["root"].channel_id,
+            content_kinds.VIDEO,
+            "es-NI",
+            nodes["root"],
+            title="es-NI-1",
+        )
+        ranked = self._get(
+            reverse("publiccontentnode-list"),
+            data={**params, "language_variant": "es-MX"},
+        )
+        self.assertEqual(ranked.data["labels"], unranked.data["labels"])
+
+    ES_MX_REGIONAL_TIER = r"\{(es-419|es-AR|es-NI)(,(es-419|es-AR|es-NI)){2}\}"
+
+    def test_language_variant_topic_index_seeks(self):
+        self._insert_language_trees()
+        with CaptureQueriesContext(connection) as queries:
+            self._get(
+                reverse("publiccontentnode-list"),
+                data={
+                    "base_languages": "es",
+                    "language_variant": "es-MX",
+                    "max_results": 25,
+                },
+            )
+        (page_sql,) = (
+            query["sql"]
+            for query in queries.captured_queries
+            if 'ORDER BY "variant_lft"' in query["sql"]
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(f"EXPLAIN {page_sql}")
+            plan = "\n".join(row for row, in cursor.fetchall())
+        self.assertRegex(
+            plan,
+            r"Index Scan using kolibri_pub_tree_lang_lft_idx .*\n"
+            r".*Index Cond: \(\(tree_id = .*\(lang_id\)::text = 'es-MX'::text\)",
+        )
+        self.assertRegex(
+            plan,
+            rf"Index Cond: .*\(lang_id\)::text = ANY \('{self.ES_MX_REGIONAL_TIER}'",
+        )
+
+    def _make_named_variant_channels(self):
+        channels = (
+            ("coach", (("coach-es-419", "es-419"), ("coach-es-ES", "es-ES"))),
+            ("es", (("es-1", "es"), ("es-en", "en"))),
+            ("es-419", (("es-419-1", "es-419"), ("es-419-en", "en"))),
+            ("es-ES", (("es-ES-1", "es-ES"),)),
+            ("es-MX", (("es-MX-1", "es-MX"),)),
+        )
+        for name, resources in channels:
+            self._make_variant_channel(resources, name=name)
+        models.ContentNode.objects.filter(title="coach-es-419").update(
+            coach_content=True
+        )
+        return [name for name, _ in channels]
+
+    def _listed_variant_channels(self, channels, params):
+        return [name for name in self._list_channel_names(**params) if name in channels]
+
+    def test_language_variant_orders_channel_list_by_rank(self):
+        channels = self._make_named_variant_channels()
+        for include_coach_content, expected in (
+            ("true", "coach es-419 es-MX es es-ES"),
+            ("false", "es-419 es-MX coach es es-ES"),
+        ):
+            params = {
+                "base_languages": "es",
+                "language_variant": "es-419",
+                "include_coach_content": include_coach_content,
+            }
+            with self.subTest(params=params):
+                self.assertEqual(
+                    self._listed_variant_channels(channels, params),
+                    expected.split(),
+                )
+
+    def test_language_variant_orders_channel_list_across_pages(self):
+        channels = self._make_named_variant_channels()
+        params = {"base_languages": "es", "language_variant": "es-419", "page_size": 2}
+        listed = []
+        page = 1
+        total_pages = 1
+        while page <= total_pages:
+            response = self._get(
+                reverse("publicchannel-list"), data={**params, "page": page}
+            )
+            self.assertEqual(response.status_code, 200)
+            listed.extend(
+                item["name"]
+                for item in response.data["results"]
+                if item["name"] in channels
+            )
+            total_pages = response.data["total_pages"]
+            page += 1
+        self.assertEqual(listed, "coach es-419 es-MX es es-ES".split())
+
+    def test_language_variant_keeps_channel_order_outside_its_base_language(self):
+        channels = self._make_named_variant_channels()
+        for params in (
+            {},
+            {"base_languages": "en"},
+            {"base_languages": "es", "language_variant": "es"},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(
+                    self._listed_variant_channels(
+                        channels, {"language_variant": "es-419", **params}
+                    ),
+                    self._listed_variant_channels(
+                        channels,
+                        {
+                            key: value
+                            for key, value in params.items()
+                            if key != "language_variant"
+                        },
+                    ),
+                )
+
+    def test_language_variant_channel_tiers_are_literal_ids(self):
+        self._insert_language_trees()
+        queryset = ChannelMetadataFilter(
+            {
+                "base_languages": "es",
+                "language_variant": "es-MX",
+                "include_coach_content": "false",
+            },
+            queryset=models.ChannelMetadata.objects.all(),
+        ).qs
+        plan = queryset.explain()
+        self.assertIn("(lang_id)::text = 'es-MX'::text", plan)
+        self.assertRegex(
+            plan, rf"\(lang_id\)::text = ANY \('{self.ES_MX_REGIONAL_TIER}'"
+        )
+        self.assertNotIn("lower(", plan)
 
     def test_contentnode_modality_filter(self):
         lesson, _ = self._mark_lesson_and_course()

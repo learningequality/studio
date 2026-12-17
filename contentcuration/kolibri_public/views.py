@@ -8,6 +8,9 @@ https://github.com/learningequality/kolibri/blob/b8ef7212f9ab44660e2c7cabeb01223
 Base language and channel include_coach_content filters ported from:
 https://github.com/learningequality/kolibri/blob/500c65315062b65de91c2af318a63b8774b28d02/kolibri/core/content/viewsets/contentnode/filters.py
 https://github.com/learningequality/kolibri/blob/500c65315062b65de91c2af318a63b8774b28d02/kolibri/core/content/viewsets/channel_metadata.py
+Regional variant ranking ported from learningequality/kolibri#16196 at:
+https://github.com/learningequality/kolibri/blob/bfe73cdbe190cadddc869b8ed050278c6949ef69/kolibri/core/content/viewsets/contentnode/filters.py
+https://github.com/learningequality/kolibri/blob/bfe73cdbe190cadddc869b8ed050278c6949ef69/kolibri/core/content/viewsets/channel_metadata.py
 """
 import logging
 import re
@@ -15,11 +18,17 @@ from collections import OrderedDict
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.db.models import BigIntegerField
+from django.db.models import Case
 from django.db.models import Exists
+from django.db.models import ExpressionWrapper
 from django.db.models import F
 from django.db.models import Max
 from django.db.models import OuterRef
 from django.db.models import Q
+from django.db.models import Value
+from django.db.models import When
+from django.db.models.functions import Lower
 from django.http import Http404
 from django.utils.cache import patch_cache_control
 from django.utils.cache import patch_response_headers
@@ -41,6 +50,7 @@ from kolibri_public.search import get_channel_available_metadata_labels
 from kolibri_public.search import get_contentnode_available_metadata_labels
 from kolibri_public.stopwords import stopwords_set
 from kolibri_public.utils.languages import expand_base_language_codes
+from kolibri_public.utils.languages import regional_variant_tiers
 from le_utils.constants import content_kinds
 from le_utils.constants import library as library_constants
 from le_utils.constants import modalities
@@ -125,6 +135,25 @@ def _base_language_ids(base_codes):
     )
 
 
+def _variant_tier_language_ids(variant, base_codes):
+    # Literal id lists for the same reason as _base_language_ids: on the full
+    # public catalog a lower(id) subquery for the 23-tag es-419 tier seeks the
+    # index on (tree_id, lft) only, making Khan Academy (es) searches ~4x slower.
+    tiers = regional_variant_tiers(variant, base_codes)
+    if not tiers:
+        return []
+    language_ids = list(
+        Language.objects.alias(lower_id=Lower("id"))
+        .filter(lower_id__in=set().union(*tiers))
+        .values_list("id", flat=True)
+    )
+    tier_ids = (
+        [language_id for language_id in language_ids if language_id.lower() in tags]
+        for tags in tiers
+    )
+    return [ids for ids in tier_ids if ids]
+
+
 class ChannelMetadataFilter(FilterSet):
     def __init__(self, data=None, *args, **kwargs):
         # if filterset is bound, use initial values as defaults
@@ -147,6 +176,7 @@ class ChannelMetadataFilter(FilterSet):
     public = BooleanFilter(field_name="public", label="Public", initial=True)
     languages = CharInFilter(field_name="included_languages__id", label="Languages")
     base_languages = CharInFilter(method="filter_base_languages")
+    language_variant = CharFilter(method="filter_language_variant")
     include_coach_content = BooleanFilter(method="filter_include_coach_content")
 
     class Meta:
@@ -160,6 +190,7 @@ class ChannelMetadataFilter(FilterSet):
             "public",
             "languages",
             "base_languages",
+            "language_variant",
             "include_coach_content",
         )
 
@@ -194,6 +225,21 @@ class ChannelMetadataFilter(FilterSet):
 
     def filter_base_languages(self, queryset, name, value):
         return queryset.filter(self._has_resource_in(_base_language_ids(value)))
+
+    def filter_language_variant(self, queryset, name, value):
+        tier_ids = _variant_tier_language_ids(
+            value, self.form.cleaned_data.get("base_languages") or ()
+        )
+        if not tier_ids:
+            return queryset
+        rank = Case(
+            *(
+                When(self._has_resource_in(language_ids), then=tier)
+                for tier, language_ids in enumerate(tier_ids)
+            ),
+            default=len(tier_ids),
+        )
+        return queryset.order_by(rank, "name")
 
 
 class ChannelMetadataListPagination(CachedListPagination):
@@ -344,6 +390,7 @@ contentnode_filter_fields = [
     "channels",
     "languages",
     "base_languages",
+    "language_variant",
     "tree_id",
     "lft__gt",
     "rght__lt",
@@ -373,6 +420,7 @@ class ContentNodeFilter(FilterSet):
     channels = UUIDInFilter(field_name="channel_id")
     languages = CharInFilter(field_name="lang_id")
     base_languages = CharInFilter(method="filter_base_languages")
+    language_variant = CharFilter(method="filter_language_variant")
     categories__isnull = BooleanFilter(field_name="categories", lookup_expr="isnull")
     lft__gt = NumberFilter(field_name="lft", lookup_expr="gt")
     rght__lt = NumberFilter(field_name="rght", lookup_expr="lt")
@@ -495,6 +543,25 @@ class ContentNodeFilter(FilterSet):
 
     def filter_base_languages(self, queryset, name, value):
         return queryset.filter(self._in_languages(_base_language_ids(value)))
+
+    def filter_language_variant(self, queryset, name, value):
+        tier_ids = _variant_tier_language_ids(
+            value, self.form.cleaned_data.get("base_languages") or ()
+        )
+        if not tier_ids:
+            return queryset
+        rank = Case(
+            *(
+                When(self._in_languages(language_ids), then=Value(tier * 2 ** 31))
+                for tier, language_ids in enumerate(tier_ids)
+            ),
+            default=Value(len(tier_ids) * 2 ** 31),
+        )
+        return queryset.alias(
+            _variant_lft=ExpressionWrapper(
+                F("lft") + rank, output_field=BigIntegerField()
+            )
+        )
 
     def filter_exclude_course_ancestry(self, queryset, name, value):
         if not value:
@@ -738,9 +805,17 @@ class OptionalContentNodePagination(ValuesViewsetCursorPagination):
     ordering = ("lft", "id")
     page_size_query_param = "max_results"
 
+    def get_ordering(self, request, queryset, view):
+        ordering = super().get_ordering(request, queryset, view)
+        if ordering[0] == "lft" and "variant_lft" in queryset.query.annotations:
+            return ("variant_lft", *ordering[1:])
+        return ordering
+
     def paginate_queryset(self, queryset, request, view=None):
         # Record the queryset for use in returning available filters
         self.queryset = queryset
+        if "_variant_lft" in queryset.query.annotations:
+            queryset = queryset.annotate(variant_lft=F("_variant_lft"))
         return super(OptionalContentNodePagination, self).paginate_queryset(
             queryset, request, view=view
         )
