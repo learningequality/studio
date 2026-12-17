@@ -20,7 +20,7 @@ class TexMathTestMixin:
         expected = (
             "<p>What is the answer to this <em>question</em>? "
             '<math display="inline">'
-            "<semantics><mrow><mi>x</mi><mi>·</mi><mi>y</mi><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow>"
+            "<semantics><mrow><mi>x</mi><mo>·</mo><mi>y</mi><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow>"
             '<annotation encoding="application/x-tex">x\cdot y=z^2</annotation></semantics>'  # noqa W605
             "</math></p>\n"
         )
@@ -94,7 +94,7 @@ class TexMathTestMixin:
             '<math display="inline"><semantics><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>'
             '<annotation encoding="application/x-tex">a + b</annotation></semantics></math>'
             ", then "
-            '<math display="inline"><semantics><mrow><mi>c</mi><mi>×</mi><mi>d</mi></mrow>'
+            '<math display="inline"><semantics><mrow><mi>c</mi><mo>×</mo><mi>d</mi></mrow>'
             '<annotation encoding="application/x-tex">c \\times d</annotation></semantics></math>'
             ", finally "
             '<math display="inline"><semantics><mrow><msup><mi>e</mi><mi>f</mi></msup></mrow>'
@@ -229,9 +229,265 @@ class TexMathTestMixin:
         expected = (
             '<math display="block">'
             "<semantics><mrow><msub><mi>a</mi><mi>b</mi></msub><mo>+</mo><mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>→</mo></mover><mo>+</mo>"
-            '<mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>←</mo></mover><mi>÷</mi><mo stretchy="false">√</mo><mover><mrow><mi>a</mi><mi>b</mi>'
+            '<mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>←</mo></mover><mo>÷</mo><mo stretchy="false">√</mo><mover><mrow><mi>a</mi><mi>b</mi>'
             '<mi>c</mi></mrow><mo accent="true">―</mo></mover></mrow>'
             '<annotation encoding="application/x-tex">a_b+\\overrightarrow{abc}+\\overleftarrow{abc}\\div\\surd\\overline{abc}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_menclose_becomes_mrow(self):
+        markdown_text = "$$\\boxed{3}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mrow><mrow><mn>3</mn></mrow></mrow></mrow>"
+            '<annotation encoding="application/x-tex">\\boxed{3}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_strike_menclose_becomes_line_through_mrow(self):
+        markdown_text = "$$\\frac{6}{\\cancel{3}}\\sout{x}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mfrac><mrow><mn>6</mn></mrow>"
+            '<mrow><mrow style="text-decoration: line-through;"><mrow><mn>3</mn></mrow></mrow></mrow></mfrac>'
+            '<mrow style="text-decoration: line-through;"><mrow><mi>x</mi></mrow></mrow></mrow>'
+            '<annotation encoding="application/x-tex">\\frac{6}{\\cancel{3}}\\sout{x}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_invalid_linethickness_is_dropped(self):
+        markdown_text = "$$a \\above x b$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mfrac><mi>a</mi><mi>b</mi></mfrac></mrow>"
+            '<annotation encoding="application/x-tex">a \\above x b</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_mathvariant_without_matching_styled_character_is_unchanged(self):
+        markdown_text = "$$\\textbf{○}\\mathbb{Ɣ}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mtext>○</mtext><mrow><mi>Ɣ</mi></mrow></mrow>"
+            '<annotation encoding="application/x-tex">\\textbf{○}\\mathbb{Ɣ}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_mathvariant_becomes_math_alphanumeric_symbol(self):
+        markdown_text = "$$\\bm{x}\\emph{y}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mrow><mi>𝒙</mi></mrow><mtext>𝑦</mtext></mrow>"
+            '<annotation encoding="application/x-tex">\\bm{x}\\emph{y}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_mathvariant_becomes_letterlike_symbol(self):
+        markdown_text = "$$\\Bbb{R}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mrow><mi>ℝ</mi></mrow></mrow>"
+            '<annotation encoding="application/x-tex">\\Bbb{R}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_token_wrapping_mrow_becomes_mrow(self):
+        markdown_text = "$$x \\mathord{\\times} y$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mi>x</mi><mrow><mrow>"
+            '<mo lspace="0em" rspace="0em">×</mo>'
+            "</mrow></mrow><mi>y</mi></mrow>"
+            '<annotation encoding="application/x-tex">x \\mathord{\\times} y</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_tex_class_spacing_moves_to_inner_operator(self):
+        markdown_text = "$$a\\mathbin{-}b$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mi>a</mi><mrow><mrow>"
+            '<mo lspace="0.22em" rspace="0.22em">−</mo>'
+            "</mrow></mrow><mi>b</mi></mrow>"
+            '<annotation encoding="application/x-tex">a\\mathbin{-}b</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_tex_class_spacing_becomes_mspace_without_inner_operator(self):
+        markdown_text = "$$a\\mathbin{x}b$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mi>a</mi><mrow><mspace width="0.22em" />'
+            '<mrow><mi>x</mi></mrow><mspace width="0.22em" /></mrow><mi>b</mi></mrow>'
+            '<annotation encoding="application/x-tex">a\\mathbin{x}b</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_mathvariant_normal_is_kept_on_mi(self):
+        markdown_text = "$$\\mathrm{kg}$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mrow><mi mathvariant="normal">k</mi>'
+            '<mi mathvariant="normal">g</mi></mrow></mrow>'
+            '<annotation encoding="application/x-tex">\\mathrm{kg}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_italic_small_h_becomes_planck_constant(self):
+        markdown_text = "$$\\textit{high}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mtext>ℎ𝑖𝑔ℎ</mtext></mrow>"
+            '<annotation encoding="application/x-tex">\\textit{high}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_invalid_color_is_dropped(self):
+        markdown_text = "$$\\colorbox{}{x}\\textcolor{not a color}{y}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mpadded><mtext>x</mtext></mpadded>"
+            "<mstyle><mrow><mi>y</mi></mrow></mstyle></mrow>"
+            '<annotation encoding="application/x-tex">\\colorbox{}{x}\\textcolor{not a color}{y}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_unicode_with_invalid_character_stays_literal(self):
+        markdown_text = "$$\\unicode{ZZ}\\unicode{0xD800}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mi>&amp;#xZZ;</mi><mi>&amp;#x0xD800;</mi></mrow>"
+            '<annotation encoding="application/x-tex">\\unicode{ZZ}\\unicode{0xD800}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_border_color_is_dropped(self):
+        markdown_text = "$$\\fcolorbox{red}{white}{3}$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mpadded mathbackground="white"><mtext>3</mtext></mpadded></mrow>'
+            '<annotation encoding="application/x-tex">\\fcolorbox{red}{white}{3}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_invalid_length_is_dropped(self):
+        markdown_text = "$$\\rule[1pt]{1em}{2pt}$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mspace mathbackground="black" height="1pt" />'
+            '<mo stretchy="false">]</mo><mrow><mn>1em</mn></mrow><mrow><mn>2pt</mn></mrow></mrow>'
+            '<annotation encoding="application/x-tex">\\rule[1pt]{1em}{2pt}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_hex_prefixed_unicode_becomes_character(self):
+        markdown_text = "$$\\unicode{0x221E}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mi>∞</mi></mrow>"
+            '<annotation encoding="application/x-tex">\\unicode{0x221E}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_decimal_unicode_becomes_character(self):
+        markdown_text = "$$\\unicode{8734}$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mi>∞</mi></mrow>"
+            '<annotation encoding="application/x-tex">\\unicode{8734}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_class_is_kept(self):
+        markdown_text = "$$\\class{fullwidth}{a}$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mrow class="fullwidth"><mi>a</mi></mrow></mrow>'
+            '<annotation encoding="application/x-tex">\\class{fullwidth}{a}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_mo_wrapping_mrow_becomes_mrow(self):
+        markdown_text = "$$a\\mathrel{=}b$$"
+        expected = (
+            '<math display="block">'
+            "<semantics><mrow><mi>a</mi><mrow><mrow><mo>=</mo></mrow></mrow><mi>b</mi></mrow>"
+            '<annotation encoding="application/x-tex">a\\mathrel{=}b</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_named_math_space_becomes_em_length(self):
+        markdown_text = "$$a\\thickspace b\\!c$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mi>a</mi><mspace width="0.278em" /><mi>b</mi>'
+            '<mspace width="-0.167em" /><mi>c</mi></mrow>'
+            '<annotation encoding="application/x-tex">a\\thickspace b\\!c</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_pseudo_unit_length_is_dropped(self):
+        markdown_text = "$$\\llap{a}$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mpadded width="0px"><mtext>a</mtext></mpadded></mrow>'
+            '<annotation encoding="application/x-tex">\\llap{a}</annotation></semantics>'
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_align_rows_become_mtable_without_table_attributes(self):
+        markdown_text = "$$\\begin{align}a=b\\\\c=d\\end{align}$$"
+        expected = (
+            '<math display="block">'
+            '<semantics><mrow><mtable displaystyle="true">'
+            "<mtr><mtd><mi>a</mi><mo>=</mo><mi>b</mi></mtd><mtd><mtext>(1)</mtext></mtd></mtr>"
+            "<mtr><mtd><mi>c</mi><mo>=</mo><mi>d</mi></mtd><mtd><mtext>(2)</mtext></mtd></mtr>"
+            "</mtable></mrow>"
+            '<annotation encoding="application/x-tex">\\begin{align}a=b\\\\c=d\\end{align}</annotation></semantics>'
             "</math>"
         )
 
