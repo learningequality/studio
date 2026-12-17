@@ -1,5 +1,6 @@
 import { QtiInteraction, QuestionType, BaseType, Cardinality } from '../../constants';
 import { InteractionDescriptor } from '../InteractionDescriptor';
+import { getContentHTML, getPromptHTML, parseXML } from '../../serialization/xml';
 import { parseAssociateInteraction, buildAssociateInteractionXML } from './parse';
 import {
   exportAssociateContent,
@@ -48,13 +49,14 @@ export class AssociateInteractionDescriptor extends InteractionDescriptor {
     };
   }
 
-  /**
-   * Parse <qti-associate-interaction> body XML + response declarations → AssociateState.
-   *
-   * @param {string} bodyXml
-   * @param {string[]} responseDeclarations
-   * @returns {object} AssociateState
-   */
+  *richTextFieldsFromXml(bodyXml) {
+    const root = parseXML(bodyXml).documentElement;
+    yield { html: getPromptHTML(root) };
+    for (const choice of root.querySelectorAll('qti-simple-associable-choice')) {
+      yield { html: getContentHTML(choice) };
+    }
+  }
+
   parse(bodyXml, responseDeclarations) {
     return parseAssociateInteraction(bodyXml, responseDeclarations);
   }

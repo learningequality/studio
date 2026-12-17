@@ -35,8 +35,10 @@ const keep = items => items;
 const RULES = {
   [CorrectCriterion.SELECTED]: {
     [CorrectCriterion.SELECTED]: keep,
-    [CorrectCriterion.ACCEPTED]: (items, filled, losses) => {
-      if (filled.some(item => !item.correct)) losses.push(ConversionLoss.INCORRECT_ANSWERS_REMOVED);
+    [CorrectCriterion.ACCEPTED]: (items, filled, losses, hasSourceContent) => {
+      if (items.some(item => !item.correct && hasSourceContent(item))) {
+        losses.push(ConversionLoss.INCORRECT_ANSWERS_REMOVED);
+      }
       // Every correct choice had to be selected; any one accepted answer is enough.
       if (filled.filter(item => item.correct).length > 1) {
         losses.push(ConversionLoss.ANY_CORRECT_ANSWER_ACCEPTED);
@@ -66,8 +68,8 @@ const RULES = {
       return markAll(false)(items);
     },
     // No item is an accepted answer, and making them all accepted would invent correct answers.
-    [CorrectCriterion.ACCEPTED]: (items, filled, losses) => {
-      if (filled.length) losses.push(ConversionLoss.ANSWERS_REMOVED);
+    [CorrectCriterion.ACCEPTED]: (items, _filled, losses, hasSourceContent) => {
+      if (items.some(hasSourceContent)) losses.push(ConversionLoss.ANSWERS_REMOVED);
       return [];
     },
     [CorrectCriterion.ORDERED]: keep,
@@ -120,6 +122,7 @@ export function carryAnswers(answers, format) {
     answers.items,
     filled,
     losses,
+    item => hasContent(item.content, answers.contentLevel),
   );
   if (format.single) {
     items = keepOneCorrect(items, counts, losses);

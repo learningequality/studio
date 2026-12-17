@@ -10,7 +10,7 @@
  * response-processing rule that has the delivery engine map them
  * (getScoringRule, getResponseProcessingTemplate).
  */
-import { buildXmlNode } from '../../xml.js';
+import { buildXmlNode, isXmlTrue } from '../../xml.js';
 import { ResponseProcessingTemplate } from '../../../constants.js';
 import { CAPABILITY } from './capabilities.js';
 import { buildAddToOutcomeNode } from './scoring.js';
@@ -69,7 +69,7 @@ export default class Mapping {
       mapKey: declaration.coerceValue(entry.getAttribute('map-key')),
       mappedValue: parseFloat(entry.getAttribute('mapped-value')),
       // XSD default (MapEntryDType) is false; true only for xs:boolean's true forms.
-      caseSensitive: ['true', '1'].includes(entry.getAttribute('case-sensitive')),
+      caseSensitive: isXmlTrue(entry.getAttribute('case-sensitive')),
     }));
 
     return new Mapping({ ...bounds, entries }, declaration);

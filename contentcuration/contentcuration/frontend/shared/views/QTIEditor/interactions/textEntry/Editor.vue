@@ -308,8 +308,21 @@
       }
 
       // Mutations
+      let reportNextAnswerInput = false;
+
       function onAnswerInput(id, value) {
+        const previous = state.value.answers.find(answer => answer.id === id)?.value;
+        const before = workingInteraction.value;
         updateAnswerValue(id, value);
+        const after = workingInteraction.value;
+        if (
+          reportNextAnswerInput ||
+          (!isNumeric.value &&
+            previous !== value &&
+            isEqual(before, after) &&
+            !isEqual(answerValues(after), answerValues(props.interaction)))
+        )
+          emitInteraction(after);
       }
 
       // Map of answer id -> input DOM element for focusing
@@ -344,32 +357,39 @@
         bodyXml: composableBodyXml.value,
         responseDeclarations: composableDeclarations.value,
       }));
+      function emitInteraction(interaction) {
+        reportNextAnswerInput = false;
+        emit('update:interaction', interaction);
+      }
+      let editModeReady = false;
       useInteractionUpdates(
         workingInteraction,
-        () => props.mode,
-        newVal => emit('update:interaction', newVal),
+        () => (editModeReady ? props.mode : 'view'),
+        emitInteraction,
       );
 
       const answerValues = ({ bodyXml, responseDeclarations }) =>
         textEntryInteractionDescriptor
           .parse(bodyXml, responseDeclarations)
-          .answers.map(a => a.value);
+          .answers.map(answer => answer.value);
 
       watch(
         () => props.mode,
         newMode => {
           if (newMode !== 'edit') {
+            editModeReady = false;
             isPromptOpen.value = false;
             return;
           }
           showStoredAnswerValue();
-          // Opening a card does not remount it, so report answers stored in another form here.
+          editModeReady = true;
           if (
             isNumeric.value &&
             workingInteraction.value.bodyXml &&
             !isEqual(answerValues(workingInteraction.value), answerValues(props.interaction))
           ) {
-            emit('update:interaction', workingInteraction.value);
+            reportNextAnswerInput = true;
+            emit('update:interaction', workingInteraction.value, { stored: true });
           }
         },
         { immediate: true },

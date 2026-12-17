@@ -1,5 +1,12 @@
 import { QTIDeclaration } from '../../serialization/qti/QTIDeclaration';
-import { buildXmlNode, getContentHTML, getPromptHTML, parseXML } from '../../serialization/xml';
+import {
+  buildXmlNode,
+  extraAttributesOf,
+  getContentHTML,
+  getPromptHTML,
+  isChildElement,
+  parseXML,
+} from '../../serialization/xml';
 import CorrectResponse from '../../serialization/qti/declarations/correctResponse';
 import { generateRandomSlug } from '../../utils/generateRandomSlug';
 import { RESPONSE_IDENTIFIER } from '../../constants';
@@ -65,7 +72,7 @@ export function hasTwoMatchSets(el) {
 }
 
 function matchSets(el) {
-  return el.querySelectorAll(':scope > qti-simple-match-set');
+  return [...el.children].filter(child => isChildElement(child, 'qti-simple-match-set'));
 }
 
 /**
@@ -120,6 +127,11 @@ export function parseMatchInteraction(bodyXml, responseDeclarations) {
   }
 
   return {
+    extraAttributes: extraAttributesOf(root, [
+      'response-identifier',
+      'shuffle',
+      'max-associations',
+    ]),
     responseIdentifier: root.getAttribute('response-identifier') || RESPONSE_IDENTIFIER,
     prompt: getPromptHTML(root),
     rows,
@@ -219,6 +231,7 @@ export function buildMatchInteractionXML(state, _questionType, declarationSchema
 
   const interactionEl = buildXmlNode({
     tag: 'qti-match-interaction',
+    extraAttributes: state.extraAttributes,
     attrs: {
       'response-identifier': responseIdentifier,
       shuffle: 'true',

@@ -1,6 +1,8 @@
 import { ref, computed } from 'vue';
-import { parseItem } from '../serialization/parseItem';
+import { parseItemDocument } from '../serialization/parseItem';
 import { assembleItemXml } from '../serialization/assembleItem';
+import { parseHints } from '../serialization/hints';
+import { parseXML } from '../serialization/xml';
 
 /**
  * Composable that parses a raw QTI XML string once and exposes the
@@ -37,10 +39,13 @@ export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {
    */
   const hints = ref([]);
   const parseError = ref(null);
+  let itemDocument;
 
   if (rawXml) {
     try {
-      const model = parseItem(rawXml);
+      const doc = parseXML(rawXml);
+      const model = parseItemDocument(doc);
+      itemDocument = doc;
       identifier.value = model.identifier;
       title.value = model.title;
       label.value = model.label;
@@ -58,6 +63,7 @@ export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {
    * hints, bodyXml, or responseDeclarations change. The interaction parts are
    * only present when the caller passes in bodyXml and responseDeclarations refs.
    */
+  const hadHints = hints.value.length > 0;
   const rawData = computed(() =>
     assembleItemXml({
       identifier: identifier.value,
@@ -67,6 +73,7 @@ export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {
       bodyXml: bodyXml?.value ?? '',
       responseDeclarations: responseDeclarations?.value ?? [],
       hints: hints.value,
+      hadHints,
     }),
   );
 
@@ -77,6 +84,7 @@ export default function useQtiItem(rawXml, { bodyXml, responseDeclarations } = {
     itemBodyXml,
     interactions,
     hints,
+    previewHints: computed(() => (itemDocument ? parseHints(itemDocument, { preview: true }) : [])),
     parseError,
     rawData,
   };

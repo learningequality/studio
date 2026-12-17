@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from lxml import etree
 
@@ -419,6 +420,14 @@ class StyledItemTests(unittest.TestCase):
         result = validate_qti_item(STYLED_ITEM)
         self.assertTrue(result.is_valid)
         self.assertEqual(result.errors, [])
+
+
+def test_accepts_mathml_after_editing_prefixed_formula():
+    fixture = (
+        Path(__file__).parent / "fixtures" / "editor" / "prefixed_mathml_edited.xml"
+    )
+    result = validate_qti_item(fixture.read_bytes())
+    assert result.is_valid, result.errors
 
 
 class SchemaReuseTests(unittest.TestCase):

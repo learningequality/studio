@@ -1,5 +1,13 @@
-import { QuestionType, ValidationError } from './constants';
-import { holdsOnlyHints } from './serialization/hints';
+import { MATHML_NS } from '../TipTapEditor/TipTapEditor/utils/mathml';
+import { schemaKeepsAllContent } from '../TipTapEditor/TipTapEditor/utils/schemaPass';
+import { ID_REFERENCE_ATTRIBUTES, REBUILT_INTERACTIONS } from './serialization/assembleItem';
+import { QtiInteraction, QuestionType, ValidationError } from './constants';
+import {
+  HINT_CATALOG_ID,
+  hasForeignHintContent,
+  hintHasContent,
+  holdsOnlyHints,
+} from './serialization/hints';
 import { parseItem } from './serialization/parseItem';
 import {
   XML_NS,
@@ -9,7 +17,11 @@ import {
   isChildElement,
   parseXML,
 } from './serialization/xml';
-import { isSupportedItem, resolveDescriptor } from './interactions/resolveDescriptor';
+import {
+  isSupportedItem,
+  resolveDescriptor,
+  supportedItemDescriptor,
+} from './interactions/resolveDescriptor';
 
 /**
  * Validate what is wrong with an item as a whole, rather than with one of its interactions:
@@ -93,16 +105,69 @@ function readsOutcome(root) {
   return root.querySelector('[outcome-identifier], qti-printed-variable') !== null;
 }
 
-/**
- * Whether this item holds outside its body only what the editor writes or regenerates.
- * Response processing and outcome declarations belong to the editor, which regenerates
- * them on every save.
- *
- * @param {string} rawData - The item's XML
- * @returns {boolean}
- */
-function keepsItemContent(rawData) {
-  const root = parseXML(rawData).documentElement;
+const xmlTokens = value => value.split(/[ \t\r\n]+/).filter(Boolean);
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+function losesInteractionReference(root, keepsHintCatalog) {
+  const droppedIds = new Set(
+    [...root.querySelectorAll('*')]
+      .filter(el => !el.matches(REBUILT_INTERACTIONS))
+      .flatMap(el => [el.getAttribute('id'), el.getAttributeNS(XML_NS, 'id')])
+      .filter(Boolean)
+      .map(id => xmlTokens(id).join(' ')),
+  );
+  if (keepsHintCatalog) droppedIds.delete(HINT_CATALOG_ID);
+  return [...root.querySelectorAll(`${REBUILT_INTERACTIONS}, [xref]`)].some(
+    el =>
+      (el.namespaceURI === MATHML_NS && droppedIds.has(el.getAttribute('xref')?.trim())) ||
+      (el.matches(REBUILT_INTERACTIONS) &&
+        ID_REFERENCE_ATTRIBUTES.some(name =>
+          xmlTokens(el.getAttribute(name) || '').some(id => droppedIds.has(id)),
+        )),
+  );
+}
+
+function losesPreformattedNewline(el, namespace) {
+  if (el.localName !== 'pre' || el.namespaceURI !== namespace) return false;
+  const first = [...el.childNodes].find(
+    node =>
+      node.nodeType === Node.ELEMENT_NODE ||
+      (node.nodeValue &&
+        (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE)),
+  );
+  return /^[\n\r]/.test(first?.nodeValue ?? '');
+}
+
+function hasUnsupportedMarkup(root, canWriteHints) {
+  return [...root.querySelectorAll('*')].some(el => {
+    const id = el.getAttribute('id');
+    const xmlId = el.getAttributeNS(XML_NS, 'id');
+    return (
+      el.hasAttributeNS(XSI_NS, 'type') ||
+      (el.localName === 'math' && el.textContent.includes('\r')) ||
+      losesPreformattedNewline(el, root.namespaceURI) ||
+      hasForeignHintContent(el, root.namespaceURI) ||
+      (canWriteHints &&
+        (xmlId?.trim() === HINT_CATALOG_ID ||
+          (id?.trim() === HINT_CATALOG_ID &&
+            !(
+              isChildElement(el, 'qti-catalog') &&
+              isChildElement(el.parentElement, 'qti-catalog-info') &&
+              el.parentElement.parentElement === root
+            )))) ||
+      ((id !== null ||
+        xmlId !== null ||
+        el.hasAttribute('href') ||
+        el.hasAttributeNS(XLINK_NS, 'href')) &&
+        el.closest('math') !== null) ||
+      (el.localName === 'annotation-xml' &&
+        el.closest('math') !== null &&
+        [...el.querySelectorAll('*')].some(child => child.namespaceURI !== MATHML_NS))
+    );
+  });
+}
+
+function keepsItemContent(root) {
   return (
     attributesOf(root).every(isEditorRootAttribute) &&
     contentChildrenOf(root).every(
@@ -114,16 +179,62 @@ function keepsItemContent(rawData) {
   );
 }
 
-/**
- * Whether the editor can edit this parsed, non-blank item faithfully; it shows any other
- * item read-only.
- *
- * @param {{ interactions: Array, itemBodyXml: string }} item - The parsed item
- * @param {string} rawData - The item's XML
- * @returns {boolean}
- */
-export function isEditableItem({ interactions, itemBodyXml }, rawData) {
-  return isSupportedItem(interactions, itemBodyXml) && keepsItemContent(rawData);
+export function isDisplayableItem({ interactions, itemBodyXml }, rawData) {
+  return (
+    isSupportedItem(interactions, itemBodyXml) &&
+    keepsItemContent(parseXML(rawData).documentElement)
+  );
+}
+
+function keepsItemStructure(rawData, hints) {
+  const root = parseXML(rawData).documentElement;
+  if (!keepsItemContent(root)) return false;
+  if (root.querySelector('qti-prompt table')) return false;
+  if (
+    [...root.querySelectorAll('span[lang], span[dir]')].some(
+      span => span.closest('qti-item-body, qti-html-content') && !span.closest('math'),
+    )
+  )
+    return false;
+  return (
+    !hasUnsupportedMarkup(root, hints.length > 0) &&
+    !losesInteractionReference(root, hints.some(hintHasContent)) &&
+    !root.querySelector(
+      '[data-catalog-idref], [data-mathml], ' +
+        'qti-text-entry-interaction[string-identifier], qti-text-entry-interaction[pattern-mask], ' +
+        'qti-order-interaction[max-choices]',
+    ) &&
+    ![...root.querySelectorAll('qti-order-interaction[min-choices]')].some(
+      el => !/^[+-]?0+$/.test(el.getAttribute('min-choices').trim()),
+    ) &&
+    ![
+      ...root.querySelectorAll(
+        'qti-match-interaction[min-associations], qti-associate-interaction[min-associations]',
+      ),
+    ].some(el => !/^[+-]?0+$/.test(el.getAttribute('min-associations').trim()))
+  );
+}
+
+function* fieldsWithHints(fields, hints) {
+  yield* fields;
+  for (const { content } of hints) yield { html: content };
+}
+
+export function isEditableItem({ interactions, itemBodyXml, hints }, rawData) {
+  const descriptor = supportedItemDescriptor(interactions, itemBodyXml);
+  if (!descriptor || !keepsItemStructure(rawData, hints)) return false;
+  const { bodyXml, responseDeclarations } = interactions[0];
+  if (
+    descriptor.type === QtiInteraction.INLINE_CHOICE &&
+    [...parseXML(bodyXml).querySelectorAll('qti-inline-choice')].some(
+      option => option.childElementCount,
+    )
+  )
+    return false;
+  const fields = descriptor.richTextFieldsFromXml
+    ? descriptor.richTextFieldsFromXml(bodyXml)
+    : descriptor.richTextFields(descriptor.parse(bodyXml, responseDeclarations));
+  return schemaKeepsAllContent(fieldsWithHints(fields, hints));
 }
 
 /**

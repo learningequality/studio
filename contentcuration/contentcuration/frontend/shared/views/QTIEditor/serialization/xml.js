@@ -1,3 +1,5 @@
+import { MATHML_NS, mathMLLatex, parseMathML } from '../../TipTapEditor/TipTapEditor/utils/mathml';
+
 /**
  * DOM helpers for reading and building QTI XML.
  *
@@ -83,6 +85,38 @@ const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 const DROPPED_ELEMENTS = new Set(['noscript', 'script', 'style']);
 const RAW_TEXT_ELEMENTS = new Set(['iframe', 'noembed', 'noframes', 'plaintext', 'xmp']);
 
+function normalizeMathML(node, legacyNamespace) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return xmlDoc.importNode(node, true);
+
+  const isMathML = node.namespaceURI === MATHML_NS || node.namespaceURI === legacyNamespace;
+  const element = isMathML
+    ? xmlDoc.createElementNS(MATHML_NS, node.localName)
+    : xmlDoc.createElementNS(node.namespaceURI, node.tagName);
+  for (const attr of attributesOf(node)) {
+    element.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+  }
+  if (isMathML && node.localName === 'annotation-xml') {
+    for (const child of node.childNodes) element.appendChild(xmlDoc.importNode(child, true));
+    return element;
+  }
+  for (const child of node.childNodes) {
+    element.appendChild(normalizeMathML(child, legacyNamespace));
+  }
+  return element;
+}
+
+function mathPlaceholder(node, doc, namespace) {
+  const math = normalizeMathML(node, node.namespaceURI === MATHML_NS ? undefined : namespace);
+  const latex = mathMLLatex(math);
+  const span = doc.createElement('span');
+  if (latex) span.setAttribute('data-latex', latex);
+  span.setAttribute(
+    'data-mathml',
+    new XMLSerializer().serializeToString(math).replace(/\r/g, '&#13;'),
+  );
+  return span;
+}
+
 /**
  * Re-create a node parsed from HTML inside the XML document.
  *
@@ -109,6 +143,24 @@ function adoptNode(node, doc = xmlDoc, plainNamespace = XHTML_NS) {
   }
 
   const namespace = node.namespaceURI;
+  if (
+    doc !== xmlDoc &&
+    node.localName === 'math' &&
+    (namespace === MATHML_NS || namespace === plainNamespace)
+  ) {
+    return mathPlaceholder(node, doc, plainNamespace);
+  }
+  if (
+    doc === xmlDoc &&
+    namespace === XHTML_NS &&
+    node.localName === 'span' &&
+    node.hasAttribute('data-mathml')
+  ) {
+    const math = parseMathML(node.getAttribute('data-mathml'));
+    if (math) return doc.importNode(math, true);
+    node.removeAttribute('data-mathml');
+    if (!node.hasAttributes() && !node.hasChildNodes()) return null;
+  }
   const el =
     !namespace || namespace === plainNamespace
       ? doc.createElement(node.localName)
@@ -128,7 +180,15 @@ function adoptNode(node, doc = xmlDoc, plainNamespace = XHTML_NS) {
 
   for (const attr of node.attributes) {
     // A literal xmlns attribute would re-introduce the namespace we just dropped.
-    if (attr.name !== 'xmlns') {
+    if (
+      attr.name !== 'xmlns' &&
+      !(
+        doc !== xmlDoc &&
+        namespace === plainNamespace &&
+        attr.namespaceURI === XMLNS_NS &&
+        attr.value === MATHML_NS
+      )
+    ) {
       el.setAttribute(attr.name, attr.value);
     }
   }
@@ -153,12 +213,31 @@ export const QTI_SCHEMA_LOCATION =
 
 export const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
+export function isXmlTrue(value) {
+  return /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/.test(value);
+}
+
 /**
  * @param {Element} el
  * @returns {Attr[]} The element's attributes, less namespace declarations
  */
 export function attributesOf(el) {
   return [...el.attributes].filter(attr => attr.namespaceURI !== XMLNS_NS);
+}
+
+export function extraAttributesOf(el, ownNames) {
+  const extras = attributesOf(el).filter(
+    ({ namespaceURI, name }) => namespaceURI || !ownNames.includes(name),
+  );
+  if (extras.length) {
+    return extras.map(({ namespaceURI, name, value }) => ({ namespaceURI, name, value }));
+  }
+}
+
+function setExtraAttributes(el, extras = []) {
+  for (const { namespaceURI, name, value } of extras) {
+    el.setAttributeNS(namespaceURI, name, value);
+  }
 }
 
 /**
@@ -233,12 +312,13 @@ export function serializeAsHtml(nodes, namespace = null) {
  *                                                  as children; mutually exclusive with children
  * @returns {Element}
  */
-export function buildXmlNode({ tag, attrs = {}, children, innerHTML }) {
+export function buildXmlNode({ tag, attrs = {}, extraAttributes, children, innerHTML }) {
   if (children !== undefined && innerHTML !== undefined) {
     throw new Error('buildXmlNode: "children" and "innerHTML" are mutually exclusive');
   }
 
   const el = xmlDoc.createElement(tag);
+  setExtraAttributes(el, extraAttributes);
 
   for (const [name, value] of Object.entries(attrs)) {
     if (value !== null && value !== undefined) {

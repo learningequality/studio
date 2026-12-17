@@ -3,11 +3,55 @@
  * body, hints, and the outcome declarations and response processing that score it.
  */
 
+import { MATHML_NS } from '../../TipTapEditor/TipTapEditor/utils/mathml';
+import { QtiInteraction } from '../constants';
 import { HINT_CATALOG_ID, HINT_SUPPORT, hintHasContent } from './hints';
 import { QTIDeclaration } from './qti/QTIDeclaration';
 import { QTI_SCHEMA_LOCATION, XSI_NS, buildFloatNode, buildXmlNode, parseXML } from './xml';
 
 const serializer = new XMLSerializer();
+
+export const ID_REFERENCE_ATTRIBUTES = [
+  'aria-activedescendant',
+  'aria-controls',
+  'aria-describedby',
+  'aria-details',
+  'aria-errormessage',
+  'aria-flowto',
+  'aria-labelledby',
+  'aria-owns',
+];
+export const REBUILT_INTERACTIONS = [
+  QtiInteraction.ASSOCIATE,
+  QtiInteraction.CHOICE,
+  QtiInteraction.GAP_MATCH,
+  QtiInteraction.MATCH,
+  QtiInteraction.ORDER,
+  QtiInteraction.TEXT_ENTRY,
+].join(', ');
+
+function removeHintCatalogReferences(body) {
+  for (const interaction of body.querySelectorAll(REBUILT_INTERACTIONS)) {
+    for (const attribute of ID_REFERENCE_ATTRIBUTES) {
+      const ids = interaction
+        .getAttribute(attribute)
+        ?.split(/[ \t\r\n]+/)
+        .filter(Boolean);
+      if (!ids?.includes(HINT_CATALOG_ID)) continue;
+      const remaining = ids.filter(id => id !== HINT_CATALOG_ID);
+      if (remaining.length) interaction.setAttribute(attribute, remaining.join(' '));
+      else interaction.removeAttribute(attribute);
+    }
+  }
+  for (const element of body.querySelectorAll('[xref]')) {
+    if (
+      element.namespaceURI === MATHML_NS &&
+      element.getAttribute('xref').trim() === HINT_CATALOG_ID
+    ) {
+      element.removeAttribute('xref');
+    }
+  }
+}
 
 /**
  * Build the `<qti-catalog-info>` holding the item's hints, or null when there is nothing
@@ -173,6 +217,7 @@ export function assembleItemXml({
   bodyXml,
   responseDeclarations,
   hints = [],
+  hadHints = false,
 }) {
   // Parse each serialized declaration string back into a DOM node so it can be
   // adopted into the assessment item tree via buildXmlNode's importNode logic.
@@ -192,6 +237,7 @@ export function assembleItemXml({
         });
 
   const catalogInfoNode = buildHintCatalogNode(hints);
+  if (hadHints && !catalogInfoNode) removeHintCatalogReferences(itemBodyNode);
   const { outcomeDeclarations, responseProcessing } = buildScoringNodes(declNodes);
 
   const assessmentItemNode = buildXmlNode({

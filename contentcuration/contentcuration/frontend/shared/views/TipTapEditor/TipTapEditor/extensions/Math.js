@@ -1,9 +1,11 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { VueNodeViewRenderer } from '@tiptap/vue-2';
 import LazyMathNodeView from '../components/math/LazyMathNodeView.vue';
+import { mathMLLatex, parseMathML } from '../utils/mathml';
 
 export const Math = Node.create({
   name: 'math',
+  priority: 101,
   group: 'inline',
   inline: true,
 
@@ -11,7 +13,7 @@ export const Math = Node.create({
     return {
       latex: {
         default: null,
-        parseHTML: element => element.getAttribute('data-latex'),
+        parseHTML: () => null,
         renderHTML: attributes => {
           if (!attributes.latex) {
             return {};
@@ -19,11 +21,23 @@ export const Math = Node.create({
           return { 'data-latex': attributes.latex };
         },
       },
+      mathml: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: ({ mathml }) => (mathml ? { 'data-mathml': mathml } : {}),
+      },
     };
   },
 
   parseHTML() {
-    return [{ tag: 'span[data-latex]' }];
+    const getAttrs = element => {
+      const markup = element.getAttribute('data-mathml');
+      const math = parseMathML(markup);
+      if (math) return { latex: mathMLLatex(math), mathml: markup };
+      const latex = element.getAttribute('data-latex');
+      return latex?.trim() ? { latex } : false;
+    };
+    return [{ tag: 'span:is([data-latex], [data-mathml])', getAttrs }];
   },
 
   renderHTML({ HTMLAttributes }) {

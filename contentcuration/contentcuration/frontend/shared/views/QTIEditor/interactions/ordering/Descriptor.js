@@ -48,6 +48,13 @@ export class OrderingInteractionDescriptor extends InteractionDescriptor {
     };
   }
 
+  richTextFields(state) {
+    return [
+      ...super.richTextFields(state),
+      ...state.items.map(({ content }) => ({ html: content })),
+    ];
+  }
+
   /**
    * Parse <qti-order-interaction> body XML + response declarations → OrderingState.
    *

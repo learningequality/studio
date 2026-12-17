@@ -83,7 +83,7 @@
       <!-- .stop: expanding or collapsing the hints must not open the card -->
       <HintsSection
         v-if="showHints"
-        :hints="hints"
+        :hints="isUnsupported ? previewHints : hints"
         :mode="mode"
         @update:hints="onUpdateHints"
         @click.native.stop
@@ -117,7 +117,12 @@
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { AssessmentItemTypes, QuestionType } from '../../constants';
   import useQtiItem from '../../composables/useQtiItem';
-  import { isEditableItem, validateItemShape, validateQtiItem } from '../../validateItem';
+  import {
+    isDisplayableItem,
+    isEditableItem,
+    validateItemShape,
+    validateQtiItem,
+  } from '../../validateItem';
   import InteractionSection from '../InteractionSection/index.vue';
   import HintsSection from '../HintsSection/index.vue';
 
@@ -150,34 +155,46 @@
       // Parse the item XML. rawData is a computed inside useQtiItem that
       // re-assembles the full XML whenever identifier/title/language or the
       // editor refs change — no need to duplicate assembleItemXml here.
-      const { interactions, itemBodyXml, hints, parseError, rawData } = useQtiItem(
+      const { interactions, itemBodyXml, hints, previewHints, parseError, rawData } = useQtiItem(
         props.item.raw_data,
         { bodyXml: currentBodyXml, responseDeclarations: currentResponseDeclarations },
       );
 
       const isQti = computed(() => props.item.type === AssessmentItemTypes.QTI);
 
-      /**
-       * Whether this editor can edit the item's XML faithfully: it is readable, and it is
-       * either blank or holds exactly one interaction this editor knows, in the body shape its
-       * builder writes, and nothing outside the body that an edit would drop.
-       */
       const sourceXml = props.item.raw_data;
-      const isEditableQti = computed(
-        () =>
+      const isPreviewOnly = computed(() => props.mode === 'view' && !listeners.open);
+      const sourceHints = hints.value;
+      let editableSource;
+      const isEditableQti = () =>
+        (editableSource ??=
           !parseError.value &&
           (!sourceXml ||
             isEditableItem(
-              { interactions: interactions.value, itemBodyXml: itemBodyXml.value },
+              {
+                interactions: interactions.value,
+                itemBodyXml: itemBodyXml.value,
+                hints: sourceHints,
+              },
               sourceXml,
-            )),
-      );
+            )));
 
       /**
        * Items authored outside this editor (e.g. Perseus questions) and QTI it cannot edit
        * faithfully are shown as read-only cards.
        */
-      const isUnsupported = computed(() => !isQti.value || !isEditableQti.value);
+      const isDisplayableQti = computed(
+        () =>
+          !parseError.value &&
+          (!sourceXml ||
+            isDisplayableItem(
+              { interactions: interactions.value, itemBodyXml: itemBodyXml.value },
+              sourceXml,
+            )),
+      );
+      const isUnsupported = computed(
+        () => !isQti.value || !(isPreviewOnly.value ? isDisplayableQti.value : isEditableQti()),
+      );
 
       /*
        * Seed the editor refs from the parsed item's first block, which for an inline
@@ -260,8 +277,8 @@
         emit('update:rawData', newVal);
       });
 
-      function onUpdateInteraction({ bodyXml, responseDeclarations }) {
-        editedHere = props.mode === 'edit';
+      function onUpdateInteraction({ bodyXml, responseDeclarations }, { stored = false } = {}) {
+        if (!stored) editedHere = props.mode === 'edit';
         currentBodyXml.value = bodyXml;
         currentResponseDeclarations.value = responseDeclarations;
       }
@@ -275,9 +292,12 @@
        */
       const hasHints = hints.value.length > 0;
 
-      const showHints = computed(
-        () => hasHints && (props.mode === 'edit' ? !isUnsupported.value : props.showAnswers),
-      );
+      const showHints = computed(() => {
+        return props.mode === 'edit'
+          ? !isUnsupported.value && hasHints
+          : props.showAnswers &&
+            (isUnsupported.value ? isQti.value && previewHints.value.length > 0 : hasHints);
+      });
 
       function onUpdateHints(newHints) {
         editedHere = props.mode === 'edit';
@@ -310,6 +330,7 @@
        * remounted for a new question type leaves focus where the author is.
        */
       async function startEditing() {
+        if (!interactionSection.value) await nextTick();
         await interactionSection.value?.focus();
         // Once the opened question has rendered, as it makes the card taller.
         await nextTick();
@@ -366,8 +387,6 @@
           questionTypes: [currentQuestionType.value],
           allowFreeResponse: props.allowFreeResponse,
         });
-        // Publishing reads the stored XML. Skipped while open: each edit is stored as the
-        // editor validates it.
         return (
           itemErrors.length > 0 ||
           errors.value.length > 0 ||
@@ -394,6 +413,7 @@
         onUpdateInteraction,
         onUpdateErrors,
         hints,
+        previewHints,
         showHints,
         onUpdateHints,
       };

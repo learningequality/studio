@@ -1,5 +1,6 @@
 import { inject, provide, ref } from 'vue';
 import { findChildren } from '@tiptap/core';
+import { mathMLText, parseMathML } from '../../../TipTapEditor/TipTapEditor/utils/mathml';
 import { qtiEditorStrings } from '../../qtiEditorStrings';
 
 const PassageGapsSymbol = Symbol('gapMatchPassageGaps');
@@ -28,7 +29,8 @@ function formulaText(latex) {
   return latex;
 }
 
-const holdsFormula = gap => findChildren(gap, node => Boolean(node.attrs.latex)).length > 0;
+const holdsFormula = gap => findChildren(gap, node => Boolean(node.attrs.latex?.trim())).length > 0;
+const formulaAlternativeText = new WeakMap();
 
 export function loadFormulaSpeech(gaps) {
   if (!speakLatex.value && gaps.some(holdsFormula)) loadSpeech();
@@ -56,17 +58,19 @@ export function injectPassageGaps() {
 }
 
 /**
- * A gap's answer as plain text. A formula has no text of its own, so it reads as MathLive
- * speaks it, as the formula's own field does. Until MathLive loads, it reads as its LaTeX, which
- * is what the formula's field shows until then. Reactive: it changes when MathLive loads.
- *
  * @param {import('@tiptap/pm/model').Node} node - The gap node
  * @returns {string}
  */
 export function gapAnswerText(node) {
-  return node.textBetween(0, node.content.size, ' ', leaf =>
-    leaf.attrs.latex ? formulaText(leaf.attrs.latex) : '',
-  );
+  return node.textBetween(0, node.content.size, ' ', leaf => {
+    const { latex, mathml } = leaf.attrs;
+    if (latex?.trim()) return formulaText(latex);
+    if (!mathml) return '';
+    if (!formulaAlternativeText.has(leaf)) {
+      formulaAlternativeText.set(leaf, mathMLText(parseMathML(mathml)));
+    }
+    return formulaAlternativeText.get(leaf);
+  });
 }
 
 /**

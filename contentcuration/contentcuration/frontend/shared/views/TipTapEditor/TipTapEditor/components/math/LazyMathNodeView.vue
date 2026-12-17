@@ -4,13 +4,22 @@
     as="span"
     class="math-node-wrapper"
   >
-    <div
-      v-if="!mathComponentLoaded"
+    <span
+      v-if="!node.attrs.latex"
+      :dir="mathDirection"
+    >{{ mathText }}</span>
+    <component
+      :is="canEdit ? 'button' : 'span'"
+      v-else-if="!MathNodeViewComponent || fallbackFocused"
+      :type="canEdit ? 'button' : null"
+      :data-latex="node.attrs.latex"
       class="math-loading"
       @click="openEditor"
+      @focus="fallbackFocused = true"
+      @blur="fallbackFocused = false"
     >
-      {{ node.attrs.latex }}
-    </div>
+      <bdi :dir="mathDirection">{{ mathText || node.attrs.latex }}</bdi>
+    </component>
     <component
       :is="MathNodeViewComponent"
       v-else
@@ -19,6 +28,8 @@
       :getPos="getPos"
       :updateAttributes="updateAttributes"
       :deleteNode="deleteNode"
+      :fallbackText="mathText || node.attrs.latex"
+      :fallbackDirection="mathDirection"
     />
   </NodeViewWrapper>
 
@@ -27,8 +38,9 @@
 
 <script>
 
-  import { defineComponent, ref, onMounted } from 'vue';
+  import { computed, defineComponent, inject, ref, shallowRef, watch } from 'vue';
   import { NodeViewWrapper } from '@tiptap/vue-2';
+  import { mathMLText, parseMathML } from '../../utils/mathml';
 
   export default defineComponent({
     name: 'LazyMathNodeView',
@@ -36,34 +48,47 @@
       NodeViewWrapper,
     },
     setup(props) {
-      const mathComponentLoaded = ref(false);
-      const MathNodeViewComponent = ref(null);
+      const MathNodeViewComponent = shallowRef(null);
+      const fallbackFocused = ref(false);
+      const math = computed(() => parseMathML(props.node.attrs.mathml));
+      const editorMode = inject('editorMode');
+      const canEdit = computed(() => editorMode.value === 'edit');
 
-      // Must have all props defined to match the original component
+      watch(canEdit, editing => {
+        if (!editing) fallbackFocused.value = false;
+      });
+
       const openEditor = () => {
+        if (!canEdit.value) return;
         props.editor.emit('open-math-editor', {
           pos: props.getPos(),
           latex: props.node.attrs.latex,
         });
       };
 
-      onMounted(async () => {
-        try {
-          // Load the actual MathNodeView component
-          const { default: MathNodeView } = await import(
-            /* webpackChunkName: "mathlive" */ './MathNodeView.vue'
-          );
-          MathNodeViewComponent.value = MathNodeView;
-          mathComponentLoaded.value = true;
-        } catch (error) {
-          // eslint-disable-next-line no-console
-          console.error('Failed to load MathLive:', error);
-        }
-      });
+      watch(
+        () => Boolean(props.node.attrs.latex),
+        async hasLatex => {
+          if (!hasLatex || MathNodeViewComponent.value) return;
+          try {
+            const { default: MathNodeView } = await import(
+              /* webpackChunkName: "mathlive" */ './MathNodeView.vue'
+            );
+            MathNodeViewComponent.value = MathNodeView;
+          } catch (error) {
+            // eslint-disable-next-line no-console
+            console.error('Failed to load MathLive:', error);
+          }
+        },
+        { immediate: true },
+      );
 
       return {
-        mathComponentLoaded,
+        mathText: computed(() => mathMLText(math.value)),
+        mathDirection: computed(() => math.value?.getAttribute('dir') || 'auto'),
         MathNodeViewComponent,
+        fallbackFocused,
+        canEdit,
         openEditor,
       };
     },
@@ -107,13 +132,13 @@
     padding: 2px 4px;
     font-family: 'Courier New', monospace;
     font-size: 0.9em;
-    cursor: pointer;
     background-color: #f1f3f5;
     border-radius: 4px;
   }
 
-  .math-loading:hover {
-    background-color: #e9ecef;
+  button.math-loading {
+    cursor: pointer;
+    border: 0;
   }
 
 </style>

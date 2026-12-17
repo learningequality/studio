@@ -18,6 +18,28 @@ const SOLVE_Y3 = '<p>Solve <span data-latex="y^3"></span> for x</p>';
 
 const parseXmlString = xml => parseXML(xml).documentElement;
 
+it('removes only one slot when a repeated distractor is deleted', () => {
+  const state = parse(ASSOCIATE_XML.replace('match-max="1">Lysander', 'match-max="8">Lysander'), [
+    ASSOCIATE_DECL_XML,
+  ]);
+  state.distractors.pop();
+  const { bodyXml } = buildXML(state, QuestionType.ASSOCIATE, SCHEMA);
+  expect(
+    parseXmlString(bodyXml)
+      .querySelector('[identifier="choice_eee55555"]')
+      .getAttribute('match-max'),
+  ).toBe('7');
+});
+
+it('raises an imported association limit that would exclude an edited key', () => {
+  const state = parse(ASSOCIATE_XML.replace('max-associations="2"', 'max-associations="3"'), [
+    ASSOCIATE_DECL_XML,
+  ]);
+  state.pairs.push(...state.pairs);
+  const { bodyXml } = buildXML(state, QuestionType.ASSOCIATE, SCHEMA);
+  expect(parseXmlString(bodyXml).getAttribute('max-associations')).toBe('4');
+});
+
 describe('parse()', () => {
   describe('fallbacks', () => {
     it('seeds one pair of two blank choices with distinct ids when bodyXml is empty', () => {

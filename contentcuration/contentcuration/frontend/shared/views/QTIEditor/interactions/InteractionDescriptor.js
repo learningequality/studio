@@ -29,6 +29,10 @@ const REQUIRED_METHODS = [
 ];
 
 export class InteractionDescriptor {
+  richTextFields({ prompt }) {
+    return [{ html: prompt }];
+  }
+
   /**
    * @param {object} options
    * @param {string} options.type - The interaction's XML tag name, e.g. 'qti-choice-interaction'
