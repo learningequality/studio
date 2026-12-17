@@ -99,9 +99,14 @@ class OrganizationMemberSerializer(BulkModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("organization", None)
         validated_data.pop("user", None)
-        return super(OrganizationMemberSerializer, self).update(
-            instance, validated_data
-        )
+        changed_data = {
+            attr: value
+            for attr, value in validated_data.items()
+            if getattr(instance, attr) != value
+        }
+        if not changed_data:
+            return instance
+        return super(OrganizationMemberSerializer, self).update(instance, changed_data)
 
 
 class OrganizationFilter(FilterSet):

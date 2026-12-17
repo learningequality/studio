@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
@@ -89,6 +89,47 @@ describe('OrganizationUsersTable', () => {
     await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
 
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
+  });
+
+  it("omits the member's current role from their options menu", async () => {
+    render(OrganizationUsersTable, { localVue, router, store: createStore(), props: baseProps() });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'bob@example.com' }),
+      }),
+    );
+
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByText(organizationStrings.makeEditor$())).toBeInTheDocument();
+    expect(within(menu).getByText(organizationStrings.makeAdmin$())).toBeInTheDocument();
+    expect(within(menu).queryByText(organizationStrings.makeViewer$())).not.toBeInTheDocument();
+  });
+
+  it("omits an editor's role from that editor's options menu", async () => {
+    const props = baseProps();
+    props.members.push({
+      id: 'role-3',
+      user_first_name: 'Eve',
+      user_last_name: 'Editor',
+      user_name: 'Eve Editor',
+      user_email: 'eve@example.com',
+      role: 'editor',
+    });
+    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'eve@example.com' }),
+      }),
+    );
+
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByText(organizationStrings.makeViewer$())).toBeInTheDocument();
+    expect(within(menu).getByText(organizationStrings.makeAdmin$())).toBeInTheDocument();
+    expect(within(menu).queryByText(organizationStrings.makeEditor$())).not.toBeInTheDocument();
   });
 
   it('hides the options button for the sole active admin', () => {

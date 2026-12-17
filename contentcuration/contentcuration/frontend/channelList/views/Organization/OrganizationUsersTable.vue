@@ -144,7 +144,7 @@
           member.user_name || member.user_email,
           member.user_email,
           organizationStrings[`${roleLabels[member.role] || member.role}$`](),
-          { type: 'member', id: member.id, email: member.user_email },
+          { type: 'member', id: member.id, email: member.user_email, role: member.role },
         ]);
         const invitationRows = this.invitations.map(invitation => [
           `${invitation.first_name || ''} ${invitation.last_name || ''}`.trim() || invitation.email,
@@ -172,12 +172,12 @@
             { label: organizationStrings.revokeInvitation$(), value: 'revoke' },
           ];
         }
-        return [
+        const roleOptions = [
           { label: organizationStrings.makeViewer$(), value: OrganizationRoles.VIEWER },
           { label: organizationStrings.makeEditor$(), value: OrganizationRoles.EDITOR },
           { label: organizationStrings.makeAdmin$(), value: OrganizationRoles.ADMIN },
-          { label: organizationStrings.closeRole$(), value: 'close' },
-        ];
+        ].filter(option => option.value !== target.role);
+        return [...roleOptions, { label: organizationStrings.closeRole$(), value: 'close' }];
       },
       handleSelect(option, target) {
         if (target.type === 'pending') {

@@ -486,6 +486,35 @@ class OrganizationMembershipUpdateTestCase(OrganizationAPITestCase):
         self.viewer_membership.refresh_from_db()
         self.assertEqual(self.viewer_membership.role, ORGANIZATION_EDITOR)
 
+    def test_update_to_current_role_does_not_save(self):
+        updated_at = self.viewer_membership.updated_at
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(self.viewer_membership),
+            {"role": ORGANIZATION_VIEWER},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.viewer_membership.refresh_from_db()
+        self.assertEqual(self.viewer_membership.role, ORGANIZATION_VIEWER)
+        self.assertEqual(self.viewer_membership.updated_at, updated_at)
+
+    def test_update_to_current_role_saves_other_changed_fields(self):
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(self.viewer_membership),
+            {"role": ORGANIZATION_VIEWER, "description": "New"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.viewer_membership.refresh_from_db()
+        self.assertEqual(self.viewer_membership.role, ORGANIZATION_VIEWER)
+        self.assertEqual(self.viewer_membership.description, "New")
+
     def test_editor_cannot_update_membership(self):
         self.authenticate_as(self.editor_user)
 
