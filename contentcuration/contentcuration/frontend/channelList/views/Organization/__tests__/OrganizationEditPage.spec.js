@@ -1,11 +1,11 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationEditPage from '../OrganizationEditPage.vue';
 import { RouteNames } from '../../../constants';
-import { Organization } from 'shared/data/resources';
+import { Invitation, Organization, OrganizationRole } from 'shared/data/resources';
 import { organizationStrings } from 'shared/strings/organizationStrings';
 
 const localVue = createLocalVue();
@@ -18,6 +18,8 @@ const createStore = () => {
       connection: { online: true },
     },
     getters: {
+      currentUserId: () => 'user-ann',
+      isAdmin: () => false,
       snackbarIsVisible: () => false,
       snackbarOptions: () => null,
     },
@@ -108,6 +110,92 @@ describe('OrganizationEditPage', () => {
     ).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Alpha/ })).toBeInTheDocument();
     expect(Organization.fetchChannels).toHaveBeenCalledWith('org-1');
+  });
+
+  it('shows the not-admin message on the sharing tab after the user demotes themselves', async () => {
+    const ownRole = {
+      id: 'role-ann',
+      user: 'user-ann',
+      user_name: 'Ann',
+      user_email: 'ann@example.com',
+      role: 'admin',
+    };
+    const otherAdminRole = {
+      id: 'role-bob',
+      user: 'user-bob',
+      user_name: 'Bob',
+      user_email: 'bob@example.com',
+      role: 'admin',
+    };
+    Organization.fetchModel
+      .mockResolvedValueOnce({ id: 'org-1', name: 'Acme', description: '', role: 'admin' })
+      .mockResolvedValueOnce({ id: 'org-1', name: 'Acme', description: '', role: 'editor' });
+    jest.spyOn(OrganizationRole, 'fetchCollection').mockResolvedValue([ownRole, otherAdminRole]);
+    jest.spyOn(OrganizationRole, 'update').mockResolvedValue({ ...ownRole, role: 'editor' });
+    jest.spyOn(Invitation, 'fetchCollection').mockResolvedValue([]);
+    const router = createRouter('/organization/org-1/sharing');
+    render(OrganizationEditPage, {
+      localVue,
+      router,
+      store: createStore(),
+      props: { organizationId: 'org-1', tab: 'sharing' },
+    });
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationStrings.makeEditor$()));
+
+    const notAdmin = await screen.findByText(organizationStrings.notAdmin$());
+    expect(screen.queryByRole('textbox', { name: 'Email' })).not.toBeInTheDocument();
+    await waitFor(() => expect(notAdmin).toHaveFocus());
+  });
+
+  it('leaves the organization after the user removes themselves from it', async () => {
+    const ownRole = {
+      id: 'role-ann',
+      user: 'user-ann',
+      user_name: 'Ann',
+      user_email: 'ann@example.com',
+      role: 'admin',
+    };
+    const otherAdminRole = {
+      id: 'role-bob',
+      user: 'user-bob',
+      user_name: 'Bob',
+      user_email: 'bob@example.com',
+      role: 'admin',
+    };
+    Organization.fetchModel.mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme',
+      description: '',
+      role: 'admin',
+    });
+    jest.spyOn(OrganizationRole, 'fetchCollection').mockResolvedValue([ownRole, otherAdminRole]);
+    jest.spyOn(OrganizationRole, 'delete').mockResolvedValue();
+    jest.spyOn(Invitation, 'fetchCollection').mockResolvedValue([]);
+    const router = createRouter('/organization/org-1/sharing');
+    render(OrganizationEditPage, {
+      localVue,
+      router,
+      store: createStore(),
+      props: { organizationId: 'org-1', tab: 'sharing' },
+    });
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: organizationStrings.optionsFor$({ email: 'ann@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationStrings.closeRole$()));
+    await user.click(screen.getByRole('button', { name: organizationStrings.closeRoleConfirm$() }));
+
+    await waitFor(() => expect(router.currentRoute.name).toBe(RouteNames.MY_ORGANIZATIONS));
   });
 
   it('navigates to the "last" route when the close button is clicked', async () => {

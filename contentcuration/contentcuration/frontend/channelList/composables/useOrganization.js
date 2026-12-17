@@ -47,5 +47,6 @@ export function useOrganization(getOrganizationId) {
     organization,
     update,
     create,
+    refresh: load,
   };
 }
