@@ -1,7 +1,11 @@
+import { screen, waitFor } from '@testing-library/vue';
+import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import { editors, registry } from '../index';
+import { blankInteraction } from '../../conversion/__tests__/questions';
 import { renderFocused } from './renderFocused';
+import { CLOSE_CARD, renderExistingQuestion, renderNewQuestion } from './renderInCard';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
 jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
@@ -15,6 +19,9 @@ jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
 /**
  * The card focuses an editor's question when it opens, through the editor's focus(), and
  * nothing else does: so every editor has to provide one.
+ *
+ * Every editor renders its messages through the card's reveal: none as a new question opens,
+ * all once the card closes. Which field reveals which message is tested per editor.
  */
 
 const QUESTION = '<p>Which planet is closest to the Sun?</p>';
@@ -54,4 +61,80 @@ describe('every interaction editor', () => {
       expect(document.activeElement).toHaveValue(QUESTION);
     },
   );
+
+  // Every message, announced or not, such as a chip list's.
+  const messages = () =>
+    [...document.querySelectorAll('.validation-message')].map(message =>
+      message.textContent.trim(),
+    );
+
+  // The card has opened once its question has focus.
+  const opened = () => waitFor(() => expect(document.activeElement).toHaveValue(''));
+
+  const blankProps = type => {
+    const [questionType] = registry[type].questionTypes;
+    return {
+      mode: 'edit',
+      questionType,
+      interaction: blankInteraction(questionType),
+      teleportTargetId: 'settings-target',
+    };
+  };
+
+  // What the editor shows of a blank question with no card around it to hold any back.
+  async function messagesWithoutCard(type) {
+    const { unmount } = renderFocused(editors[type], {
+      props: blankProps(type),
+      routes: new VueRouter(),
+    });
+    await opened();
+    const shown = messages();
+    unmount();
+    return shown;
+  }
+
+  describe('on a new question', () => {
+    const renderNew = type =>
+      renderNewQuestion(editors[type], {
+        props: blankProps(type),
+        routes: new VueRouter(),
+      });
+
+    it.each(Object.keys(editors))('%s shows no messages when it opens', async type => {
+      renderNew(type);
+      await opened();
+
+      expect(messages()).toEqual([]);
+    });
+
+    it.each(Object.keys(editors))(
+      '%s shows every message a question that is not new shows once its card closes',
+      async type => {
+        const user = userEvent.setup();
+        const shownWhenNotNew = await messagesWithoutCard(type);
+        renderNew(type);
+        await opened();
+
+        await user.click(screen.getByRole('button', { name: CLOSE_CARD }));
+
+        expect(shownWhenNotNew).not.toEqual([]);
+        expect(messages()).toEqual(shownWhenNotNew);
+      },
+    );
+  });
+
+  describe('on a question that is not new', () => {
+    it.each(Object.keys(editors))('%s shows every message as soon as it opens', async type => {
+      const shownWithoutCard = await messagesWithoutCard(type);
+      renderExistingQuestion(editors[type], {
+        props: blankProps(type),
+        routes: new VueRouter(),
+      });
+
+      await opened();
+
+      expect(shownWithoutCard).not.toEqual([]);
+      expect(messages()).toEqual(shownWithoutCard);
+    });
+  });
 });

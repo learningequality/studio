@@ -5,6 +5,7 @@ import VueRouter from 'vue-router';
 import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
 import ChoiceInteractionEditor from '../Editor.vue';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 
 import {
   CHOICE_SINGLE_SELECT_XML,
@@ -18,6 +19,7 @@ import {
 } from '../../../utils/testingFixtures';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { blankInteraction } from '../../../conversion/__tests__/questions';
 import { dragSortStrings as dragTr } from 'shared/views/dragSort/dragSortStrings';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
@@ -521,12 +523,6 @@ describe('ChoiceInteractionEditor', () => {
     </qti-response-declaration>`;
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 
-    afterEach(() => {
-      if (jest.isMockFunction(document.hasFocus)) {
-        document.hasFocus.mockRestore();
-      }
-    });
-
     it.each([
       [QuestionType.SINGLE_SELECT, 'single'],
       [QuestionType.MULTI_SELECT, 'multiple'],
@@ -551,9 +547,7 @@ describe('ChoiceInteractionEditor', () => {
       // Delete Venus and Earth, keeping Mercury, the correct choice.
       await fireEvent.click(deleteButtons()[2]);
       const lastDeleteButton = deleteButtons()[1];
-      // Browsers fire focusout when the focused Delete button's row is removed, and keep the
-      // document focused; jsdom does neither.
-      jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+      // Browsers fire focusout when the focused Delete button's row is removed; jsdom does not.
       await fireEvent.focusOut(lastDeleteButton);
       await fireEvent.click(lastDeleteButton);
       expect(screen.getByText(tr.$tr('warningSingleChoice'))).toBeInTheDocument();
@@ -881,6 +875,73 @@ describe('ChoiceInteractionEditor', () => {
       await fireEvent.click(infoBtn);
       await fireEvent.click(screen.getByRole('button', { name: tr.$tr('closeBtnLabel') }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on a new question', () => {
+    const renderNew = async () => {
+      renderNewQuestion(ChoiceInteractionEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.SINGLE_SELECT,
+          interaction: blankInteraction(QuestionType.SINGLE_SELECT),
+          teleportTargetId: 'test-settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      // The card has opened once its question has focus.
+      await waitFor(() => expect(document.activeElement).toHaveValue(''));
+    };
+
+    it("shows an answer's messages once the author leaves it, and no other answer's", async () => {
+      const user = userEvent.setup();
+      await renderNew();
+      await user.click(screen.getByRole('button', { name: tr.addChoiceBtn$() }));
+
+      // The added answer opens focused.
+      await user.tab();
+
+      const [first, added] = within(screen.getByRole('list')).getAllByRole('listitem');
+      expect(within(added).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+      expect(within(first).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+      expect(screen.getByText(tr.errorNoCorrectAnswer$())).toBeInTheDocument();
+    });
+
+    it('shows no answer messages while the author has left only the question', async () => {
+      const user = userEvent.setup();
+      await renderNew();
+
+      await user.tab();
+
+      expect(screen.getByText(tr.errorPromptRequired$())).toBeInTheDocument();
+      expect(screen.queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+      expect(screen.queryByText(tr.errorNoCorrectAnswer$())).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on a question that is not new', () => {
+    it('shows the messages of an answer the author adds once it is left', async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(ChoiceInteractionEditor, {
+        props: {
+          mode: 'edit',
+          questionType: QuestionType.SINGLE_SELECT,
+          interaction: blockWithDecl(CHOICE_SINGLE_SELECT_XML, SINGLE_DECL),
+          teleportTargetId: 'test-settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      const added = () => within(screen.getByRole('list')).getAllByRole('listitem').at(-1);
+      await user.click(screen.getByRole('button', { name: tr.addChoiceBtn$() }));
+      expect(within(added()).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+      // Its error icon, which takes the radio's place, waits too.
+      expect(within(added()).getByRole('radio')).toBeInTheDocument();
+
+      // The added answer opens focused.
+      await user.tab();
+
+      expect(within(added()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+      expect(within(added()).queryByRole('radio')).not.toBeInTheDocument();
     });
   });
 

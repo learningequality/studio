@@ -74,6 +74,31 @@ describe('useAssociateInteraction', () => {
     });
   });
 
+  describe('pairKeys', () => {
+    it('gives each pair a distinct key that follows it as pairs are added and removed', () => {
+      const { pairKeys, addPair, removePair } = setup();
+      const [first, second] = pairKeys.value;
+      expect(first).not.toBe(second);
+
+      addPair();
+      const added = pairKeys.value[2];
+      expect([first, second]).not.toContain(added);
+
+      removePair(0);
+      expect(pairKeys.value).toEqual([second, added]);
+    });
+
+    it('keeps the key of the only pair, which stays', () => {
+      const { pairKeys, removePair } = setup();
+      removePair(0);
+      const [only] = pairKeys.value;
+
+      removePair(0);
+
+      expect(pairKeys.value).toEqual([only]);
+    });
+  });
+
   describe('setPair()', () => {
     it('replaces only the pair at the given index', () => {
       const { state, setPair } = setup();

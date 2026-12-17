@@ -111,6 +111,21 @@ export function carryContent(content, format) {
   return { carried, losses: LOSS_ORDER.filter(loss => losses.has(loss)) };
 }
 
+/**
+ * Whether carried content says anything.
+ *
+ * @param {ConvertibleContent} content
+ * @returns {boolean}
+ */
+function contentSaysAnything(content) {
+  return (
+    hasContent(content.prompt, ContentLevel.RICH) ||
+    Boolean(content.answers && answersHaveContent(content.answers)) ||
+    Boolean(content.pairs && pairsHaveContent(content.pairs)) ||
+    Boolean(content.passage && passageHasContent(content.passage))
+  );
+}
+
 function descriptorFor(questionType) {
   const descriptor = descriptors.find(d => d.questionTypes.includes(questionType));
   if (!descriptor) {
@@ -134,7 +149,9 @@ function descriptorFor(questionType) {
  * @returns {{
  *   interaction: { bodyXml: string, responseDeclarations: string[] },
  *   losses: string[],
- * }} `losses` are ConversionLoss codes, empty when nothing would be lost
+ *   carriesContent: boolean,
+ * }} `losses` are ConversionLoss codes, empty when nothing would be lost. `carriesContent`
+ *   says whether any of the question's content went into the new type; settings don't count.
  */
 export function convertInteraction({ interaction, fromType, toType, language }) {
   const from = descriptorFor(fromType);
@@ -145,5 +162,6 @@ export function convertInteraction({ interaction, fromType, toType, language }) 
   return {
     interaction: to.buildXML(to.importContent(carried, toType, { language }), toType),
     losses,
+    carriesContent: contentSaysAnything(carried),
   };
 }
