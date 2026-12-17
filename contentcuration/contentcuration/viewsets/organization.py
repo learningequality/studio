@@ -317,6 +317,15 @@ class OrganizationMemberViewSet(
                 "An organization must have at least one active admin."
             )
 
+    def _ensure_not_ending_own_membership(self, membership):
+        if (
+            membership.user_id == self.request.user.id
+            and not self.request.user.is_admin
+        ):
+            raise ValidationError(
+                "You cannot remove or deactivate your own organization membership."
+            )
+
     def _lock_active_admins(self, organization_id):
         """Lock active admin memberships in a deterministic order."""
         return list(
@@ -331,6 +340,11 @@ class OrganizationMemberViewSet(
         )
 
     def perform_update(self, serializer):
+        if serializer.validated_data.get("status") not in (
+            None,
+            ORGANIZATION_ROLE_STATUS_ACTIVE,
+        ):
+            self._ensure_not_ending_own_membership(serializer.instance)
         with transaction.atomic():
             active_admin_ids = self._lock_active_admins(
                 serializer.instance.organization_id
@@ -351,6 +365,7 @@ class OrganizationMemberViewSet(
             serializer.save()
 
     def perform_destroy(self, instance):
+        self._ensure_not_ending_own_membership(instance)
         with transaction.atomic():
             active_admin_ids = self._lock_active_admins(instance.organization_id)
             membership = (
