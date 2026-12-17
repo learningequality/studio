@@ -62,6 +62,7 @@
   import { mapActions } from 'vuex';
   import findLastKey from 'lodash/findLastKey';
   import { ONE_B, ONE_KB, ONE_MB, ONE_GB, ONE_TB } from 'shared/constants';
+  import commonStrings from 'shared/translator';
 
   const units = {
     ONE_B,
@@ -135,7 +136,8 @@
             this.setUnits();
             this.$emit('close');
             this.createSnackbar({
-              text: 'Changes saved',
+              /* eslint-disable-next-line kolibri/vue-no-undefined-string-uses */
+              text: commonStrings.$tr('changesSaved'),
               announce: true,
             });
           });

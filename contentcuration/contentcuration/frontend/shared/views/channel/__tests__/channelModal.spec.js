@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import VueRouter from 'vue-router';
 import ChannelModal from '../ChannelModal';
 import storeFactory from 'shared/vuex/baseStore';
@@ -57,6 +58,7 @@ describe('channelModal', () => {
   let wrapper;
 
   beforeEach(() => {
+    useKSnackbar().clearSnackbar();
     wrapper = makeWrapper();
   });
 
@@ -122,9 +124,9 @@ describe('channelModal', () => {
 
     const updateChannel = jest.spyOn(wrapper.vm, 'updateChannel').mockResolvedValue({});
 
-    wrapper.vm.saveChannel();
-    await wrapper.vm.$nextTick();
+    await wrapper.vm.saveChannel();
 
     expect(updateChannel).toHaveBeenCalled();
+    expect(useKSnackbar().snackbarOptions.value.text).toBe('Changes saved');
   });
 });

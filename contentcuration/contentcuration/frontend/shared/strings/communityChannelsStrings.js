@@ -96,7 +96,7 @@ export const communityChannelsStrings = createTranslator('CommunityChannelsStrin
   },
   retry: {
     message: 'Retry',
-    context: 'Button text to retry loading more versions after an error',
+    context: 'Button text to retry loading data after an error',
   },
   loadingVersionHistory: {
     message: 'Loading version history',
