@@ -43,6 +43,17 @@
         </VBtn>
       </VLayout>
     </VFlex>
+    <div
+      v-if="isExercise"
+      class="question-count-status"
+      role="status"
+    >
+      {{
+        !loading && tab === 'questions'
+          ? $tr('questionCount', { value: assessmentItems.length })
+          : ''
+      }}
+    </div>
     <LoadingText
       v-if="loading || !node"
       class="mt-4"
@@ -74,6 +85,7 @@
         slider-color="primary"
       >
         <VTab
+          ref="questionsTab"
           href="#questions"
           class="pa-1"
           exact
@@ -104,39 +116,43 @@
         :value="tab"
         @change="tab = $event"
       >
-        <VTabItem value="questions">
-          <Banner
-            :value="!assessmentItems.length"
-            class="my-2"
-            error
-            :text="$tr('noQuestionsError')"
-          />
-          <Banner
-            :value="Boolean(invalidQuestionCount)"
-            class="my-2"
-            error
-            :text="$tr('incompleteQuestionError', { count: invalidQuestionCount })"
-          />
+        <VTabItem
+          ref="questionsPanel"
+          value="questions"
+        >
+          <div role="status">
+            <Banner
+              v-if="!assessmentItems.length"
+              :value="true"
+              class="my-2"
+              error
+              :text="$tr('noQuestionsError')"
+            />
+            <Banner
+              v-if="invalidQuestionCount"
+              :value="true"
+              class="my-2"
+              error
+              :text="$tr('incompleteQuestionError', { count: invalidQuestionCount })"
+            />
+          </div>
           <VLayout
-            v-if="assessmentItems.length"
             justify-space-between
             align-center
             class="my-3"
           >
             <VFlex>
               <Checkbox
+                v-if="assessmentItems.length"
                 v-model="showAnswers"
                 :label="$tr('showAnswers')"
                 class="ma-0"
                 style="font-size: 16px"
               />
             </VFlex>
-            <VFlex
-              shrink
-              class="px-2 subheading"
-            >
+            <div class="px-2 subheading">
               {{ $tr('questionCount', { value: assessmentItems.length }) }}
-            </VFlex>
+            </div>
           </VLayout>
           <QTIItemEditor
             v-for="(item, index) in assessmentItems"
@@ -148,6 +164,7 @@
             :allowFreeResponse="allowFreeResponse"
             :language="language"
             :showAnswers="showAnswers"
+            :data-assessment-id="item.assessment_id"
             class="question-preview"
           />
         </VTabItem>
@@ -512,6 +529,7 @@
     getNodeMasteryModelMErrors,
     getNodeMasteryModelNErrors,
   } from 'shared/utils/validation';
+  import useQuestionListFocus from 'shared/views/QTIEditor/composables/useQuestionListFocus';
   import QTIItemEditor from 'shared/views/QTIEditor/components/QTIItemEditor/index';
   import ContentNodeLearningActivityIcon from 'shared/views/ContentNodeLearningActivityIcon';
   import LoadingText from 'shared/views/LoadingText';
@@ -755,6 +773,13 @@
         this.tab = this.isExercise ? 'questions' : 'details';
       },
     },
+    created() {
+      useQuestionListFocus(
+        () => this.assessmentItems,
+        () => this.$refs.questionsPanel?.$el,
+        () => this.$refs.questionsTab?.$el.querySelector('a'),
+      );
+    },
     mounted() {
       this.loadNode();
       this.tab = this.isExercise ? 'questions' : 'details';
@@ -913,6 +938,15 @@
 
 
 <style scoped>
+
+  .question-count-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 
   .section-header {
     margin-top: 32px;
