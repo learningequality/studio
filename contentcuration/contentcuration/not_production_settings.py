@@ -28,7 +28,7 @@ MIGRATION_LINTER_OPTIONS = {
     "sql_analyser": "postgresql",
     # Ignored here, not with the linter's IgnoreMigration operation, which would
     # import this dev-only dependency from a migration production loads.
-    "ignore_name": ["0169_file_size_bigint_swap"],
+    "ignore_name": ["0169_file_size_bigint_swap", "0170_remove_slideshowslide"],
 }
 
 # Use local instance for curriculum automation for development
