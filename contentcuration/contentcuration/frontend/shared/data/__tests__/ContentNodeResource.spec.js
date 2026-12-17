@@ -151,6 +151,20 @@ describe('TreeResource methods', () => {
       ).toEqual(4);
     });
 
+    it('should sort a last child after children of the parent that are not loaded yet', () => {
+      // Only the first 3 of the parent's 10 descendants are loaded, so its rght is 21
+      const parent = { id: 'abc123', lft: 0, total_count: 10 };
+      const lft = resource.getNewSortOrder(
+        uuid4(),
+        parent.id,
+        RELATIVE_TREE_POSITIONS.LAST_CHILD,
+        siblings,
+        parent,
+      );
+
+      expect(lft).toBeGreaterThan(20);
+    });
+
     it('should return sort order in between target and left sibling', () => {
       expect(
         resource.getNewSortOrder(uuid4(), siblings[1].id, RELATIVE_TREE_POSITIONS.LEFT, siblings),
@@ -396,7 +410,13 @@ describe('ContentNode methods', () => {
         expect(treeLock).toHaveBeenCalledWith(parent.root_id, expect.any(Function));
         expect(get).toHaveBeenCalledWith('abc123', false);
         expect(where).toHaveBeenCalledWith({ parent: parent.id }, false);
-        expect(getNewSortOrder).toHaveBeenCalledWith('abc123', 'target', 'position', siblings);
+        expect(getNewSortOrder).toHaveBeenCalledWith(
+          'abc123',
+          'target',
+          'position',
+          siblings,
+          parent,
+        );
         expect(cb).toHaveBeenCalled();
         const result = cb.mock.calls[0][0];
         expect(result).toMatchObject({
@@ -435,7 +455,13 @@ describe('ContentNode methods', () => {
         expect(treeLock).toHaveBeenCalledWith(parent.root_id, expect.any(Function));
         expect(get).toHaveBeenCalledWith('abc123', false);
         expect(where).toHaveBeenCalledWith({ parent: parent.id }, false);
-        expect(getNewSortOrder).toHaveBeenCalledWith('abc123', 'target', 'position', siblings);
+        expect(getNewSortOrder).toHaveBeenCalledWith(
+          'abc123',
+          'target',
+          'position',
+          siblings,
+          parent,
+        );
         expect(cb).not.toHaveBeenCalled();
       });
     });
@@ -493,7 +519,7 @@ describe('ContentNode methods', () => {
         expect(treeLock).toHaveBeenCalledWith(parent.root_id, expect.any(Function));
         expect(tableGet).toHaveBeenCalledWith('abc123');
         expect(where).toHaveBeenCalledWith({ parent: parent.id }, false);
-        expect(getNewSortOrder).toHaveBeenCalledWith(null, 'target', 'position', siblings);
+        expect(getNewSortOrder).toHaveBeenCalledWith(null, 'target', 'position', siblings, parent);
         expect(cb).toHaveBeenCalled();
         const result = cb.mock.calls[0][0];
         expect(result).toMatchObject({
@@ -533,7 +559,7 @@ describe('ContentNode methods', () => {
         expect(treeLock).toHaveBeenCalledWith(parent.root_id, expect.any(Function));
         expect(tableGet).toHaveBeenCalledWith('abc123');
         expect(where).toHaveBeenCalledWith({ parent: parent.id }, false);
-        expect(getNewSortOrder).toHaveBeenCalledWith(null, 'target', 'position', siblings);
+        expect(getNewSortOrder).toHaveBeenCalledWith(null, 'target', 'position', siblings, parent);
         expect(cb).not.toHaveBeenCalled();
       });
     });

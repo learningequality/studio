@@ -400,6 +400,22 @@ class IndexedDBResource {
     });
   }
 
+  isPaginated(params = {}) {
+    return !isNaN(Number(params[PAGINATION_FIELD]));
+  }
+
+  /**
+   * Returns a copy of the params with implicit values made explicit, so that equivalent queries
+   * serialize identically.
+   */
+  normalizeParams(params = {}) {
+    const normalized = { ...params };
+    if (this.isPaginated(normalized) && !normalized[ORDER_FIELD] && this.defaultOrdering) {
+      normalized[ORDER_FIELD] = this.defaultOrdering;
+    }
+    return normalized;
+  }
+
   async where(params = {}) {
     const table = db[this.tableName];
     // Indexed parameters
@@ -414,12 +430,11 @@ class IndexedDBResource {
     let sortBy;
     let reverse;
 
+    params = this.normalizeParams(params);
+
     // Check for pagination
     const maxResults = Number(params[PAGINATION_FIELD]);
-    const paginationActive = !isNaN(maxResults);
-    if (paginationActive && !params[ORDER_FIELD]) {
-      params[ORDER_FIELD] = this.defaultOrdering;
-    }
+    const paginationActive = this.isPaginated(params);
     for (const key of Object.keys(params)) {
       if (key === PAGINATION_FIELD) {
         // Don't filter by parameters that are used for pagination
@@ -793,22 +808,37 @@ class Resource extends mix(APIResource, IndexedDBResource) {
     this._requests = {};
   }
 
-  savePagination(queryString, more) {
+  /**
+   * Serializes params with their keys sorted, so equivalent queries share saved pagination
+   * and recent requests regardless of the order their params were built in
+   */
+  queryKey(params) {
+    const sorted = {};
+    for (const key of Object.keys(params).sort()) {
+      sorted[key] = params[key];
+    }
+    return paramsSerializer(sorted);
+  }
+
+  savePagination(params, more) {
+    const queryString = this.queryKey(params);
     return this.transaction({ mode: 'rw' }, PAGINATION_TABLE, () => {
       // Always save the pagination even if null, so we know we have fetched it
       return db[PAGINATION_TABLE].put({ table: this.tableName, queryString, more });
     });
   }
 
-  loadPagination(queryString) {
-    return db[PAGINATION_TABLE].get([this.tableName, queryString]).then(pagination => {
-      return pagination ? pagination.more : null;
-    });
+  /**
+   * @return {Promise<Object|undefined>} the saved pagination record, or undefined if this
+   * query has never been fetched
+   */
+  loadPagination(params) {
+    return db[PAGINATION_TABLE].get([this.tableName, this.queryKey(params)]);
   }
 
   fetchCollection(params) {
     const now = Date.now();
-    const queryString = paramsSerializer(params);
+    const queryString = this.queryKey(params);
     const cachedRequest = this._requests[queryString];
     if (
       cachedRequest &&
@@ -833,9 +863,7 @@ class Resource extends mix(APIResource, IndexedDBResource) {
         console.error(`Unexpected response from ${this.urlName}`, response);
         itemData = [];
       }
-      const paginationPromise = pageData
-        ? this.savePagination(queryString, more)
-        : Promise.resolve();
+      const paginationPromise = pageData ? this.savePagination(params, more) : Promise.resolve();
       return Promise.all([this.setData(itemData), paginationPromise]).then(([data]) => {
         // setData also applies any outstanding local change events to the data
         // so we return the data returned from setData to make sure the most up to date
@@ -906,6 +934,8 @@ class Resource extends mix(APIResource, IndexedDBResource) {
    * @return {Promise<Object[]>}
    */
   where(params = {}, doRefresh = true) {
+    // Normalize before serializing, so this key matches the one `fetchCollection` saves under
+    params = this.normalizeParams(params);
     if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
       /* eslint-disable no-console */
       console.groupCollapsed(`Getting data for ${this.tableName} table with params: `, params);
@@ -913,19 +943,29 @@ class Resource extends mix(APIResource, IndexedDBResource) {
       console.groupEnd();
       /* eslint-enable */
     }
-    const paginationLoadPromise = params[PAGINATION_FIELD]
-      ? this.loadPagination(paramsSerializer(params))
-      : Promise.resolve(null);
-    return Promise.all([super.where(params), paginationLoadPromise]).then(([objs, more]) => {
+    const paginated = this.isPaginated(params);
+    const paginationLoadPromise = paginated ? this.loadPagination(params) : Promise.resolve();
+    return Promise.all([super.where(params), paginationLoadPromise]).then(([objs, pagination]) => {
+      if (paginated && objs.results?.length && !objs.more && !pagination) {
+        // Never fetched, so the cache may be missing the rest of this page. Query again locally
+        // after the fetch, so pending local changes apply on top of the server page.
+        return this.fetchCollection(params).then(
+          page => super.where(params).then(local => ({ ...local, more: local.more || page.more })),
+          () => objs,
+        );
+      }
       objs = this.conditionalFetch(objs, params, doRefresh);
-      if (!isArray(objs) && !objs.more && more) {
-        objs.more = more;
+      if (!isArray(objs) && !objs.more && pagination?.more) {
+        objs.more = pagination.more;
       }
       return objs;
     });
   }
 
   whereLiveQuery(params = {}, doRefresh = true) {
+    // `super.where` normalizes its own copy, so without this `conditionalFetch` below would
+    // fetch under a different key than the query it is refreshing
+    params = this.normalizeParams(params);
     if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
       /* eslint-disable no-console */
       console.groupCollapsed(`Getting liveQuery for ${this.tableName} table with params: `, params);
@@ -1046,9 +1086,11 @@ export class TreeResource extends Resource {
    * @param {string} target
    * @param {string} position
    * @param {Object[]} siblings
+   * @param {Object} [parent] -- with `lft` and `total_count`, to place a last child after
+   * children that are not loaded yet
    * @return {null|number}
    */
-  getNewSortOrder(id, target, position, siblings) {
+  getNewSortOrder(id, target, position, siblings, parent = null) {
     if (!siblings.length) {
       return 1;
     }
@@ -1082,8 +1124,13 @@ export class TreeResource extends Resource {
       // For first child, just halve the first child sort order.
       return siblings[0].lft / 2;
     } else if (position === RELATIVE_TREE_POSITIONS.LAST_CHILD) {
-      // For the last child, just add one to the final child sort order.
-      return siblings.slice(-1)[0].lft + 1;
+      // For the last child, sort after both the last loaded sibling and the parent's rght.
+      // Siblings may be only partly loaded, but every child's lft is below the parent's rght.
+      const afterLastSibling = siblings.slice(-1)[0].lft + 1;
+      const parentRght = parent ? parent.lft + 2 * parent.total_count + 1 : NaN;
+      return Number.isFinite(parentRght)
+        ? Math.max(afterLastSibling, parentRght)
+        : afterLastSibling;
     } else if (position === RELATIVE_TREE_POSITIONS.LEFT) {
       // For left insertion, either find the middle value between the node that would be to
       // the left of the newly inserted node and the node that we are inserting to the
@@ -1616,7 +1663,7 @@ export const ContentNode = new TreeResource({
             }
             if (siblings.length) {
               // If we're creating, we don't need to worry about passing the ID
-              lft = this.getNewSortOrder(isCreate ? null : id, target, position, siblings);
+              lft = this.getNewSortOrder(isCreate ? null : id, target, position, siblings, parent);
             } else {
               // if there are no siblings, overwrite
               target = parent.id;
