@@ -55,6 +55,10 @@ ENTITY_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
     _XML_DECLARATION, _XML_DECLARATION + _ENTITY_DOCTYPE
 ).replace("Option A", "Option &e;")
 
+ITEM_2_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
+    'identifier="item_1"', 'identifier="item_2"'
+)
+
 
 class ValidateQTIItemTests(unittest.TestCase):
     def test_accepts_valid_item(self):

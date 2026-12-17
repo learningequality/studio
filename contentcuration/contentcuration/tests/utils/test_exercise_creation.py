@@ -36,12 +36,16 @@ from contentcuration.tests.utils.qti.test_convert import _normalize_xml
 from contentcuration.tests.utils.qti.test_perseus_derive import _text_item
 from contentcuration.tests.utils.qti.test_perseus_derive import TOLERANCE_ITEM
 from contentcuration.tests.utils.qti.test_validation import _item_xml
+from contentcuration.tests.utils.qti.test_validation import ITEM_2_CHOICE_ITEM
 from contentcuration.tests.utils.qti.test_validation import VALID_CHOICE_ITEM
 from contentcuration.utils.assessment.base import resize_image
 from contentcuration.utils.assessment.perseus import answerless_input_ids
 from contentcuration.utils.assessment.perseus import PerseusExerciseGenerator
 from contentcuration.utils.assessment.qti.archive import hex_to_qti_id
 from contentcuration.utils.assessment.qti.archive import QTIExerciseGenerator
+from contentcuration.utils.assessment.qti.imsmanifest import (
+    get_assessment_ids_from_manifest,
+)
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
 from contentcuration.utils.assessment.qti.validation import validate_qti_item
 
@@ -297,6 +301,11 @@ class TestResizeImage(SimpleTestCase):
 
         with Image.open(BytesIO(result)) as img:
             self.assertNotIn("loop", img.info)
+
+
+INVALID_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
+    'orientation="vertical"', 'orientation="sideways"'
+)
 
 
 def _exercise_data(items):
@@ -2919,10 +2928,7 @@ class TestQTIExerciseCreation(StudioTestCase):
 
     def test_native_qti_item_invalid_raw_data_is_skipped(self):
         """An item that fails schema validation is logged and excluded, not fatal to publish."""
-        invalid_raw_data = VALID_CHOICE_ITEM.replace(
-            'orientation="vertical"', 'orientation="sideways"'
-        )
-        item = self._create_native_qti_item(invalid_raw_data)
+        item = self._create_native_qti_item(INVALID_CHOICE_ITEM)
         exercise_data = {
             "mastery_model": exercises.M_OF_N,
             "randomize": True,
@@ -2954,10 +2960,15 @@ class TestQTIExerciseCreation(StudioTestCase):
         zip_file = self._validate_qti_zip_structure(exercise_file)
         self.assertIn("items/item_1.xml", zip_file.namelist())
 
-    def _assert_only_item_packaged(self, items, identifier):
+    def _assert_only_item_packaged(
+        self, items, identifier, logged=("no correct answer",)
+    ):
         with self.assertLogs(level="WARNING") as logs:
             self._create_qti_zip(_exercise_data(items))
-        self.assertTrue(any("no correct answer" in message for message in logs.output))
+        for text in logged:
+            self.assertTrue(
+                any(text in message for message in logs.output), (text, logs.output)
+            )
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
         self.assertEqual(
@@ -3176,24 +3187,117 @@ class TestQTIExerciseCreation(StudioTestCase):
 
         self._assert_native_qti_ships_original(filename, imgs, image_files)
 
-    def test_native_qti_duplicate_identifier_raises(self):
-        item1 = self._create_native_qti_item(VALID_CHOICE_ITEM)
-        item2 = self._create_native_qti_item(
-            VALID_CHOICE_ITEM
-        )  # same "item_1" identifier
-        exercise_data = {
-            "mastery_model": exercises.M_OF_N,
-            "randomize": True,
-            "n": 5,
-            "m": 3,
-            "all_assessment_items": [item1.assessment_id, item2.assessment_id],
-            "assessment_mapping": {
-                item1.assessment_id: exercises.QTI,
-                item2.assessment_id: exercises.QTI,
-            },
-        }
-        with self.assertRaises(ValueError):
-            self._create_qti_zip(exercise_data)
+    def _perseus_exercise_json(self, items):
+        self._create_perseus_zip(_exercise_data(items))
+        exercise_file = self.exercise_node.files.get(preset_id=format_presets.EXERCISE)
+        with storage.open(exercise_file.file_on_disk.name, "rb") as f:
+            zip_file = zipfile.ZipFile(BytesIO(f.read()))
+        item_files = sorted(
+            name
+            for name in zip_file.namelist()
+            if name.endswith(".json") and name != "exercise.json"
+        )
+        exercise_json = json.loads(zip_file.read("exercise.json").decode("utf-8"))
+        return exercise_json, item_files
+
+    def test_native_qti_items_sharing_a_whitespace_padded_identifier_are_left_out(
+        self,
+    ):
+        clashing = [
+            self._create_native_qti_item(VALID_CHOICE_ITEM),
+            self._create_native_qti_item(
+                VALID_CHOICE_ITEM.replace(
+                    'identifier="item_1"', 'identifier=" item_1 "'
+                )
+            ),
+        ]
+        other = self._create_native_qti_item(ITEM_2_CHOICE_ITEM)
+        self._assert_only_item_packaged(
+            [*clashing, other],
+            "item_2",
+            logged=[item.assessment_id for item in clashing],
+        )
+
+    def test_native_qti_item_with_whitespace_padded_identifier_has_one_id_in_both_archives(
+        self,
+    ):
+        item = self._create_native_qti_item(
+            VALID_CHOICE_ITEM.replace('identifier="item_1"', 'identifier=" item_1 "')
+        )
+        self._create_qti_zip(_exercise_data([item]))
+        qti_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
+        with qti_file.file_on_disk.open("rb") as f:
+            self.assertEqual(get_assessment_ids_from_manifest(f), ["item_1"])
+        exercise_json, item_files = self._perseus_exercise_json([item])
+        self.assertEqual(exercise_json["all_assessment_items"], ["item_1"])
+        self.assertEqual(item_files, ["item_1.json"])
+
+    def test_answerless_input_question_with_non_hex_id_is_left_out(self):
+        native = self._create_native_qti_item(VALID_CHOICE_ITEM)
+        answerless = self._create_assessment_item(
+            exercises.INPUT_QUESTION, "What is 2+2?", [], assessment_id="not-hex-input"
+        )
+        self._assert_only_item_packaged([native, answerless], "item_1")
+
+    def test_native_qti_item_sharing_identifier_with_invalid_item_is_packaged(self):
+        valid = self._create_native_qti_item(VALID_CHOICE_ITEM)
+        invalid = self._create_native_qti_item(INVALID_CHOICE_ITEM)
+        self._assert_only_item_packaged(
+            [valid, invalid], "item_1", logged=["failed schema validation"]
+        )
+
+    def test_native_qti_item_sharing_a_legacy_item_identifier_is_left_out(self):
+        legacy = self._create_assessment_item(
+            exercises.SINGLE_SELECTION,
+            "What is 2+2?",
+            [{"answer": "4", "correct": True, "order": 1}],
+        )
+        native = self._create_native_qti_item(
+            VALID_CHOICE_ITEM.replace(
+                'identifier="item_1"',
+                f'identifier="{hex_to_qti_id(legacy.assessment_id)}"',
+            )
+        )
+        other = self._create_native_qti_item(ITEM_2_CHOICE_ITEM)
+        self._assert_only_item_packaged(
+            [legacy, native, other],
+            "item_2",
+            logged=[legacy.assessment_id, native.assessment_id],
+        )
+
+    def test_native_qti_item_sharing_an_identifier_has_no_images_packaged(self):
+        image_file = fileobj_exercise_image()
+        clashing = self._create_native_qti_item(
+            self.NATIVE_ITEM_XML.format(
+                checksum=image_file.checksum, ext=image_file.file_format_id
+            )
+        )
+        image_file.assessment_item = clashing
+        image_file.save()
+        duplicate = self._create_native_qti_item(
+            VALID_CHOICE_ITEM.replace(
+                'identifier="item_1"', 'identifier="native_item_1"'
+            )
+        )
+        other = self._create_native_qti_item(ITEM_2_CHOICE_ITEM)
+
+        self._assert_only_item_packaged(
+            [clashing, duplicate, other],
+            "item_2",
+            logged=[clashing.assessment_id, duplicate.assessment_id],
+        )
+
+    def test_perseus_archive_leaves_out_schema_invalid_native_items(self):
+        legacy = self._create_assessment_item(
+            exercises.SINGLE_SELECTION,
+            "What is 2+2?",
+            [{"answer": "4", "correct": True, "order": 1}],
+        )
+        invalid = self._create_native_qti_item(INVALID_CHOICE_ITEM)
+        exercise_json, item_files = self._perseus_exercise_json([legacy, invalid])
+        legacy_id = hex_to_qti_id(legacy.assessment_id)
+        self.assertEqual(exercise_json["all_assessment_items"], [legacy_id])
+        self.assertEqual(item_files, [f"{legacy_id}.json"])
 
     def test_republish_replaces_stale_native_qti_archive(self):
         item = self._create_native_qti_item(VALID_CHOICE_ITEM)

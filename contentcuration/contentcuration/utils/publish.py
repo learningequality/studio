@@ -10,6 +10,7 @@ from itertools import chain
 
 from django.conf import settings
 from django.contrib.sites.models import Site
+from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.core.files.storage import default_storage as storage
 from django.core.management import call_command
@@ -45,10 +46,14 @@ from search.utils import get_fts_annotated_channel_qs
 from search.utils import get_fts_annotated_contentnode_qs
 
 from contentcuration import models as ccmodels
+from contentcuration.constants.completion_criteria import (
+    validate as validate_completion_criteria,
+)
 from contentcuration.decorators import delay_user_storage_calculation
 from contentcuration.utils.assessment.perseus import answerless_input_ids
 from contentcuration.utils.assessment.perseus import is_perseus_readable_input_item
 from contentcuration.utils.assessment.perseus import PerseusExerciseGenerator
+from contentcuration.utils.assessment.qti.archive import qti_package_identifier
 from contentcuration.utils.assessment.qti.archive import QTIExerciseGenerator
 from contentcuration.utils.assessment.qti.imsmanifest import (
     get_assessment_ids_from_manifest,
@@ -451,6 +456,8 @@ class TreeMapper:
                 # UNIT topics store their assessment config in options/completion_criteria
                 if node.kind_id == content_kinds.EXERCISE:
                     create_kolibri_assessment_metadata(node, kolibrinode)
+                else:
+                    prune_unit_pre_post_test_ids(node, kolibrinode)
             elif node.kind_id == content_kinds.SLIDESHOW:
                 create_slideshow_manifest(node, user_id=self.user_id)
 
@@ -845,12 +852,8 @@ def create_kolibri_assessment_metadata(ccnode, kolibrinode):
     randomize, _, mastery_model = _get_exercise_data_from_ccnode(
         ccnode, len(assessment_items)
     )
-    qti_file = ccnode.files.filter(preset_id=format_presets.QTI_ZIP).first()
-    if qti_file:
-        # Open the zip file from Django storage
-        with qti_file.file_on_disk.open("rb") as file_handle:
-            assessment_item_ids = get_assessment_ids_from_manifest(file_handle)
-    else:
+    assessment_item_ids = _stored_manifest_ids(ccnode)
+    if assessment_item_ids is None:
         answerless_ids = answerless_input_ids(ccnode)
         assessment_item_ids = [
             a.assessment_id
@@ -867,6 +870,54 @@ def create_kolibri_assessment_metadata(ccnode, kolibrinode):
         randomize=randomize,
         is_manipulable=ccnode.kind_id == content_kinds.EXERCISE,
     )
+
+
+def _stored_manifest_ids(ccnode):
+    qti_file = ccnode.files.filter(preset_id=format_presets.QTI_ZIP).first()
+    if not qti_file:
+        return None
+    with qti_file.file_on_disk.open("rb") as file_handle:
+        return get_assessment_ids_from_manifest(file_handle)
+
+
+def prune_unit_pre_post_test_ids(ccnode, kolibrinode):
+    if not kolibrinode.options["completion_criteria"]["threshold"].get("pre_post_test"):
+        return
+    manifest_ids = _stored_manifest_ids(ccnode)
+    if manifest_ids is None:
+        return
+    manifest_ids = set(manifest_ids)
+    options = deepcopy(kolibrinode.options)
+    pre_post_test = options["completion_criteria"]["threshold"]["pre_post_test"]
+    packaged_ids = {
+        item.assessment_id
+        for item in ccnode.assessment_items.all()
+        if qti_package_identifier(item) in manifest_ids
+    }
+    for key in ("assessment_item_ids", "version_a_item_ids", "version_b_item_ids"):
+        pre_post_test[key] = [
+            assessment_id
+            for assessment_id in pre_post_test[key]
+            if assessment_id in packaged_ids
+        ]
+    if "assessment_objectives" in options:
+        options["assessment_objectives"] = {
+            assessment_id: objectives
+            for assessment_id, objectives in options["assessment_objectives"].items()
+            if assessment_id in packaged_ids
+        }
+    try:
+        validate_completion_criteria(
+            options["completion_criteria"],
+            kind=content_kinds.TOPIC,
+            modality=modalities.UNIT,
+        )
+    except ValidationError as e:
+        logging.error(
+            f"UNIT {ccnode.pk} pre/post test is invalid after pruning to its packaged items: {e}"
+        )
+    kolibrinode.options = options
+    kolibrinode.save(update_fields=["options"])
 
 
 def map_prerequisites(root_node):

@@ -1,6 +1,8 @@
 import json
 import logging
 import os
+import re
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 from typing import Dict
@@ -8,6 +10,7 @@ from typing import List
 from typing import Optional
 from typing import Tuple
 
+from django.utils.functional import cached_property
 from le_utils.constants import exercises
 from le_utils.constants import format_presets
 from lxml import etree
@@ -40,11 +43,68 @@ from contentcuration.utils.assessment.qti.validation import parse_qti_xml
 from contentcuration.utils.assessment.qti.validation import validate_qti_item
 
 
+_ANSWERLESS_REASON = "has no correct answer"
+
+_HEX_ASSESSMENT_ID = re.compile(r"[0-9a-fA-F]{32}")
+
+
 @dataclass
 class QTIResource:
     identifier: str
     filepath: str
     file_dependencies: List[str]
+
+
+def _native_qti_item_identifier(raw_data):
+    return parse_qti_xml(raw_data).getroot().get("identifier").strip()
+
+
+def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
+    """
+    :returns: the log level and reason a native QTI item is left out of the
+        package, or None when it ships.
+    """
+    result = validate_qti_item(raw_data)
+    if not result.is_valid:
+        error_messages = "; ".join(
+            f"line {e.line}, column {e.column}: {e.message}" for e in result.errors
+        )
+        return logging.ERROR, f"failed schema validation ({error_messages})"
+    if is_answerless_numeric_entry(raw_data):
+        return logging.WARNING, _ANSWERLESS_REASON
+    return None
+
+
+def qti_package_identifier(assessment_item) -> Optional[str]:
+    """
+    :returns: the item's identifier in the QTI package, or None when the
+        package leaves it out.
+    """
+    if assessment_item.type != exercises.QTI:
+        if not _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
+            return None
+        return hex_to_qti_id(assessment_item.assessment_id)
+    if _native_qti_item_exclusion(assessment_item.raw_data):
+        return None
+    return _native_qti_item_identifier(assessment_item.raw_data)
+
+
+def identifier_clashes(assessment_items) -> Dict[str, str]:
+    """
+    :returns: the shared package identifier of each item whose identifier
+        another item also has, keyed by ``assessment_id``.
+    """
+    items_by_identifier = defaultdict(list)
+    for item in assessment_items:
+        identifier = qti_package_identifier(item)
+        if identifier is not None:
+            items_by_identifier[identifier].append(item.assessment_id)
+    return {
+        assessment_id: identifier
+        for identifier, assessment_ids in items_by_identifier.items()
+        if len(assessment_ids) > 1
+        for assessment_id in assessment_ids
+    }
 
 
 class QTIExerciseGenerator(ExerciseArchiveGenerator):
@@ -87,50 +147,43 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
     def _next_item_title(self):
         return f"{self.ccnode.title} {len(self.qti_resources) + 1}"
 
-    def _add_resource(self, resource: QTIResource) -> None:
-        if any(r.identifier == resource.identifier for r in self.qti_resources):
-            raise ValueError(
-                f"Duplicate QTI item identifier '{resource.identifier}' on node {self.ccnode.pk}"
-            )
-        self.qti_resources.append(resource)
-
-    def _warn_answerless(self, assessment_item):
-        logging.warning(
+    def _log_exclusion(self, assessment_item, level, reason):
+        logging.log(
+            level,
             f"QTI item {assessment_item.assessment_id} on node {self.ccnode.pk} "
-            f"has no correct answer and will be excluded from the package"
+            f"{reason} and will be excluded from the package",
         )
+
+    @cached_property
+    def _identifier_clashes(self):
+        return identifier_clashes(self.ccnode.assessment_items.all())
+
+    def _skip_identifier_clash(self, assessment_item) -> bool:
+        identifier = self._identifier_clashes.get(assessment_item.assessment_id)
+        if identifier is None:
+            return False
+        self._log_exclusion(
+            assessment_item,
+            logging.ERROR,
+            f"shares identifier '{identifier}' with another item",
+        )
+        return True
 
     def _skip_answerless_input(self, assessment_item, answers) -> bool:
         # Conversion makes an input question with no accepted answer an
         # answerless float entry.
         is_answerless = is_answerless_input(assessment_item.type, answers)
         if is_answerless:
-            self._warn_answerless(assessment_item)
+            self._log_exclusion(assessment_item, logging.WARNING, _ANSWERLESS_REASON)
         return is_answerless
 
     def _create_native_qti_item(self, assessment_item) -> Optional[Tuple[str, bytes]]:
-        result = validate_qti_item(assessment_item.raw_data)
-        if not result.is_valid:
-            error_messages = "; ".join(
-                f"line {e.line}, column {e.column}: {e.message}" for e in result.errors
-            )
-            logging.error(
-                f"QTI item {assessment_item.assessment_id} on node {self.ccnode.pk} "
-                f"failed schema validation and will be excluded from the package: "
-                f"{error_messages}"
-            )
+        exclusion = _native_qti_item_exclusion(assessment_item.raw_data)
+        if exclusion:
+            self._log_exclusion(assessment_item, *exclusion)
             return None
 
-        if is_answerless_numeric_entry(assessment_item.raw_data):
-            self._warn_answerless(assessment_item)
-            return None
-
-        identifier = parse_qti_xml(assessment_item.raw_data).getroot().get("identifier")
-        if not identifier:
-            raise ValueError(
-                f"QTI item {assessment_item.assessment_id} is missing a root identifier attribute"
-            )
-
+        identifier = _native_qti_item_identifier(assessment_item.raw_data)
         filepath = f"items/{identifier}.xml"
         item_xml, file_dependencies = self._write_qti_media_files(assessment_item)
         # The other two paths through this generator build their items here and stamp the
@@ -140,7 +193,7 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         item_xml = set_qti_item_language(item_xml, self._node_language())
         item_xml = strip_studio_attributes(item_xml)
 
-        self._add_resource(
+        self.qti_resources.append(
             QTIResource(
                 identifier=identifier,
                 filepath=filepath,
@@ -207,6 +260,8 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         return item_xml, sorted(resized_paths | set(path_by_filename.values()))
 
     def process_assessment_item(self, assessment_item):
+        if self._skip_identifier_clash(assessment_item):
+            return None
         if assessment_item.type == exercises.PERSEUS_QUESTION:
             return self._create_perseus_custom_interaction(assessment_item)
         # Checked before processing, which writes the item's images to the
@@ -242,7 +297,7 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
 
         item_path = self._qti_item_filepath(result.identifier)
         self.add_file_to_write(item_path, result.xml.encode("utf-8"))
-        self._add_resource(
+        self.qti_resources.append(
             QTIResource(
                 identifier=result.identifier,
                 filepath=item_path,
@@ -296,7 +351,7 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         )
 
         filename = self._qti_item_filepath(result.identifier)
-        self._add_resource(
+        self.qti_resources.append(
             QTIResource(
                 identifier=result.identifier,
                 filepath=filename,
