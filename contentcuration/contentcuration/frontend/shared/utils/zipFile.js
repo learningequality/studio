@@ -16,6 +16,15 @@ function writeUInt16LE(array, value, offset) {
   array[offset + 1] = (value >> 8) & 0xff;
 }
 
+const UTF8_FILENAME_FLAG = 0x800;
+
+// Matches Python's ZipInfo._encodeFilenameFlags, which only sets the flag for non-ASCII names
+function encodeFilename(filename) {
+  const filenameBytes = new TextEncoder().encode(filename);
+  const isAscii = filenameBytes.length === filename.length;
+  return { filenameBytes, flagBits: isAscii ? 0 : UTF8_FILENAME_FLAG };
+}
+
 // Creates a central directory entry matching Python's zipfile implementation
 // Format: "<4s4B4HL2L5H2L" from Python's structCentralDir
 function createCentralDirectoryEntry(
@@ -25,15 +34,13 @@ function createCentralDirectoryEntry(
   headerOffset, // Offset of local header from start of zip
   crc32, // CRC32 of uncompressed data
 ) {
-  // Convert filename to bytes
-  const filenameBytes = new Uint8Array(filename.split('').map(c => c.charCodeAt(0)));
+  const { filenameBytes, flagBits } = encodeFilename(filename);
   const filenameLength = filenameBytes.length;
 
   // Fixed values matching Python's zipfile defaults
   const CREATE_VERSION = 20; // Python: DEFAULT_VERSION
   const CREATE_SYSTEM = 0; // Python: 0 = Windows/DOS
   const EXTRACT_VERSION = 20; // Python: DEFAULT_VERSION
-  const FLAG_BITS = 0; // No special flags
   const COMPRESSION = 8; // DEFLATE compression
   const DISK_NUMBER = 0; // Always 0 for single file
   const INTERNAL_ATTRS = 0; // Unused
@@ -53,7 +60,7 @@ function createCentralDirectoryEntry(
   entry[6] = EXTRACT_VERSION; // Version needed to extract
   entry[7] = 0; // Reserved byte
 
-  writeUInt16LE(entry, FLAG_BITS, 8); // General purpose bit flag
+  writeUInt16LE(entry, flagBits, 8); // General purpose bit flag
   writeUInt16LE(entry, COMPRESSION, 10); // Compression method
   writeUInt16LE(entry, TIME, 12); // Last mod file time
   writeUInt16LE(entry, DATE, 14); // Last mod file date
@@ -84,13 +91,11 @@ function createLocalFileHeader(
   crc32, // CRC32 of uncompressed data
   extraFieldLength = 0, // Length of optional extra field
 ) {
-  // Convert filename to bytes
-  const filenameBytes = new Uint8Array(filename.split('').map(c => c.charCodeAt(0)));
+  const { filenameBytes, flagBits } = encodeFilename(filename);
   const filenameLength = filenameBytes.length;
 
   // Fixed values matching Python's zipfile defaults
   const EXTRACT_VERSION = 20; // Python: DEFAULT_VERSION
-  const FLAGS = 0; // No special flags
   const COMPRESSION = 8; // DEFLATE compression
 
   // Fixed time (07:28:00) and date (2015-10-21) matching Python implementation
@@ -104,7 +109,7 @@ function createLocalFileHeader(
   writeUInt32LE(header, 0x04034b50, 0); // Local file header signature
   header[4] = EXTRACT_VERSION; // Version needed to extract
   header[5] = 0; // Reserved byte
-  writeUInt16LE(header, FLAGS, 6); // General purpose bit flag
+  writeUInt16LE(header, flagBits, 6); // General purpose bit flag
   writeUInt16LE(header, COMPRESSION, 8); // Compression method
   writeUInt16LE(header, TIME, 10); // Last mod file time
   writeUInt16LE(header, DATE, 12); // Last mod file date
