@@ -2,11 +2,11 @@
 #    uv pip compile requirements-dev.in -o requirements-dev.txt
 appdirs==1.4.4
     # via django-migration-linter
-asgiref==3.3.4
+asgiref==3.12.1
     # via
     #   -c requirements.txt
     #   django
-django==3.2.24
+django==5.2.20
     # via
     #   -c requirements.txt
     #   django-migration-linter
@@ -67,7 +67,6 @@ python-dateutil==2.9.0.post0
 pytz==2022.1
     # via
     #   -c requirements.txt
-    #   django
     #   drf-yasg
 pyyaml==6.0
     # via drf-yasg
@@ -89,6 +88,7 @@ tomli==2.5.0
 typing-extensions==4.15.0
     # via
     #   -c requirements.txt
+    #   asgiref
     #   exceptiongroup
 uritemplate==3.0.1
     # via drf-yasg
