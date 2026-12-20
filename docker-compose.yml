@@ -27,6 +27,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.nginx.prod
+    image: learningequality/studio-nginx-dev
     ports:
       - "8081:8080"
     depends_on:
@@ -38,6 +39,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.dev
     image: learningequality/studio-app-dev
+    working_dir: /src
     command: pnpm run devserver:celery
     depends_on:
       gcs:
@@ -53,6 +55,29 @@ services:
       - .:/src
       - studio-node-modules:/src/node_modules
     environment: *studio-environment
+    x-agent:
+      commands:
+        serve: rm -f contentcuration/build/webpack-stats.json && pnpm run devserver:celery
+        test: make test
+        test-jest: pnpm test
+        lint: prek run --all-files
+      hosts:
+        - pypi.org
+        - files.pythonhosted.org
+        - registry.npmjs.org
+        - github.com
+        - codeload.github.com
+        - objects.githubusercontent.com
+        - release-assets.githubusercontent.com
+      ports:
+        "8080": {env: STUDIO_PUBLIC_PORT}
+        "4000": {env: WEBPACK_DEV_PUBLIC_PORT}
+        "gcs:4443": {env: GCS_PUBLIC_PORT}
+      ready:
+        command: >-
+          grep -q '"status": "done"' contentcuration/build/webpack-stats.json
+          && curl -sf -o /dev/null localhost:8080/accounts/
+        timeout: 900
 
   gcs:
     image: fsouza/fake-gcs-server:1.55.1
