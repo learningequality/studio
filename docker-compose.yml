@@ -21,20 +21,6 @@ x-studio-environment:
     WEBPACK_DEV_PUBLIC_PORT: ${WEBPACK_DEV_PUBLIC_PORT:-${WEBPACK_DEV_PORT:-4000}}
     GCS_PUBLIC_PORT: ${GCS_PUBLIC_PORT:-4443}
 
-x-studio-worker:
-  &studio-worker
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.dev
-    image: learningequality/studio-app-dev
-    depends_on:
-      - gcs
-      - postgres
-      - redis
-    volumes:
-      - .:/src
-    environment: *studio-environment
-
 services:
   studio-nginx:
     platform: linux/amd64
@@ -48,16 +34,25 @@ services:
     environment: *studio-environment
 
   studio-app:
-    <<: *studio-worker
-    entrypoint: python docker/studio-dev/entrypoint.py
-    command: pnpm run devserver
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+    image: learningequality/studio-app-dev
+    command: pnpm run devserver:celery
+    depends_on:
+      gcs:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "8080:8080"
       - "${WEBPACK_DEV_PUBLIC_PORT:-${WEBPACK_DEV_PORT:-4000}}:${WEBPACK_DEV_PORT:-4000}"
-
-  celery-worker:
-    <<: *studio-worker
-    command: make prodceleryworkers
+    volumes:
+      - .:/src
+      - studio-node-modules:/src/node_modules
+    environment: *studio-environment
 
   gcs:
     image: fsouza/fake-gcs-server:1.55.1
@@ -66,6 +61,11 @@ services:
       - "${GCS_PUBLIC_PORT:-4443}:4443"
     volumes:
       - gcs:/storage
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4443/_internal/healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   postgres:
     image: ghcr.io/learningequality/postgres
@@ -82,13 +82,26 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data/pgdata
       - .docker/postgres:/docker-entrypoint-initdb.d
+    # TCP, not the socket: while setting up a new database, Postgres runs a temporary server
+    # that only listens on the socket, so a socket check passes before studio-app can connect.
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=learningequality", "--dbname=kolibri-studio"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   redis:
     image: redis:6.0.9
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
 
 volumes:
   gcs:
   pgdata:
+  studio-node-modules:
