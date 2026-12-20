@@ -1,6 +1,12 @@
+import hashlib
 import uuid
 from unittest import mock
+from urllib.parse import urlsplit
 
+import requests
+from django.conf import settings
+from django.core.files.storage import default_storage
+from django.test import override_settings
 from django.urls import reverse
 from le_utils.constants import content_kinds
 from le_utils.constants import file_formats
@@ -825,6 +831,7 @@ class ResumableUploadURLTestCase(StudioAPITestCase):
             "resumable": True,
         }
 
+    @override_settings(GCS_EMULATOR_HOST=None)
     @mock.patch("contentcuration.viewsets.file.default_storage")
     def test_resumable_returns_session_when_not_stored(self, mock_storage):
         mock_storage.get_stored_object_md5.return_value = None
@@ -854,12 +861,48 @@ class ResumableUploadURLTestCase(StudioAPITestCase):
         assert data["file"]["id"]
         mock_storage.create_resumable_upload_session.assert_not_called()
 
-    def test_resumable_falls_back_to_single_put_on_s3(self):
-        # default_storage is S3 in the test env → no resumable support
+    def test_emulator_upload_url_uses_request_hostname(self):
+        port = urlsplit(settings.GCS_EMULATOR_HOST).port
         self.client.force_authenticate(user=self.user)
-        resp = self.client.post(reverse("file-upload-url"), self.file, format="json")
-        data = resp.json()
-        assert data["resumable"] is False
-        assert "uploadURL" in data
-        assert "file" in data
-        assert data["file"]["id"]
+        for resumable in (True, False):
+            with self.subTest(resumable=resumable):
+                self.file["resumable"] = resumable
+                response = self.client.post(
+                    reverse("file-upload-url"),
+                    self.file,
+                    format="json",
+                    HTTP_HOST="studio.example:8080",
+                )
+                self.assertTrue(
+                    response.json()["uploadURL"].startswith(
+                        "http://studio.example:{}/upload/storage/v1/b/content/o?".format(
+                            port
+                        )
+                    )
+                )
+
+    def test_resumable_upload_to_emulator(self):
+        content = uuid.uuid4().bytes
+        self.file["size"] = len(content)
+        self.file["checksum"] = hashlib.md5(content).hexdigest()
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            reverse("file-upload-url"),
+            self.file,
+            format="json",
+            HTTP_HOST="{}:8080".format(urlsplit(settings.GCS_EMULATOR_HOST).hostname),
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["resumable"])
+        self.assertTrue(data["uploadURL"].startswith(settings.GCS_EMULATOR_HOST + "/"))
+        saved = models.File.objects.get(pk=data["file"]["id"])
+        self.addCleanup(default_storage.delete, saved.file_on_disk.name)
+        upload = requests.put(data["uploadURL"], data=content, timeout=30)
+        upload.raise_for_status()
+        with saved.file_on_disk.open("rb") as stored:
+            self.assertEqual(stored.read(), content)
+        repeat = self.client.post(reverse("file-upload-url"), self.file, format="json")
+        self.assertEqual(repeat.status_code, 200)
+        self.assertTrue(repeat.json()["alreadyUploaded"])
+        self.assertIsNone(repeat.json()["uploadURL"])

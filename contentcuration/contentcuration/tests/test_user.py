@@ -11,6 +11,7 @@ import uuid
 
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
+from django.test import override_settings
 from django.test import TransactionTestCase
 from django.urls import reverse_lazy
 
@@ -126,6 +127,7 @@ class UserAccountTestCase(BaseAPITestCase):
             policies=None,
         )
 
+    @override_settings(SITE_ID=1)
     def test_user_csv_export(self):
         videos = [fileobj_video() for i in range(10)]
 
@@ -165,6 +167,16 @@ class UserAccountTestCase(BaseAPITestCase):
                     else:
                         self.assertIn(videos[index - 1].original_filename, row)
                         self.assertIn(_format_size(videos[index - 1].file_size), row)
+                        video = videos[index - 1]
+                        self.assertEqual(
+                            row[5],
+                            "https://studio.learningequality.org/content/storage/{}/{}/{}.{}".format(
+                                video.checksum[0],
+                                video.checksum[1],
+                                video.checksum,
+                                video.file_format_id,
+                            ),
+                        )
             self.assertEqual(index, len(videos))
 
     def test_user_csv_export_reports_channel_and_content_metadata(self):

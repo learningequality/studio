@@ -19,6 +19,11 @@ window.WritableStream = global.WritableStream = WritableStream;
 window.TransformStream = global.TransformStream = TransformStream;
 window.CountQueuingStrategy = global.CountQueuingStrategy = CountQueuingStrategy;
 
+// Polyfill TextEncoder
+import { TextEncoder } from 'node:util';
+
+window.TextEncoder = global.TextEncoder = TextEncoder;
+
 import AnalyticsPlugin from 'shared/analytics/plugin';
 import { setupSchema } from 'shared/data';
 import * as resources from 'shared/data/resources';

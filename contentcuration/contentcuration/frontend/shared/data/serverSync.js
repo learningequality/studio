@@ -292,8 +292,8 @@ function syncChanges(syncAllChanges) {
       //   "successes": [],
       // }
       const response = await client.post(urls['sync'](), requestPayload);
-      // Clear out this many changes from changeRevs array, since we have now synced them.
-      changeRevs.splice(0, revsToSync.length);
+      const remainingRevs = changeRevs.filter(rev => !revsToSync.includes(rev));
+      changeRevs.splice(0, changeRevs.length, ...remainingRevs);
       await Promise.all([
         handleDisallowed(response),
         handleAllowed(response),
@@ -410,4 +410,16 @@ export function stopSyncing() {
  */
 export function forceServerSync() {
   return debouncedSyncChanges(true, true);
+}
+
+/**
+ * Syncs changes left unsynced by an earlier page load, which regular syncs skip
+ *
+ * @return {Promise}
+ */
+export async function syncStrandedChanges() {
+  const strandedChange = await db[CHANGES_TABLE].filter(c => !c.synced).first();
+  if (strandedChange) {
+    await forceServerSync();
+  }
 }
