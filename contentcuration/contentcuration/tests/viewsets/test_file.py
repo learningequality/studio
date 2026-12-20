@@ -881,6 +881,21 @@ class ResumableUploadURLTestCase(StudioAPITestCase):
                     )
                 )
 
+    @override_settings(GCS_PUBLIC_PORT="45678")
+    def test_emulator_upload_url_uses_public_port(self):
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            reverse("file-upload-url"),
+            self.file,
+            format="json",
+            HTTP_HOST="studio.example:8080",
+        )
+        self.assertTrue(
+            response.json()["uploadURL"].startswith(
+                "http://studio.example:45678/upload/storage/v1/b/content/o?"
+            )
+        )
+
     def test_resumable_upload_to_emulator(self):
         content = uuid.uuid4().bytes
         self.file["size"] = len(content)

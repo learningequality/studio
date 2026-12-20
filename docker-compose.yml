@@ -19,6 +19,7 @@ x-studio-environment:
     WEBPACK_DEV_PORT: ${WEBPACK_DEV_PORT:-4000}
     WEBPACK_DEV_PUBLIC_HOST: ${WEBPACK_DEV_PUBLIC_HOST:-localhost}
     WEBPACK_DEV_PUBLIC_PORT: ${WEBPACK_DEV_PUBLIC_PORT:-${WEBPACK_DEV_PORT:-4000}}
+    GCS_PUBLIC_PORT: ${GCS_PUBLIC_PORT:-4443}
 
 x-studio-worker:
   &studio-worker
@@ -62,7 +63,7 @@ services:
     image: fsouza/fake-gcs-server:1.55.1
     command: -scheme http -public-host ${GCS_PUBLIC_HOST:-gcs:4443} -backend filesystem -filesystem-root /storage -cors-headers Content-MD5,X-CSRFToken
     ports:
-      - "4443:4443"
+      - "${GCS_PUBLIC_PORT:-4443}:4443"
     volumes:
       - gcs:/storage
 

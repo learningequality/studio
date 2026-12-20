@@ -405,6 +405,7 @@ ORPHAN_DATE_CLEAN_UP_THRESHOLD = TWO_WEEKS_AGO
 DEFAULT_FILE_STORAGE = "contentcuration.utils.gcs_storage.CompositeGCS"
 GCS_BUCKET_NAME = os.getenv("AWS_BUCKET_NAME") or "content"
 GCS_EMULATOR_HOST = os.getenv("STORAGE_EMULATOR_HOST") or None
+GCS_PUBLIC_PORT = os.getenv("GCS_PUBLIC_PORT") or None
 GCS_ENDPOINT_URL = (
     os.getenv("AWS_S3_ENDPOINT_URL")
     or GCS_EMULATOR_HOST

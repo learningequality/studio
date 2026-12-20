@@ -46,6 +46,16 @@ class FileServerTestCase(SimpleTestCase):
             "http://studio.example:4567/download/storage/v1/b/content/o/storage/a/b/abc.mp3",
         )
 
+    @override_settings(GCS_EMULATOR_HOST="http://gcs:4567", GCS_PUBLIC_PORT="45678")
+    def test_emulator_redirect_uses_public_port(self):
+        response = self.client.get(
+            "/content/storage/a/b/abc.mp3", HTTP_HOST="studio.example:8080"
+        )
+        self.assertEqual(
+            response.url,
+            "http://studio.example:45678/download/storage/v1/b/content/o/storage/a/b/abc.mp3",
+        )
+
     @override_settings(
         GCS_EMULATOR_HOST=None, GCS_ENDPOINT_URL="https://storage.googleapis.com"
     )

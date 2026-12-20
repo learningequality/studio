@@ -63,8 +63,9 @@ def emulator_download_url(endpoint, bucket, name):
 def browser_emulator_url(url, request):
     emulator = urlsplit(settings.GCS_EMULATOR_HOST)
     authority = split_domain_port(request.get_host())[0]
-    if emulator.port:
-        authority = "{}:{}".format(authority, emulator.port)
+    port = settings.GCS_PUBLIC_PORT or emulator.port
+    if port:
+        authority = "{}:{}".format(authority, port)
     return urlsplit(url)._replace(scheme=emulator.scheme, netloc=authority).geturl()
 
 
