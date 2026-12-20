@@ -60,7 +60,6 @@ services:
 
   gcs:
     image: fsouza/fake-gcs-server:1.55.1
-    entrypoint: ["sh", "-c", "mkdir -p /storage/content && exec /bin/fake-gcs-server \"$$@\"", "--"]
     command: -scheme http -public-host ${GCS_PUBLIC_HOST:-gcs:4443} -backend filesystem -filesystem-root /storage -cors-headers Content-MD5,X-CSRFToken
     ports:
       - "4443:4443"
