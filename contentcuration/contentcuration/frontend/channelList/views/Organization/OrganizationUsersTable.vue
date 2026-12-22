@@ -63,10 +63,12 @@
 
 <script>
 
+  import { computed } from 'vue';
   import useKShow from 'kolibri-design-system/lib/composables/useKShow';
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { OrganizationRoles, InvitationShareModes } from '../../constants';
   import { getApiErrorMessage } from '../../utils';
+  import useStore from 'shared/composables/useStore';
   import { organizationStrings } from 'shared/strings/organizationStrings';
 
   const roleLabels = {
@@ -92,7 +94,14 @@
     setup() {
       const { show } = useKShow();
       const { createSnackbar } = useKSnackbar();
-      return { show, createSnackbar, organizationStrings };
+      const store = useStore();
+      return {
+        show,
+        createSnackbar,
+        organizationStrings,
+        currentUserId: computed(() => store.getters.currentUserId),
+        isAdmin: computed(() => store.getters.isAdmin),
+      };
     },
     props: {
       members: {
@@ -144,7 +153,7 @@
           member.user_name || member.user_email,
           member.user_email,
           organizationStrings[`${roleLabels[member.role] || member.role}$`](),
-          { type: 'member', id: member.id, email: member.user_email },
+          { type: 'member', id: member.id, userId: member.user, email: member.user_email },
         ]);
         const invitationRows = this.invitations.map(invitation => [
           `${invitation.first_name || ''} ${invitation.last_name || ''}`.trim() || invitation.email,
@@ -172,12 +181,15 @@
             { label: organizationStrings.revokeInvitation$(), value: 'revoke' },
           ];
         }
-        return [
+        const options = [
           { label: organizationStrings.makeViewer$(), value: OrganizationRoles.VIEWER },
           { label: organizationStrings.makeEditor$(), value: OrganizationRoles.EDITOR },
           { label: organizationStrings.makeAdmin$(), value: OrganizationRoles.ADMIN },
-          { label: organizationStrings.closeRole$(), value: 'close' },
         ];
+        if (this.isAdmin || target.userId !== this.currentUserId) {
+          options.push({ label: organizationStrings.closeRole$(), value: 'close' });
+        }
+        return options;
       },
       handleSelect(option, target) {
         if (target.type === 'pending') {
