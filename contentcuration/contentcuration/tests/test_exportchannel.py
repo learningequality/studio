@@ -6,6 +6,7 @@ import string
 import tempfile
 import uuid
 import zipfile
+from copy import deepcopy
 from unittest import mock
 
 import pytest
@@ -42,11 +43,15 @@ from .testdata import tree
 from .utils.qti.test_perseus_derive import _text_item
 from .utils.qti.test_validation import _item_xml
 from .utils.qti.test_validation import ENTITY_CHOICE_ITEM
+from .utils.qti.test_validation import ITEM_2_CHOICE_ITEM
 from .utils.qti.test_validation import VALID_CHOICE_ITEM
 from .utils.restricted_filesystemstorage import RestrictedFileSystemStorage
 from contentcuration import models as cc
 from contentcuration.models import CustomTaskMetadata
 from contentcuration.utils.assessment.qti.archive import hex_to_qti_id
+from contentcuration.utils.assessment.qti.imsmanifest import (
+    get_assessment_ids_from_manifest,
+)
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
 from contentcuration.utils.assessment.qti.validation import validate_qti_item
 from contentcuration.utils.celery.tasks import generate_task_signature
@@ -60,6 +65,7 @@ from contentcuration.utils.publish import fill_published_fields
 from contentcuration.utils.publish import map_prerequisites
 from contentcuration.utils.publish import MIN_SCHEMA_VERSION
 from contentcuration.utils.publish import NoneContentNodeTreeError
+from contentcuration.utils.publish import prune_unit_pre_post_test_ids
 from contentcuration.utils.publish import publish_channel
 from contentcuration.utils.publish import set_channel_icon_encoding
 from contentcuration.viewsets.base import create_change_tracker
@@ -118,6 +124,25 @@ def description():
 COMMENTED_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
     "<qti-item-body>", "<qti-item-body><!-- note -->", 1
 )
+
+NO_IDENTIFIER_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(' identifier="item_1"', "")
+
+INVALID_ITEM_2_CHOICE_ITEM = ITEM_2_CHOICE_ITEM.replace(
+    'orientation="vertical"', 'orientation="sideways"'
+)
+
+
+def _read_perseus_archive(node):
+    exercise_file = node.files.get(preset_id=format_presets.EXERCISE)
+    with exercise_file.file_on_disk.open("rb") as file_handle, zipfile.ZipFile(
+        file_handle
+    ) as archive:
+        item_stems = {
+            name[: -len(".json")]
+            for name in archive.namelist()
+            if name.endswith(".json") and name != "exercise.json"
+        }
+        return item_stems, json.loads(archive.read("exercise.json"))
 
 
 class ExportChannelTestCase(StudioTestCase):
@@ -1258,24 +1283,12 @@ class ExportChannelTestCase(StudioTestCase):
         self.assertTrue(commented)
         self.assertEqual(commented, item_contents("Native QTI Exercise"))
 
-    def _read_perseus_archive(self, node):
-        exercise_file = node.files.get(preset_id=format_presets.EXERCISE)
-        with exercise_file.file_on_disk.open("rb") as file_handle, zipfile.ZipFile(
-            file_handle
-        ) as archive:
-            item_stems = {
-                name[: -len(".json")]
-                for name in archive.namelist()
-                if name.endswith(".json") and name != "exercise.json"
-            }
-            return item_stems, json.loads(archive.read("exercise.json"))
-
     def test_native_qti_perseus_ids_match_assessment_metadata(self):
         """The derived Perseus item JSON filenames must equal the ids recorded
         in the published node's ``AssessmentMetaData.assessment_item_ids`` (the
         QTI manifest ``K``-ids), so older Kolibri resolves the derived items."""
         node = cc.ContentNode.objects.get(title="Native QTI Exercise")
-        item_stems, _ = self._read_perseus_archive(node)
+        item_stems, _ = _read_perseus_archive(node)
 
         published_node = kolibri_models.ContentNode.objects.get(
             title="Native QTI Exercise"
@@ -1291,7 +1304,7 @@ class ExportChannelTestCase(StudioTestCase):
         """Older Kolibri looks up legacy items by the QTI manifest id too."""
         title = "Native QTI + Legacy Mixed Exercise"
         node = cc.ContentNode.objects.get(title=title)
-        item_stems, exercise_data = self._read_perseus_archive(node)
+        item_stems, exercise_data = _read_perseus_archive(node)
 
         assessment_item_ids = (
             kolibri_models.ContentNode.objects.get(title=title)
@@ -1412,7 +1425,7 @@ class ExportChannelTestCase(StudioTestCase):
             type=exercises.PERSEUS_QUESTION
         ).assessment_id
         self.assertFalse(node.files.filter(preset_id=format_presets.QTI_ZIP).exists())
-        item_stems, exercise_data = self._read_perseus_archive(node)
+        item_stems, exercise_data = _read_perseus_archive(node)
         self.assertEqual(item_stems, {perseus_id})
         self.assertEqual(exercise_data["all_assessment_items"], [perseus_id])
 
@@ -1463,7 +1476,7 @@ class ExportChannelTestCase(StudioTestCase):
         answerless_ids = node.assessment_items.filter(
             type=exercises.INPUT_QUESTION, order__in=[2, 4]
         ).values_list("assessment_id", flat=True)
-        item_stems, exercise_data = self._read_perseus_archive(node)
+        item_stems, exercise_data = _read_perseus_archive(node)
         self.assertEqual(len(item_stems), 2)
         for answerless_id in answerless_ids:
             self.assertNotIn(hex_to_qti_id(answerless_id), item_stems)
@@ -1523,6 +1536,307 @@ class ExportChannelTestCase(StudioTestCase):
         self.assertFalse(
             published_unit.assessmentmetadata.exists(),
             "UNIT topic should NOT have assessment metadata",
+        )
+
+
+class IdentifierClashPublishTestCase(StudioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super(IdentifierClashPublishTestCase, cls).setUpClass()
+        cls.patch_copy_db = patch("contentcuration.utils.publish.save_export_database")
+        cls.patch_copy_db.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        super(IdentifierClashPublishTestCase, cls).tearDownClass()
+        cls.patch_copy_db.stop()
+
+    def setUp(self):
+        super(IdentifierClashPublishTestCase, self).setUp()
+        self.content_channel = channel()
+        exercise_extra_fields = {
+            "options": {
+                "completion_criteria": {
+                    "model": "mastery",
+                    "threshold": {
+                        "m": 1,
+                        "n": 2,
+                        "mastery_model": exercises.M_OF_N,
+                    },
+                }
+            }
+        }
+        self._create_identifier_clash_nodes(
+            exercise_extra_fields, self.content_channel.main_tree
+        )
+
+        non_hex_exercise = create_node(
+            {
+                "kind_id": "exercise",
+                "title": "Non Hex Perseus Exercise",
+                "extra_fields": exercise_extra_fields,
+            }
+        )
+        non_hex_exercise.complete = True
+        non_hex_exercise.parent = self.content_channel.main_tree
+        non_hex_exercise.save()
+        cc.AssessmentItem.objects.create(
+            contentnode=non_hex_exercise,
+            assessment_id="perseus-question-test",
+            type=exercises.PERSEUS_QUESTION,
+            question="",
+            answers="[]",
+            hints="[]",
+            raw_data="{}",
+            order=1,
+            randomize=False,
+        )
+        self._create_perseus_only_unit()
+
+        set_channel_icon_encoding(self.content_channel)
+        with self.assertLogs(level="WARNING") as logs:
+            self.tempdb = create_content_database(
+                self.content_channel, True, self.admin_user.id, True
+            )
+        self.publish_log = "\n".join(logs.output)
+        set_active_content_database(self.tempdb)
+
+    def tearDown(self):
+        cleanup_content_database_connection(self.tempdb)
+        super(IdentifierClashPublishTestCase, self).tearDown()
+        set_active_content_database(None)
+        if os.path.exists(self.tempdb):
+            os.remove(self.tempdb)
+
+    def _create_assessment_item(self, node, item_type, raw_data, order):
+        return cc.AssessmentItem.objects.create(
+            contentnode=node,
+            assessment_id=uuid.uuid4().hex,
+            type=item_type,
+            question="What is 2+2?",
+            answers=json.dumps([{"answer": "4", "correct": True, "order": 1}]),
+            hints="[]",
+            raw_data=raw_data,
+            order=order,
+            randomize=False,
+        ).assessment_id
+
+    def _create_identifier_clash_nodes(self, exercise_extra_fields, exercise_parent):
+        exercise = create_node(
+            {
+                "kind_id": "exercise",
+                "title": "Native QTI Identifier Clash Exercise",
+                "extra_fields": exercise_extra_fields,
+            }
+        )
+        exercise.complete = True
+        exercise.parent = exercise_parent
+        exercise.save()
+        self.skipped_exercise_ids = [
+            self._create_assessment_item(exercise, exercises.QTI, raw_data, order)
+            for order, raw_data in enumerate(
+                [VALID_CHOICE_ITEM, VALID_CHOICE_ITEM, NO_IDENTIFIER_CHOICE_ITEM]
+            )
+        ]
+        self._create_assessment_item(exercise, exercises.QTI, ITEM_2_CHOICE_ITEM, 3)
+
+        unit = create_node(
+            {
+                "kind_id": "topic",
+                "title": "Identifier Clash Unit",
+                "children": [
+                    {"kind_id": "video", "title": "Clash Unit Video", "children": []}
+                ],
+            },
+            parent=self.content_channel.main_tree,
+        )
+        ids = {}
+        for order, (key, item_type, raw_data) in enumerate(
+            [
+                ("A", exercises.SINGLE_SELECTION, "{}"),
+                ("B", exercises.SINGLE_SELECTION, "{}"),
+                ("C1", exercises.QTI, VALID_CHOICE_ITEM),
+                ("C2", exercises.QTI, VALID_CHOICE_ITEM),
+                ("D", exercises.QTI, NO_IDENTIFIER_CHOICE_ITEM),
+                ("E", exercises.QTI, ITEM_2_CHOICE_ITEM),
+                ("F", exercises.QTI, INVALID_ITEM_2_CHOICE_ITEM),
+            ]
+        ):
+            ids[key] = self._create_assessment_item(unit, item_type, raw_data, order)
+        self.clash_unit_ids = ids
+        unit.extra_fields = {
+            "options": {
+                "modality": modalities.UNIT,
+                "completion_criteria": {
+                    "model": "mastery",
+                    "threshold": {
+                        "mastery_model": exercises.PRE_POST_TEST,
+                        "pre_post_test": {
+                            "assessment_item_ids": list(ids.values()),
+                            "version_a_item_ids": [
+                                ids[key] for key in ("A", "C1", "D", "E")
+                            ],
+                            "version_b_item_ids": [
+                                ids[key] for key in ("B", "C2", "F")
+                            ],
+                        },
+                    },
+                },
+                "assessment_objectives": {
+                    assessment_id: [f"objective {key}"]
+                    for key, assessment_id in ids.items()
+                },
+            }
+        }
+        unit.complete = True
+        unit.save()
+
+    def _create_perseus_only_unit(self):
+        unit = create_node(
+            {
+                "kind_id": "topic",
+                "title": "Perseus Only Unit",
+                "children": [
+                    {"kind_id": "video", "title": "Perseus Unit Video", "children": []}
+                ],
+            },
+            parent=self.content_channel.main_tree,
+        )
+        ids = [
+            self._create_assessment_item(unit, exercises.PERSEUS_QUESTION, "{}", order)
+            for order in range(2)
+        ]
+        self.perseus_unit_options = {
+            "modality": modalities.UNIT,
+            "completion_criteria": {
+                "model": "mastery",
+                "threshold": {
+                    "mastery_model": exercises.PRE_POST_TEST,
+                    "pre_post_test": {
+                        "assessment_item_ids": ids,
+                        "version_a_item_ids": [ids[0]],
+                        "version_b_item_ids": [ids[1]],
+                    },
+                },
+            },
+            "assessment_objectives": {
+                assessment_id: ["objective"] for assessment_id in ids
+            },
+        }
+        unit.extra_fields = {"options": deepcopy(self.perseus_unit_options)}
+        unit.complete = True
+        unit.save()
+
+    def _qti_manifest_ids(self, node):
+        qti_file = node.files.get(preset_id=format_presets.QTI_ZIP)
+        with qti_file.file_on_disk.open("rb") as file_handle:
+            return get_assessment_ids_from_manifest(file_handle)
+
+    def test_items_with_clashing_or_missing_identifiers_are_left_out(self):
+        title = "Native QTI Identifier Clash Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        self.assertEqual(self._qti_manifest_ids(node), ["item_2"])
+        item_stems, exercise_data = _read_perseus_archive(node)
+        self.assertEqual(item_stems, {"item_2"})
+        self.assertEqual(exercise_data["all_assessment_items"], ["item_2"])
+        published_node = kolibri_models.ContentNode.objects.get(title=title)
+        self.assertEqual(
+            published_node.assessmentmetadata.get().assessment_item_ids, ["item_2"]
+        )
+        for assessment_id in self.skipped_exercise_ids:
+            self.assertIn(assessment_id, self.publish_log)
+
+    def _assert_clash_unit_options_pruned(self):
+        ids = self.clash_unit_ids
+        options = kolibri_models.ContentNode.objects.get(
+            title="Identifier Clash Unit"
+        ).options
+        pre_post_test = options["completion_criteria"]["threshold"]["pre_post_test"]
+        self.assertEqual(
+            pre_post_test["assessment_item_ids"], [ids["A"], ids["B"], ids["E"]]
+        )
+        self.assertEqual(pre_post_test["version_a_item_ids"], [ids["A"], ids["E"]])
+        self.assertEqual(pre_post_test["version_b_item_ids"], [ids["B"]])
+        self.assertEqual(
+            set(options["assessment_objectives"]), {ids["A"], ids["B"], ids["E"]}
+        )
+
+    def test_unit_options_name_only_packaged_items(self):
+        self._assert_clash_unit_options_pruned()
+
+    def test_perseus_only_unit_options_publish_unpruned(self):
+        options = kolibri_models.ContentNode.objects.get(
+            title="Perseus Only Unit"
+        ).options
+        for key, value in self.perseus_unit_options.items():
+            self.assertEqual(options[key], value)
+
+    def test_unit_pruned_below_pre_post_test_minimum_logs_error(self):
+        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        published_unit = kolibri_models.ContentNode.objects.get(pk=unit.node_id)
+        with self.assertNoLogs("contentcuration.utils.publish", level="ERROR"):
+            prune_unit_pre_post_test_ids(unit, published_unit)
+
+        ids = self.clash_unit_ids
+        published_unit.options["completion_criteria"]["threshold"]["pre_post_test"][
+            "version_b_item_ids"
+        ] = [ids["C2"], ids["F"]]
+        with self.assertLogs("contentcuration.utils.publish", level="ERROR") as logs:
+            prune_unit_pre_post_test_ids(unit, published_unit)
+        self.assertIn(unit.pk, logs.output[0])
+
+    def test_unit_prune_drops_answerless_input_with_non_hex_id(self):
+        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        cc.AssessmentItem.objects.create(
+            contentnode=unit,
+            assessment_id="not-hex-input",
+            type=exercises.INPUT_QUESTION,
+            question="What is 2+2?",
+            answers="[]",
+            hints="[]",
+            raw_data="{}",
+            order=7,
+            randomize=False,
+        )
+        published_unit = kolibri_models.ContentNode.objects.get(pk=unit.node_id)
+        published_unit.options["completion_criteria"]["threshold"]["pre_post_test"][
+            "assessment_item_ids"
+        ].append("not-hex-input")
+
+        prune_unit_pre_post_test_ids(unit, published_unit)
+
+        ids = self.clash_unit_ids
+        self.assertEqual(
+            published_unit.options["completion_criteria"]["threshold"]["pre_post_test"][
+                "assessment_item_ids"
+            ],
+            [ids["A"], ids["B"], ids["E"]],
+        )
+
+    def test_unchanged_unit_republish_names_only_packaged_items(self):
+        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        qti_file_pk = unit.files.get(preset_id=format_presets.QTI_ZIP).pk
+        unit.changed = False
+        unit.save()
+        cleanup_content_database_connection(self.tempdb)
+        os.remove(self.tempdb)
+
+        self.tempdb = create_content_database(
+            self.content_channel, True, self.admin_user.id, False
+        )
+        set_active_content_database(self.tempdb)
+
+        self.assertEqual(
+            unit.files.get(preset_id=format_presets.QTI_ZIP).pk, qti_file_pk
+        )
+        self._assert_clash_unit_options_pruned()
+
+    def test_perseus_only_exercise_with_non_hex_item_id_publishes(self):
+        node = cc.ContentNode.objects.get(title="Non Hex Perseus Exercise")
+        item_stems, exercise_data = _read_perseus_archive(node)
+        self.assertEqual(item_stems, {"perseus-question-test"})
+        self.assertEqual(
+            exercise_data["all_assessment_items"], ["perseus-question-test"]
         )
 
 
