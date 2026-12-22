@@ -3,7 +3,7 @@
   <button
     class="format-dropdown"
     data-toolbar-item
-    :aria-label="textFormatOptions$()"
+    :aria-label="textFormatOptionsWithCurrent$({ format: selectedFormat })"
   >
     <span>{{ selectedFormat }}</span>
     <img
@@ -28,8 +28,13 @@
         >
           <component
             :is="option.tag"
+            :aria-hidden="option.value === selectedValue ? 'true' : null"
             v-text="option.label"
           />
+          <span
+            v-if="option.value === selectedValue"
+            class="visuallyhidden"
+          >{{ currentTextFormat$({ format: option.label }) }}</span>
         </div>
       </template>
     </KDropdownMenu>
@@ -52,7 +57,8 @@
       const { handleFormatChange } = useToolbarActions();
 
       const {
-        textFormatOptions$,
+        textFormatOptionsWithCurrent$,
+        currentTextFormat$,
         formatSmall$,
         formatNormal$,
         formatHeader1$,
@@ -114,7 +120,8 @@
         selectedFormat,
         formatOptions,
         applyFormat,
-        textFormatOptions$,
+        textFormatOptionsWithCurrent$,
+        currentTextFormat$,
       };
     },
   });
@@ -161,6 +168,7 @@
   }
 
   .dropdown-item {
+    position: relative;
     display: flex;
     gap: 8px;
     align-items: center;

@@ -18,7 +18,9 @@ jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
 });
 
 const {
-  textFormatOptions$,
+  textFormatOptionsWithCurrent$,
+  currentTextFormat$,
+  formatNormal$,
   alignRight$,
   bold$,
   italic$,
@@ -38,6 +40,8 @@ const {
   formatHeader2$,
   moreButtonText$,
 } = getTipTapEditorStrings();
+
+const formatButtonName = format => textFormatOptionsWithCurrent$({ format });
 
 // Every editor read the toolbar makes while rendering: undo/redo availability,
 // mark state, the alignment probe in `getEffectiveAlignment`, and the
@@ -104,6 +108,21 @@ async function renderToolbar(editorOptions, { insertActions = [], inlineOnly = f
   };
 }
 
+function renderWithEditor(content, { inlineOnly = false, extensions = [] } = {}) {
+  const { initializeEditor, editor } = useEditor();
+  initializeEditor(content, 'edit', { inlineOnly, extensions });
+  const { unmount } = render(EditorToolbar, {
+    provide: { editor, inlineOnly, insertActions: ref([]), insertContext: ref(null) },
+    router: new VueRouter(),
+  });
+  // The toolbar reads the editor as it re-renders, so it goes first.
+  const teardown = () => {
+    unmount();
+    editor.value.destroy();
+  };
+  return { editor: editor.value, teardown };
+}
+
 describe('EditorToolbar roving tabindex', () => {
   it('is a single tab stop, on the first control', async () => {
     const { user, container, controls } = await renderToolbar();
@@ -136,7 +155,9 @@ describe('EditorToolbar roving tabindex', () => {
 
   it('arrows on and off the format dropdown trigger like any other control', async () => {
     const { user, controls } = await renderToolbar();
-    const index = controls.indexOf(screen.getByRole('button', { name: textFormatOptions$() }));
+    const index = controls.indexOf(
+      screen.getByRole('button', { name: formatButtonName(formatNormal$()) }),
+    );
     controls[index - 1].focus();
 
     await user.keyboard('{ArrowRight}');
@@ -148,7 +169,7 @@ describe('EditorToolbar roving tabindex', () => {
 
   it.each(['{Enter}', ' '])('opens the format dropdown with %p', async key => {
     const { user } = await renderToolbar();
-    screen.getByRole('button', { name: textFormatOptions$() }).focus();
+    screen.getByRole('button', { name: formatButtonName(formatNormal$()) }).focus();
 
     await user.keyboard(key);
 
@@ -325,7 +346,7 @@ describe('EditorToolbar in an inline-only editor', () => {
     mathFormula$(),
   ];
   const BLOCK_TOOLS = [
-    textFormatOptions$(),
+    formatButtonName(formatNormal$()),
     bulletList$(),
     numberedList$(),
     alignRight$(),
@@ -392,18 +413,9 @@ describe('EditorToolbar paste', () => {
   const renderWithClipboard = (type, data, { inlineOnly = true, extensions = [] } = {}) => {
     const user = userEvent.setup();
     setClipboard(type, data);
-    const { initializeEditor, editor } = useEditor();
-    initializeEditor('', 'edit', { inlineOnly, extensions });
-    const { unmount } = render(EditorToolbar, {
-      provide: { editor, inlineOnly, insertActions: ref([]), insertContext: ref(null) },
-      router: new VueRouter(),
-    });
-    // The toolbar reads the editor as it re-renders, so it goes first.
-    teardown = () => {
-      unmount();
-      editor.value.destroy();
-    };
-    return { user, editor: editor.value };
+    const rendered = renderWithEditor('', { inlineOnly, extensions });
+    teardown = rendered.teardown;
+    return { user, editor: rendered.editor };
   };
 
   let teardown;
@@ -479,7 +491,7 @@ describe('EditorToolbar paste', () => {
 describe('EditorToolbar dropdown menus', () => {
   // A menu rendered inside the toolbar is clipped by any ancestor that hides its overflow.
   it.each([
-    ['format', textFormatOptions$],
+    ['format', () => formatButtonName(formatNormal$())],
     ['paste', pasteOptionsMenu$],
   ])('opens the %s menu outside the toolbar', async (name, label) => {
     const { user, container } = await renderToolbar();
@@ -576,14 +588,55 @@ describe('EditorToolbar dropdown menus', () => {
       isActive: (name, attrs) => name === 'heading' && attrs?.level === 2,
     });
 
-    expect(screen.getByRole('button', { name: textFormatOptions$() })).toHaveTextContent(
-      formatHeader2$(),
-    );
+    expect(
+      screen.getByRole('button', { name: formatButtonName(formatHeader2$()) }),
+    ).toHaveTextContent(formatHeader2$());
+  });
+
+  describe('as the cursor moves between formats', () => {
+    stubProseMirrorLayout();
+
+    let editor;
+    let teardown;
+    beforeEach(() => {
+      ({ editor, teardown } = renderWithEditor('<p>a</p><h2>b</h2>'));
+    });
+    afterEach(() => teardown());
+
+    const IN_PARAGRAPH = 1;
+    const IN_HEADING = 4;
+
+    it('names the format at the cursor on its trigger', async () => {
+      editor.commands.setTextSelection(IN_PARAGRAPH);
+      const button = await screen.findByRole('button', {
+        name: formatButtonName(formatNormal$()),
+      });
+
+      editor.commands.setTextSelection(IN_HEADING);
+      await waitFor(() => expect(button).toHaveAccessibleName(formatButtonName(formatHeader2$())));
+    });
+
+    it('tells screen readers which menu option is the format at the cursor', async () => {
+      const user = userEvent.setup();
+      editor.commands.setTextSelection(IN_HEADING);
+
+      await user.click(
+        await screen.findByRole('button', { name: formatButtonName(formatHeader2$()) }),
+      );
+
+      const menu = within(screen.getByRole('menu'));
+      expect(menu.getByText(currentTextFormat$({ format: formatHeader2$() }))).toBeInTheDocument();
+      expect(
+        menu.queryByText(currentTextFormat$({ format: formatNormal$() })),
+      ).not.toBeInTheDocument();
+      expect(menu.getByText(formatHeader2$())).toHaveAttribute('aria-hidden', 'true');
+      expect(menu.getByText(formatNormal$())).not.toHaveAttribute('aria-hidden');
+    });
   });
 
   it('applies the chosen format', async () => {
     const { user, editor } = await renderToolbar();
-    await user.click(screen.getByRole('button', { name: textFormatOptions$() }));
+    await user.click(screen.getByRole('button', { name: formatButtonName(formatNormal$()) }));
 
     await user.click(within(screen.getByRole('menu')).getByText(formatHeader1$()));
 

@@ -146,9 +146,15 @@ const MESSAGES = {
     message: 'Insert tools',
     context: 'Tools for inserting elements into the text',
   },
-  textFormatOptions: {
-    message: 'Text format options',
-    context: 'Options for text formatting',
+  textFormatOptionsWithCurrent: {
+    message: '{format}, text format options',
+    context:
+      "Accessible name of the toolbar button that opens the text format menu. {format} is the current text format, such as 'Normal' or 'Header 1', and comes first so that speech input finds the button by the text it shows",
+  },
+  currentTextFormat: {
+    message: '{format}, current format',
+    context:
+      "Read by screen readers for the option of the text format menu that is in use at the cursor. {format} is the option's text, such as 'Normal' or 'Header 1'",
   },
   formatOptions: {
     message: 'Format options',
