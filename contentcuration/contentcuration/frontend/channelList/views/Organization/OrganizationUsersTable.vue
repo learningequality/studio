@@ -254,6 +254,13 @@
         this.closeTarget = null;
         this.closeMemberRole(target.id)
           .then(() => {
+            const { activeElement } = document;
+            if (activeElement === document.body || this.$el.contains(activeElement)) {
+              // On close, KSnackbar refocuses whatever had focus when it opened, even if the
+              // user has moved on (learningequality/kolibri-design-system#1464).
+              activeElement.blur();
+              setTimeout(() => this.$refs.heading?.focus());
+            }
             this.createSnackbar({ text: organizationsStrings.roleClosed$(), announce: true });
           })
           .catch(error => {

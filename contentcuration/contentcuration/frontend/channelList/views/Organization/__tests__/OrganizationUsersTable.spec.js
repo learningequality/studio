@@ -1,10 +1,12 @@
 import { render, screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
+import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationUsersTable from '../OrganizationUsersTable.vue';
 import { organizationsStrings } from 'shared/strings/organizationsStrings';
+import GlobalSnackbar from 'shared/views/GlobalSnackbar';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 import Deferred from 'shared/utils/deferred';
 
@@ -78,11 +80,20 @@ const secondAdmin = () => ({
 const withBobAsAdmin = members =>
   members.map(member => (member.id === 'role-2' ? { ...member, role: 'admin' } : member));
 
+const expectSnackbar = text =>
+  waitFor(() => expect(useKSnackbar().snackbarOptions.value.text).toBe(text));
+
 const optionsButton = email =>
   screen.queryByRole('button', { name: organizationsStrings.optionsFor$({ email }) });
 
 const openMenuFor = (user, email) =>
   user.click(screen.getByRole('button', { name: organizationsStrings.optionsFor$({ email }) }));
+
+const removeMember = async (user, email) => {
+  await openMenuFor(user, email);
+  await user.click(screen.getByText(organizationsStrings.closeRole$()));
+  await user.click(screen.getByRole('button', { name: organizationsStrings.closeRoleConfirm$() }));
+};
 
 const renderTable = (props, storeOptions) => ({
   user: userEvent.setup(),
@@ -100,7 +111,24 @@ const renderWithSecondAdmin = storeOptions => {
   return renderTable(props, storeOptions).user;
 };
 
+const renderBelowInput = props => {
+  render(
+    {
+      components: { GlobalSnackbar, OrganizationUsersTable },
+      data: () => ({ props }),
+      template:
+        '<div><input aria-label="Invite email"><OrganizationUsersTable v-bind="props" /><GlobalSnackbar /></div>',
+    },
+    { localVue, router, store: createStore() },
+  );
+  return userEvent.setup();
+};
+
 describe('OrganizationUsersTable', () => {
+  afterEach(() => {
+    useKSnackbar().clearSnackbar();
+  });
+
   it('resends the invitation when "Resend invitation" is selected', async () => {
     const props = baseProps();
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
@@ -147,6 +175,34 @@ describe('OrganizationUsersTable', () => {
     expect(props.closeMemberRole).toHaveBeenCalledWith('role-2');
   });
 
+  it('announces a removal that resolves after the table unmounts', async () => {
+    const props = baseProps();
+    const pendingClose = new Deferred();
+    props.closeMemberRole = jest.fn(() => pendingClose.promise());
+    const { user, unmount } = renderTable(props);
+
+    await removeMember(user, 'bob@example.com');
+    unmount();
+    pendingClose.resolve({});
+
+    await expectSnackbar(organizationsStrings.roleClosed$());
+  });
+
+  it('leaves focus where the user moved it while a removal was pending', async () => {
+    const props = baseProps();
+    const pendingClose = new Deferred();
+    props.closeMemberRole = jest.fn(() => pendingClose.promise());
+    const user = renderBelowInput(props);
+
+    await removeMember(user, 'bob@example.com');
+    await user.type(screen.getByLabelText('Invite email'), 'abc');
+    pendingClose.resolve({});
+    await expectSnackbar(organizationsStrings.roleClosed$());
+    await user.keyboard('def');
+
+    expect(screen.getByLabelText('Invite email')).toHaveValue('abcdef');
+  });
+
   it('revokes a pending invitation after confirming the modal', async () => {
     const props = baseProps();
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
@@ -188,6 +244,27 @@ describe('OrganizationUsersTable', () => {
       'eve@example.com': communityChannelsStrings.editorLabel$(),
       'pending@example.com': organizationsStrings.pendingEditorRole$(),
     });
+  });
+
+  it('leaves focus where the user moved it when the removal snackbar closes', async () => {
+    const props = baseProps();
+    const pendingClose = new Deferred();
+    props.closeMemberRole = jest.fn(async () => {
+      await pendingClose.promise();
+      props.members = props.members.filter(member => member.id !== 'role-2');
+    });
+    const user = renderBelowInput(props);
+
+    await removeMember(user, 'bob@example.com');
+    pendingClose.resolve({});
+    const heading = screen.getByRole('heading', { name: organizationsStrings.users$() });
+    await waitFor(() => expect(heading).toHaveFocus());
+    await expectSnackbar(organizationsStrings.roleClosed$());
+    await user.type(screen.getByLabelText('Invite email'), 'abc');
+    useKSnackbar().clearSnackbar();
+    await user.keyboard('def');
+
+    expect(screen.getByLabelText('Invite email')).toHaveValue('abcdef');
   });
 
   it('moves focus to the heading when a promotion to admin removes the row options', async () => {
