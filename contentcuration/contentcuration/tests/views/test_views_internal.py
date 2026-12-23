@@ -595,6 +595,13 @@ class ApiAddExerciseNodesToTreeTestCase(StudioTestCase):
         # from setUp must not have been persisted alongside the invalid one
         assert not ContentNode.objects.filter(title=self.title).exists()
 
+    def test_unconvertible_latex_returns_400_and_creates_nothing(self):
+        question = self.sample_data["content_data"][0]["questions"][0]
+        question["question"] = r"$$\cancel$$"
+        response = self._make_request()
+        assert response.status_code == 400, response.content
+        assert not ContentNode.objects.filter(title=self.title).exists()
+
     def test_perseus_custom_interaction_in_qti_rejected(self):
         """
         A QTI item wrapping a Perseus custom interaction is a categorical

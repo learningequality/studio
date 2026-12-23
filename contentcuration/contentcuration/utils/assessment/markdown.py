@@ -1,9 +1,12 @@
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections import UserDict
 from itertools import chain
+from itertools import pairwise
 
-from latex2mathml.converter import convert
+from latex2mathml.converter import Converter
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererProtocol
 from markdown_it.rules_block import StateBlock
@@ -239,17 +242,62 @@ def _conform_to_mathml_core(math_element):
             del element.attrib[name]
 
 
-def _convert(latex, inline=True):
-    source = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
-    source = MATHNORMAL.sub(r"\1\\mathit", source)
+class MathConversionError(ValueError):
+    pass
+
+
+MAX_EXPANDED_LENGTH = 20_000
+
+
+# latex2mathml caps only the depth of macro expansion, and restarts it in each brace group.
+class _BoundedMacros(UserDict):
+    def __init__(self, latex):
+        super().__init__()
+        self._expanded_length = len(latex)
+
+    def __getitem__(self, name):
+        macro = super().__getitem__(name)
+        body, _ = macro
+        uses = Counter(
+            int(number)
+            for marker, number in pairwise(body)
+            if marker == "#" and number.isdecimal()
+        )
+        copies = max(uses.values(), default=0)
+        # latex2mathml substitutes an environment's arguments into both of its bodies.
+        if name.startswith(r"\end{"):
+            copies += 1
+        self._expanded_length *= max(copies, 1)
+        self._expanded_length += sum(map(len, body))
+        if self._expanded_length > MAX_EXPANDED_LENGTH:
+            raise ValueError("macros expand to too much LaTeX")
+        return macro
+
+
+def _latex_to_element(latex, inline):
+    latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
+    latex = MATHNORMAL.sub(r"\1\\mathit", latex)
+    converter = Converter(display="inline" if inline else "block")
+    converter.macros = _BoundedMacros(latex)
     # Remove the namespace declaration for cleaner output
-    markup = convert(source, display="inline" if inline else "block").replace(
+    markup = converter.convert(latex).replace(
         ' xmlns="http://www.w3.org/1998/Math/MathML"', ""
     )
     markup = PREFIXED_HEX_REFERENCE.sub("&#x", markup)
     # By default latex2mathml encodes operators that don't need to be encoded
-    # so we parse it with ElementTree and turn it back into a string here for consistency.
-    math_element = ET.fromstring(markup)
+    # so we parse it with ElementTree, which decodes them.
+    return ET.fromstring(markup)
+
+
+def _convert(latex, inline=True):
+    try:
+        math_element = _latex_to_element(latex, inline)
+    # latex2mathml's exceptions share no base class, and it also leaks StopIteration,
+    # ValueError and RecursionError on malformed input.
+    except Exception as e:
+        raise MathConversionError(
+            f"cannot convert LaTeX {latex} to MathML ({type(e).__name__}: {e})"
+        ) from e
     _conform_to_mathml_core(math_element)
 
     # Create LaTeX annotation

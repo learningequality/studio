@@ -231,13 +231,19 @@ def _inline_classes() -> tuple:
     return tuple(member for member in get_args(InlineGroup) if isinstance(member, type))
 
 
+class UnregisteredTagError(ValueError):
+    pass
+
+
 class ElementTreeBase(BaseSequence, metaclass=RegistryMeta):
     @classmethod
     def from_element(cls, element: ET.Element) -> "ElementTreeBase":
         # Get the appropriate class for this tag
         target_class = type(cls).get_class_for_tag(element.tag)
         if target_class is None:
-            raise ValueError(f"No registered class found for tag: {element.tag}")
+            raise UnregisteredTagError(
+                f"No registered class found for tag: {element.tag}"
+            )
 
         # Convert attributes to field data - Pydantic will handle type coercion
         field_data = cls._attributes_to_field_data(element)

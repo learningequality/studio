@@ -2521,6 +2521,36 @@ class TestQTIExerciseCreation(StudioTestCase):
             f"items/{hex_to_qti_id(item.assessment_id)}.xml", zip_file.namelist()
         )
 
+    def test_legacy_items_that_cannot_be_converted_are_skipped(self):
+        good = self._create_assessment_item(
+            exercises.SINGLE_SELECTION,
+            "What is 2+2?",
+            [{"answer": "4", "correct": True, "order": 1}],
+        )
+        bad = [
+            self._create_assessment_item(
+                exercises.SINGLE_SELECTION,
+                question,
+                [{"answer": "4", "correct": True, "order": 1}],
+            )
+            for question in (
+                r"$$\cancel$$",
+                "<center>x</center>",
+                '<p align="center">x</p>',
+                "one<br>two",
+            )
+        ]
+
+        self._assert_only_item_packaged(
+            [good, *bad],
+            hex_to_qti_id(good.assessment_id),
+            logged=[
+                f"{item.assessment_id} on node {self.exercise_node.pk} "
+                "could not be converted to QTI"
+                for item in bad
+            ],
+        )
+
     def _publish_legacy_sized_image(self, content, ext, width, height, ref_ext=None):
         image_file = create_studio_file(
             content, preset=format_presets.EXERCISE_IMAGE, ext=ext

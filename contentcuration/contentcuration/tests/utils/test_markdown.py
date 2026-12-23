@@ -1,5 +1,6 @@
 import unittest
 
+from contentcuration.utils.assessment.markdown import MathConversionError
 from contentcuration.utils.assessment.markdown import render_markdown
 from contentcuration.utils.assessment.qti import ElementTreeBase
 
@@ -527,6 +528,44 @@ class TestTexMathPluginRoundtrip(TexMathTestMixin, unittest.TestCase):
             roundtrip_result.replace("\n", "").strip(),
             expected.replace("\n", "").strip(),
         )
+
+
+class MathConversionErrorTests(unittest.TestCase):
+    def test_unconvertible_latex_raises_one_exception(self):
+        for latex in (
+            r"\cancel",
+            r"\textcolor{a}",
+            r"\href",
+            r"\unicode{ZZ}",
+            r"\unicode{0xD800}",
+            r"\genfrac{a}",
+            r"\newcommand{\a}{\a}\a",
+            r"\begin{aligned}a&=b\end{aligned}",
+            r"\begin{eqnarray}a&=b\end{eqnarray}",
+            r"\begin{alignat}{2}a&=b\end{alignat}",
+        ):
+            for markdown in (f"$${latex}$$", f"x $${latex}$$"):
+                with self.subTest(markdown=markdown):
+                    with self.assertRaises(MathConversionError) as context:
+                        render_markdown(markdown)
+                    self.assertIn(latex, str(context.exception))
+
+    def test_macros_that_expand_exponentially_raise(self):
+        doubled_bodies = r"\def\ma{x}" + "".join(
+            rf"\def\m{new}{{{{\m{old}}}{{\m{old}}}}}"
+            for old, new in zip("abcdefghijklmnop", "bcdefghijklmnopq")
+        )
+        for latex in (
+            rf"{doubled_bodies}\mq",
+            r"\def\a#1{\a{#1#1}}\a{x}",
+            r"\newenvironment{e}[1]{#1}{#1}"
+            + r"\begin{e}{" * 8
+            + "x"
+            + r"}\end{e}" * 8,
+        ):
+            with self.subTest(latex=latex):
+                with self.assertRaisesRegex(MathConversionError, "too much LaTeX"):
+                    render_markdown(f"$${latex}$$")
 
 
 class SizedImageTests(unittest.TestCase):
