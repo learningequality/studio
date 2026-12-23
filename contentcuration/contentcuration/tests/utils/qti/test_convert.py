@@ -577,6 +577,16 @@ class MarkdownContentConversionTests(unittest.TestCase):
         )
         self.assertTrue(validate_qti_item(result.xml.encode("utf-8")).is_valid)
 
+    def test_maths_in_a_blockquote(self):
+        result = self._convert("> Solve\n>\n> $$x^2$$\n>\n> now")
+
+        self.assertIn(
+            '<p><math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
+            "<semantics><mrow><msup><mi>x</mi><mn>2</mn></msup></mrow>",
+            result.xml,
+        )
+        self.assertTrue(validate_qti_item(result.xml.encode("utf-8")).is_valid)
+
     def test_maths_in_a_table_cell(self):
         result = self._convert("| a |\n|---|\n| $$x^2$$ |")
 

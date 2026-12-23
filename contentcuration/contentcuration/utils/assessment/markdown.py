@@ -590,6 +590,14 @@ def render_math_inline(
     return _render_latex(latex) or escapeHtml(latex_source(latex))
 
 
+def _is_in_blockquote(tokens, idx):
+    container = next(
+        (token for token in reversed(tokens[:idx]) if token.level < tokens[idx].level),
+        None,
+    )
+    return container is not None and container.type == "blockquote_open"
+
+
 def render_math_block(
     self: RendererProtocol,
     tokens: list[Token],
@@ -599,10 +607,11 @@ def render_math_block(
 ) -> str:
     """Render block math to MathML"""
     latex = tokens[idx].content
-    return (
-        _render_latex(latex, inline=False)
-        or f"<p>{escapeHtml(latex_source(latex))}</p>\n"
-    )
+    mathml = _render_latex(latex, inline=False)
+    # The QTI 3.0 schema allows only block elements directly in a <blockquote>.
+    if mathml and not _is_in_blockquote(tokens, idx):
+        return mathml
+    return f"<p>{mathml or escapeHtml(latex_source(latex))}</p>\n"
 
 
 def texmath_to_mathml_plugin(md: MarkdownIt) -> None:
