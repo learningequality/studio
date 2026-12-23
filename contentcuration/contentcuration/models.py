@@ -2,7 +2,6 @@ import hashlib
 import json
 import logging
 import os
-import urllib.parse
 import uuid
 from datetime import datetime
 
@@ -876,48 +875,8 @@ def generate_object_storage_name(checksum, filename, default_ext=""):
 
 
 def generate_storage_url(filename, request=None, *args):
-    """
-    Generate a storage URL for the given content filename.
-    """
-
     path = generate_object_storage_name(os.path.splitext(filename)[0], filename)
-
-    # There are three scenarios where Studio might be run as:
-    #
-    # 1. In normal kubernetes, nginx will proxy for us. We'll know we're in kubernetes when the
-    # environment variable RUN_MODE=k8s
-    #
-    # 2. In Docker Compose and bare metal runserver, minio is exposed to the browser at
-    # settings.AWS_S3_PUBLIC_ENDPOINT_URL, or localhost:9000 when that is unset.
-
-    # Note (aron): returning the true storage URL (e.g. https://storage.googleapis.com/storage/a.mp4)
-    # isn't too important, because we have CDN in front of our servers, so it should be cached.
-    # But change the logic here in case there is a potential for bandwidth and latency improvement.
-
-    # Detect our current state first
-    run_mode = os.getenv("RUN_MODE")
-
-    # if we're running inside k8s, then just serve the normal /content/{storage,databases} URL,
-    # and let nginx handle proper proxying.
-    if run_mode == "k8s":
-        url = "/content/{path}".format(
-            path=path,
-        )
-
-    # if we're in docker-compose or in baremetal, hand the browser the object storage URL directly
-    elif run_mode == "docker-compose" or run_mode is None:
-        # generate the minio storage URL, so we can get the GET parameters that give everyone
-        # access even if they don't need to log in
-        params = urllib.parse.urlparse(default_storage.url(path)).query
-        endpoint = settings.AWS_S3_PUBLIC_ENDPOINT_URL or "http://localhost:9000"
-        url = "{endpoint}/{bucket}/{path}?{params}".format(
-            endpoint=endpoint.rstrip("/"),
-            bucket=settings.AWS_S3_BUCKET_NAME,
-            path=path,
-            params=params,
-        )
-
-    return url
+    return "/content/{}".format(path)
 
 
 class FileOnDiskStorage(FileSystemStorage):
@@ -1395,7 +1354,6 @@ class Channel(models.Model):
             return cached_data
         tree_id = self.main_tree.tree_id
         files = (
-            # SUM ignores NULL, but the isnull filter matches the partial index.
             File.objects.filter(contentnode__tree_id=tree_id, file_size__isnull=False)
             .values("checksum", "file_size")
             .distinct()
@@ -3334,6 +3292,7 @@ class CommunityLibrarySubmission(models.Model):
             status=community_library_submission.STATUS_LIVE,
         ).update(
             status=community_library_submission.STATUS_APPROVED,
+            date_updated=timezone.now(),
         )
 
         self.status = community_library_submission.STATUS_LIVE
@@ -3829,7 +3788,6 @@ class File(models.Model):
             models.Index(
                 fields=["checksum", "file_size"],
                 name=FILE_DISTINCT_INDEX_NAME,
-                condition=Q(file_size__isnull=False),
             ),
             models.Index(fields=["-modified"], name=FILE_MODIFIED_DESC_INDEX_NAME),
         ]

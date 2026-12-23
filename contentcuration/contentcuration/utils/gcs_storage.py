@@ -1,13 +1,18 @@
 import logging
 import tempfile
+from datetime import timedelta
 from gzip import GzipFile
 from io import BytesIO
 
 import backoff
+import requests
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.files import File
 from django.core.files.storage import Storage
+from django.utils.functional import cached_property
 from google.cloud.exceptions import InternalServerError
+from google.cloud.exceptions import NotFound
 from google.cloud.storage import Client
 from google.cloud.storage.blob import Blob
 
@@ -31,12 +36,9 @@ def _create_default_client(
 
 
 class GoogleCloudStorage(Storage):
-    def __init__(self, client, bucket_name):
+    def __init__(self, client, bucket_name, *, retry_options=None):
         self.client = client
-        self.bucket = self.client.get_bucket(bucket_name)
-
-    def get_client(self):
-        return self.client
+        self.bucket = self.client.get_bucket(bucket_name, **(retry_options or {}))
 
     @property
     def writeable(self):
@@ -65,21 +67,25 @@ class GoogleCloudStorage(Storage):
                 " Please use Storage.save() instead."
             )
 
-        if not blob_object:
+        if blob_object is None:
             # the old studio storage had a prefix if /contentworkshop_content/
             # before the path; remove that first before passing it in to GCS
             # TODO (aron): remove hack once we've migrated all File models to remove the prefix
             if name.startswith(OLD_STUDIO_STORAGE_PREFIX):
                 name = name.split(OLD_STUDIO_STORAGE_PREFIX).pop()
-            blob = self.bucket.get_blob(name)
+            metadata = self.bucket.get_blob(name)
+            if metadata is None:
+                raise FileNotFoundError("{} not found".format(name))
+            blob = self.bucket.blob(name, generation=metadata.generation)
         else:
             blob = blob_object
 
-        if blob is None:
-            raise FileNotFoundError("{} not found".format(name))
-
         fobj = tempfile.NamedTemporaryFile()
-        blob.download_to_file(fobj)
+        try:
+            blob.download_to_file(fobj)
+        except NotFound:
+            fobj.close()
+            raise FileNotFoundError("{} not found".format(name))
         # flush it to disk
         fobj.flush()
         fobj.seek(0)
@@ -117,9 +123,8 @@ class GoogleCloudStorage(Storage):
 
             # Compress the database file so that users can save bandwith and download faster.
             buffer = BytesIO()
-            compressed = GzipFile(fileobj=buffer, mode="w")
-            compressed.write(fobj.read())
-            compressed.close()
+            with GzipFile(fileobj=buffer, mode="w") as compressed:
+                compressed.write(fobj.read())
 
             blob.content_encoding = "gzip"
             fobj = buffer
@@ -170,7 +175,8 @@ class GoogleCloudStorage(Storage):
             name = name.split(OLD_STUDIO_STORAGE_PREFIX).pop()
 
         blob = self.bucket.get_blob(name)
-        return blob.delete()
+        if blob is not None:
+            blob.delete()
 
     def get_accessed_time(self, name):
         raise NotImplementedError
@@ -223,22 +229,55 @@ class GoogleCloudStorage(Storage):
         blob.metadata = {"declared-size": str(size)}
         return blob.create_resumable_upload_session(client=self.client)
 
+    def generate_upload_url(self, name, md5, lifetime_sec, size):
+        """
+        :param md5: hex-encoded md5 of the file.
+        :param lifetime_sec: lifetime of the URL, in seconds.
+        :param size: the size of the file, in bytes.
+        """
+        if settings.GCS_EMULATOR_HOST:
+            return self.create_resumable_upload_session(name, md5, size)
+        return self.bucket.blob(name).generate_signed_url(
+            method="PUT",
+            content_md5=hex_to_base64(md5).strip(),
+            content_type=determine_content_type(name),
+            expiration=timedelta(seconds=lifetime_sec),
+        )
+
     def get_stored_object_md5(self, name):
         blob = self.bucket.get_blob(name)
-        return base64_to_hex(blob.md5_hash) if blob is not None else None
+        return (
+            base64_to_hex(blob.md5_hash) if blob is not None and blob.md5_hash else None
+        )
 
 
 class CompositeGCS(Storage):
-    def __init__(self):
-        self.backends = []
-        self.backends.append(
-            GoogleCloudStorage(_create_default_client(), settings.AWS_S3_BUCKET_NAME)
-        )
+    @cached_property
+    def backends(self):
+        client = _create_default_client()
+        if settings.GCS_EMULATOR_HOST:
+            try:
+                return [
+                    GoogleCloudStorage(
+                        client,
+                        settings.GCS_BUCKET_NAME,
+                        retry_options={"retry": None, "timeout": 5},
+                    )
+                ]
+            except requests.exceptions.RequestException as e:
+                raise ImproperlyConfigured(
+                    "No GCS emulator reachable at STORAGE_EMULATOR_HOST={}".format(
+                        settings.GCS_EMULATOR_HOST
+                    )
+                ) from e
+        backends = [GoogleCloudStorage(client, settings.GCS_BUCKET_NAME)]
         # Only add the studio-content bucket (the production bucket) if we're not in production
         if settings.SITE_ID != settings.PRODUCTION_SITE_ID:
-            self.backends.append(
+            backends.append(
                 GoogleCloudStorage(Client.create_anonymous_client(), "studio-content")
             )
+
+        return backends
 
     def _get_writeable_backend(self):
         """
@@ -257,9 +296,6 @@ class CompositeGCS(Storage):
             if backend.exists(name):
                 return backend
         raise FileNotFoundError("{} not found".format(name))
-
-    def get_client(self):
-        return self._get_writeable_backend().get_client()
 
     def open(self, name, mode="rb"):
         return self._get_readable_backend(name).open(name, mode)
@@ -299,6 +335,11 @@ class CompositeGCS(Storage):
     def create_resumable_upload_session(self, name, md5_b64, size):
         return self._get_writeable_backend().create_resumable_upload_session(
             name, md5_b64, size
+        )
+
+    def generate_upload_url(self, name, md5, lifetime_sec, size):
+        return self._get_writeable_backend().generate_upload_url(
+            name, md5, lifetime_sec, size
         )
 
     def get_stored_object_md5(self, name):

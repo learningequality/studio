@@ -1,5 +1,6 @@
 import math
 
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.files.storage import default_storage
 from django.http import HttpResponseBadRequest
@@ -17,6 +18,7 @@ from contentcuration.models import File
 from contentcuration.models import generate_object_storage_name
 from contentcuration.models import generate_storage_url
 from contentcuration.utils.cache import ResourceSizeCache
+from contentcuration.utils.files import browser_emulator_url
 from contentcuration.utils.sentry import report_exception
 from contentcuration.utils.storage_common import get_presigned_upload_url
 from contentcuration.utils.user import calculate_user_storage
@@ -255,15 +257,17 @@ class FileViewSet(BulkDeleteMixin, UpdateModelMixin, ReadOnlyValuesViewset):
         filepath = generate_object_storage_name(
             checksum, filename, default_ext=file_format
         )
-        if resumable and hasattr(default_storage, "create_resumable_upload_session"):
+        if resumable:
             # Resumable response omits mimetype/might_skip.
             stored = default_storage.get_stored_object_md5(filepath) == checksum
             retval = {
                 "resumable": True,
-                "uploadURL": None
-                if stored
-                else default_storage.create_resumable_upload_session(
-                    filepath, checksum, size
+                "uploadURL": (
+                    None
+                    if stored
+                    else default_storage.create_resumable_upload_session(
+                        filepath, checksum, size
+                    )
                 ),
                 "alreadyUploaded": stored,
             }
@@ -273,6 +277,8 @@ class FileViewSet(BulkDeleteMixin, UpdateModelMixin, ReadOnlyValuesViewset):
             )
             retval["resumable"] = False
             retval["might_skip"] = File.objects.filter(checksum=checksum).exists()
+        if settings.GCS_EMULATOR_HOST and retval["uploadURL"]:
+            retval["uploadURL"] = browser_emulator_url(retval["uploadURL"], request)
 
         file = File(
             file_size=size,
