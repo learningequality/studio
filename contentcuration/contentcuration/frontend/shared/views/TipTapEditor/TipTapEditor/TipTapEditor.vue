@@ -283,6 +283,7 @@
           }
 
           if (getContent() !== newValue) {
+            imageHandler.invalidateEditingImage();
             editor.value.commands.setContent(
               contentWithCodeBlockWhitespace(processedContent, () => editor.value.schema),
               false,
