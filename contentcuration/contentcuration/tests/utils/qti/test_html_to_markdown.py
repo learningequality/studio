@@ -181,6 +181,27 @@ def test_ordered_list():
     assert _markdown_from_html(html) == "1. first\n2. second"
 
 
+def test_source_whitespace_does_not_make_a_code_block():
+    html = (
+        "<ul>\n    <li>\n        <p>a</p>\n        <p>Solve</p>\n    </li>\n</ul>"
+        "<div>    <p>one</p>     <p>two\n      three</p></div>"
+    )
+    markdown = _markdown_from_html(html)
+    assert "Solve" in markdown and "two\nthree" in markdown
+    assert "<code>" not in render_markdown(markdown)
+
+
+def test_later_paragraphs_stay_in_their_list_item():
+    html = (
+        '<ul><li><p><span data-latex="d=4"/></p><p><span data-latex="e=5"/></p>'
+        "<ul><li>nested</li></ul></li><li><p>two</p></li></ul>"
+        "<ol><li><p>first</p><p>more</p></li></ol>"
+    )
+    assert _markdown_from_html(html) == (
+        "- $$d=4$$\n\n  $$e=5$$\n  - nested\n- two\n\n1. first\n\n   more"
+    )
+
+
 def test_blockquote():
     assert _markdown_from_html("<blockquote><p>quoted</p></blockquote>") == "> quoted"
 
@@ -212,6 +233,21 @@ FORMULA = '<span data-latex="x^2"></span>'
 )
 def test_formula_in_code_or_a_table_is_kept(html, expected):
     assert _markdown_from_html(html) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("A pen costs $5. Solve ", r"A pen costs \$5. Solve "),
+        ("US$", r"US\$"),
+        ("a \\", r"a \\"),
+        ("a ` b", r"a \` b"),
+        (r"$$\cancel{x}$$ or $5, ", r"$$\cancel{x}$$ or \$5, "),
+    ],
+)
+def test_text_before_a_formula_does_not_break_it(text, expected):
+    html = f"<p>{text}{FORMULA}</p>"
+    assert _markdown_from_html(html) == f"{expected}$$x^2$$"
 
 
 def test_horizontal_rule():

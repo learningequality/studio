@@ -7,10 +7,11 @@ found in a native QTI item, it reconstructs the Perseus markdown it came from.
 
 The two utilities are designed to round-trip: for markdown that is valid for this
 flavour, ``html_to_markdown(parse(render_markdown(md)))`` reproduces ``md``. The
-two deliberate exceptions are images — a QTI ``raw_data`` ``<img>`` carries a bare
+deliberate exceptions are images — a QTI ``raw_data`` ``<img>`` carries a bare
 ``<checksum>.<ext>`` ``src``, which is re-prefixed with the Perseus content-storage
-placeholder here (see ``test_html_to_markdown`` for the round-trip coverage) — and
-the formula editor's own commands, which come back as their plain LaTeX equivalents.
+placeholder here (see ``test_html_to_markdown`` for the round-trip coverage) — the
+formula editor's own commands, which come back as their plain LaTeX equivalents, and
+a lone ``$``, a backslash or a backtick in text, which comes back escaped.
 
 Both decorations round-trip through their span: ``~~…~~`` and ``__…__``, the
 latter written by ``underline_as_style_plugin`` and read back here, since Perseus
@@ -66,6 +67,8 @@ MODE_SWITCH_PATTERN = re.compile(
     rf"(?P<text>{TEXT_COMMAND})|\\(?:[A-Za-z]+\s*|.)|\$", re.S
 )
 
+SOURCE_OR_SPECIAL_PATTERN = re.compile(r"(\$\$.+?\$\$)|[\\$`]", re.S)
+
 
 def _localname(el):
     return etree.QName(el).localname
@@ -76,15 +79,20 @@ def _element_children(el):
     return [child for child in el if isinstance(child.tag, str)]
 
 
+def _render_text(text):
+    """HTML collapses whitespace that markdown reads as an indent or a hard break.
+    Perseus starts a formula at a lone ``$``, and a backslash or backtick before a
+    formula can hide it."""
+    collapsed = re.sub(r"[ \t]*(\n)[ \t]*|[ \t]+", lambda m: m[1] or " ", text or "")
+    return SOURCE_OR_SPECIAL_PATTERN.sub(lambda m: m[1] or "\\" + m[0], collapsed)
+
+
 def _render_inline(el):
     """Render an element's inline content: its text, children, and each child's tail."""
-    parts = []
-    if el.text:
-        parts.append(el.text)
+    parts = [_render_text(el.text)]
     for child in el:
         parts.append(_render_element(child))
-        if child.tail:
-            parts.append(child.tail)
+        parts.append(_render_text(child.tail))
     return "".join(parts)
 
 
@@ -225,19 +233,18 @@ def _list_lines(el):
     for index, li in enumerate(items, start=1):
         marker = "{}. ".format(index) if ordered else "- "
         # Split the item's own inline content from any nested lists it contains.
-        inline_parts = []
+        inline_parts = [_render_text(li.text)]
         nested_lists = []
-        if li.text:
-            inline_parts.append(li.text)
         for child in li:
             if _localname(child) in ("ul", "ol"):
                 nested_lists.append(child)
             elif isinstance(child.tag, str):
                 inline_parts.append(_render_element(child))
-            if child.tail:
-                inline_parts.append(child.tail)
-        lines.append(marker + "".join(inline_parts).strip())
+            inline_parts.append(_render_text(child.tail))
         indent = " " * len(marker)
+        first, *rest = "".join(inline_parts).strip().split("\n")
+        lines.append(marker + first)
+        lines.extend(indent + line if line else "" for line in rest)
         for nested_list in nested_lists:
             lines.extend(indent + line for line in _list_lines(nested_list))
     return lines
