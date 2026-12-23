@@ -3,6 +3,27 @@ import { useEditor } from '../TipTapEditor/composables/useEditor';
 import { transformPastedHTML } from '../TipTapEditor/utils/pasteTransform';
 import { stubProseMirrorLayout } from 'shared/utils/testing';
 
+it.each([false, true])('pastes the visible MathML fallback (inlineOnly: %s)', inlineOnly => {
+  const { initializeEditor, editor } = useEditor();
+  initializeEditor('', 'edit', { inlineOnly });
+  const markup =
+    '<math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x divided by y"><mfrac><mi>x</mi><mi>y</mi></mfrac></math>';
+  editor.value.view.pasteHTML(
+    `<p>Calculate</p><p><span data-mathml='${markup}'></span></p>`,
+    pasteEvent(),
+  );
+  expect(editor.value.getHTML()).toBe(
+    inlineOnly ? 'Calculate x divided by y' : '<p>Calculate</p><p>x divided by y</p>',
+  );
+
+  editor.value.commands.clearContent();
+  const annotated =
+    '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="text/plain">Teacher metadata</annotation></semantics></math>';
+  editor.value.view.pasteHTML(`<span data-mathml='${annotated}'></span>`, pasteEvent());
+  expect(editor.value.getText()).toBe('x');
+  editor.value.destroy();
+});
+
 // jsdom has no ClipboardEvent, which is what the paste methods build without one.
 const pasteEvent = () => new Event('paste');
 
@@ -17,6 +38,116 @@ describe('the editor schema', () => {
     initializeEditor(content);
     return editor.value;
   };
+
+  it('keeps ordinary text and usable LaTeX when a MathML carrier is malformed', () => {
+    const editor = createEditor(
+      '<p><span data-mathml="bad">fallback</span><span data-mathml="bad" data-latex="y"></span></p>',
+    );
+    expect(editor.getHTML()).toBe('<p>fallback<span data-latex="y"></span></p>');
+    editor.destroy();
+  });
+
+  it('does not paste XML diagnostics from a malformed MathML carrier', () => {
+    const editor = createEditor('');
+    const markup = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</math>';
+    const parseFromString = DOMParser.prototype.parseFromString;
+    const parse = jest
+      .spyOn(DOMParser.prototype, 'parseFromString')
+      .mockImplementation(function (source, type) {
+        if (source === markup && type === 'text/xml') {
+          source =
+            '<math xmlns="http://www.w3.org/1998/Math/MathML"><parsererror xmlns="http://www.mozilla.org/newlayout/xml/parsererror.xml">Invalid XML</parsererror></math>';
+        }
+        return parseFromString.call(this, source, type);
+      });
+    try {
+      const carriers = `<span data-mathml='${markup}'></span>`.repeat(4);
+      editor.view.pasteHTML(`A${carriers}B`, pasteEvent());
+      expect(editor.getHTML()).toBe('<p>AB</p>');
+      expect(
+        parse.mock.calls.filter(([source, type]) => source === markup && type === 'text/xml'),
+      ).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+      editor.destroy();
+    }
+  });
+
+  it.each([
+    '<mi>x</mi>',
+    '<mspace><mi>x</mi></mspace>',
+    '<mi unknown="true">x</mi>',
+    '<mi id="local">x</mi>',
+    '<mfrac><mi>x</mi></mfrac>',
+    '<unknown>x</unknown>',
+    '<semantics><mi>x</mi><annotation-xml encoding="application/xml"><img xmlns="http://www.w3.org/1999/xhtml" src="abc.png"/></annotation-xml></semantics>',
+  ])('keeps text instead of a pasted MathML carrier: %s', body => {
+    const editor = createEditor('<p></p>');
+    const markup = `<math xmlns="http://www.w3.org/1998/Math/MathML">${body}</math>`;
+    editor.view.pasteHTML(`<span data-mathml='${markup}'>the value of x</span>`, pasteEvent());
+    expect(editor.getHTML()).toBe('<p>the value of x</p>');
+    editor.destroy();
+  });
+
+  it('drops a pasted display attribute along with the MathML carrier', () => {
+    const editor = createEditor('<p></p>');
+    const markup =
+      '<math xmlns="http://www.w3.org/1998/Math/MathML" display="center"><mi>x</mi></math>';
+    editor.view.pasteHTML(`<span data-mathml='${markup}'>x</span>`, pasteEvent());
+    expect(editor.getHTML()).toBe('<p>x</p>');
+    editor.destroy();
+  });
+
+  it.each([false, true])(
+    'uses visible paste fallback before carrier TeX (inlineOnly: %s)',
+    inlineOnly => {
+      const { initializeEditor, editor } = useEditor();
+      initializeEditor('', 'edit', { inlineOnly });
+      const markup =
+        '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mi>x</mi></mfrac><annotation encoding="application/x-tex">y</annotation></semantics></math>';
+      editor.value.view.pasteHTML(
+        `<p>Calculate</p><p><span data-mathml='${markup}'>visible fallback</span></p>`,
+        pasteEvent(),
+      );
+      expect(editor.value.getHTML()).toBe(
+        inlineOnly ? 'Calculate visible fallback' : '<p>Calculate</p><p>visible fallback</p>',
+      );
+
+      editor.value.commands.clearContent();
+      editor.value.view.pasteHTML(`<span data-mathml='${markup}'></span>`, pasteEvent());
+      expect(editor.value.getHTML()).toContain('<span data-latex="y"></span>');
+      editor.value.destroy();
+    },
+  );
+
+  it.each([
+    ['bad', 'formula'],
+    ['<math xmlns="http://www.w3.org/1998/Math/MathML"><mi id="local">x</mi></math>', ''],
+  ])('keeps explicit LaTeX from an unsupported pasted carrier: %s', (markup, fallback) => {
+    const editor = createEditor('<p></p>');
+    editor.view.pasteHTML(
+      `<span data-mathml='${markup}' data-latex="y">${fallback}</span>`,
+      pasteEvent(),
+    );
+    expect(editor.getHTML()).toBe('<p><span data-latex="y"></span></p>');
+    editor.destroy();
+  });
+
+  it('does not parse imported MathML while checking input rules', () => {
+    const markup = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>';
+    const editor = createEditor(`<p><span data-mathml='${markup}'></span> **bold*</p>`);
+    const end = editor.state.doc.content.size - 1;
+    const parse = jest.spyOn(DOMParser.prototype, 'parseFromString');
+    try {
+      editor.view.someProp('handleTextInput', handle => handle(editor.view, end, end, '*'));
+      expect(editor.getHTML()).toContain('<strong>bold</strong>');
+      expect(editor.state.doc.firstChild.firstChild.attrs.mathml).toBe(markup);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+      editor.destroy();
+    }
+  });
 
   // Read back through the DOM rather than matched as a string: the style attribute is
   // serialized by the browser, which is free to normalize the declaration it is given.

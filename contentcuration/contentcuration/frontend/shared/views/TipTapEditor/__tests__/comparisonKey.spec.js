@@ -2,6 +2,71 @@ import { useEditor } from '../TipTapEditor/composables/useEditor';
 import { richTextComparisonKey } from '../TipTapEditor/utils/comparisonKey';
 
 describe('richTextComparisonKey', () => {
+  it('reads a malformed MathML carrier as its LaTeX', () => {
+    expect(richTextComparisonKey('<span data-mathml="&lt;math"></span>')).toBe('');
+    const withFallback = richTextComparisonKey(
+      'A<span data-mathml="&lt;math" data-latex="x"></span>B',
+    );
+    expect(withFallback).toBe(richTextComparisonKey('A<span data-latex="x"></span>B'));
+    expect(withFallback).not.toBe(richTextComparisonKey('AB'));
+    expect(withFallback).not.toBe(richTextComparisonKey('<span data-latex="x"></span>'));
+  });
+
+  const carrier = content =>
+    `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML">${content}</math>'></span>`;
+
+  it('compares stored MathML independently of attribute order', () => {
+    expect(richTextComparisonKey(carrier('<mi class="coef" mathvariant="bold">x</mi>'))).toBe(
+      richTextComparisonKey(carrier('<mi mathvariant="bold" class="coef">x</mi>')),
+    );
+  });
+
+  it('distinguishes stored presentation from matching fallback LaTeX', () => {
+    const formula = presentation =>
+      carrier(
+        `<semantics>${presentation}<annotation encoding="application/x-tex">x</annotation></semantics>`,
+      ).replace('<span ', '<span data-latex="x" ');
+    expect(richTextComparisonKey(formula('<mi id="first">x</mi>'))).not.toBe(
+      richTextComparisonKey(formula('<mi id="second" mathvariant="bold">x</mi>')),
+    );
+  });
+
+  it('compares inert MathML even when it cannot be edited', () => {
+    const first = richTextComparisonKey(carrier('<mi id="formula-x">x</mi>'));
+    expect(first).not.toBe('[]');
+    expect(first).not.toBe(richTextComparisonKey(carrier('<mi id="formula-y">y</mi>')));
+  });
+
+  it('ignores runs of whitespace in TeX annotations', () => {
+    const formula = latex =>
+      carrier(
+        `<semantics><mi>x</mi><annotation encoding="application/x-tex">${latex}</annotation></semantics>`,
+      );
+    expect(richTextComparisonKey(formula('x + y'))).toBe(
+      richTextComparisonKey(formula('x    + y')),
+    );
+  });
+
+  it('compares MathML text with xml:space without its runs of whitespace', () => {
+    expect(richTextComparisonKey(carrier('<mtext xml:space="preserve">a  b</mtext>'))).toBe(
+      richTextComparisonKey(carrier('<mtext xml:space="preserve">a b</mtext>')),
+    );
+  });
+
+  it('ignores MathML comments and processing instructions', () => {
+    const carrier = content =>
+      `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>${content}</mtext></math>'></span>`;
+    expect(richTextComparisonKey(carrier('x<!-- note --><?note keep?>y'))).toBe(
+      richTextComparisonKey(carrier('xy')),
+    );
+  });
+  it('compares MathML carriers independently of inter-element indentation', () => {
+    const carrier = content =>
+      `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML">${content}</math>'></span>`;
+    expect(richTextComparisonKey(carrier('<mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow>'))).toBe(
+      richTextComparisonKey(carrier('<mrow>\n  <mi>x</mi>\n  <mo>+</mo>\n  <mn>1</mn>\n</mrow>')),
+    );
+  });
   it.each(['', null, '<p></p>', '<p>&nbsp;</p>', '<p><span></span></p>'])(
     'is empty for %s, which holds no rich text content',
     blank => {
@@ -232,6 +297,31 @@ describe('richTextComparisonKey', () => {
     );
   });
 
+  it('keys MathML text and CDATA with the same content alike', () => {
+    const formula = text =>
+      `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>${text}</mi></math>'></span>`;
+    expect(richTextComparisonKey(formula('<![CDATA[x]]>'))).toBe(
+      richTextComparisonKey(formula('x')),
+    );
+  });
+
+  it('normalizes XML whitespace in MathML presentation tokens but not nonbreaking spaces', () => {
+    const key = text =>
+      richTextComparisonKey(
+        `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>${text}</mtext></math>'></span>`,
+      );
+    expect(key('Theorem  1')).toBe(key('Theorem 1'));
+    expect(key('Theorem\u00a01')).not.toBe(key('Theorem 1'));
+  });
+
+  it('ignores formatting indentation in a MathML annotation payload', () => {
+    const key = indent =>
+      richTextComparisonKey(
+        `<span data-mathml='<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation-xml encoding="application/mathml-presentation+xml">${indent}<mrow>${indent}<mi>x</mi>${indent}</mrow>${indent}</annotation-xml></semantics></math>'></span>`,
+      );
+    expect(key('\n  ')).toBe(key(''));
+  });
+
   it.each([
     ['in text', '<p>a  b</p>', '<p>a b</p>'],
     [
@@ -242,4 +332,12 @@ describe('richTextComparisonKey', () => {
   ])('collapses runs of whitespace %s', (_, run, single) => {
     expect(richTextComparisonKey(run)).toBe(richTextComparisonKey(single));
   });
+});
+
+it('distinguishes stored MathML formulas without LaTeX', () => {
+  const key = value =>
+    richTextComparisonKey(
+      `<span data-mathml='&lt;math xmlns="http://www.w3.org/1998/Math/MathML">&lt;mi>${value}&lt;/mi>&lt;/math>'></span>`,
+    );
+  expect(key('x')).not.toBe(key('y'));
 });

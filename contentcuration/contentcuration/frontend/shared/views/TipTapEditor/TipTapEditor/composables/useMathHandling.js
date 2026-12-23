@@ -10,7 +10,8 @@ import { useModalPositioning } from './useModalPositioning';
 export function useMathHandling(editor, editorMode, getModalElement) {
   const mathModalMode = ref('create');
   const mathModalInitialLatex = ref('');
-  const editingMathNodePos = ref(null);
+  let editingMathNodePos = null;
+  let editingMathNode = null;
 
   const {
     isModalOpen: isMathModalOpen,
@@ -32,7 +33,6 @@ export function useMathHandling(editor, editorMode, getModalElement) {
   const openCreateMathModal = ({ targetElement = null } = {}) => {
     mathModalMode.value = 'create';
     mathModalInitialLatex.value = '';
-    editingMathNodePos.value = null;
     openModal({ targetElement });
   };
 
@@ -42,7 +42,8 @@ export function useMathHandling(editor, editorMode, getModalElement) {
 
     mathModalMode.value = 'edit';
     mathModalInitialLatex.value = latex;
-    editingMathNodePos.value = pos;
+    editingMathNodePos = pos;
+    editingMathNode = editor.value?.state.doc.nodeAt(pos);
 
     // Important to stop the propagation of the click event
     nextTick(() => {
@@ -52,20 +53,24 @@ export function useMathHandling(editor, editorMode, getModalElement) {
     });
   };
 
-  const handleSaveMath = newLatex => {
+  const handleSaveMath = (newLatex, equivalentLatex) => {
     if (!editor.value) return;
 
     if (mathModalMode.value === 'create') {
       editor.value.chain().focus().setMath({ latex: newLatex }).run();
-    } else if (editingMathNodePos.value !== null) {
+    } else if (editingMathNode) {
       const { state, view } = editor.value;
-      const pos = editingMathNodePos.value;
-      const node = state.doc.nodeAt(pos);
+      const pos = editingMathNodePos;
+      const node = pos >= 0 && pos < state.doc.content.size ? state.doc.nodeAt(pos) : null;
 
-      if (node && node.type.name === 'math') {
+      if (
+        node?.type.name === 'math' &&
+        node.eq(editingMathNode) &&
+        node.attrs.latex !== newLatex &&
+        !(node.attrs.mathml && equivalentLatex)
+      ) {
         const tr = state.tr.setNodeMarkup(pos, null, { latex: newLatex });
         view.dispatch(tr);
-        editor.value.commands.focus();
       }
     }
     closeMathModal();

@@ -1,8 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import TipTapEditor from '../TipTapEditor/TipTapEditor.vue';
+import { stubProseMirrorLayout } from 'shared/utils/testing';
+
+jest.mock('mathlive', () => ({ validateLatex: () => [] }));
+jest.mock('shared/utils/browserInfo', () => ({ isTouchDevice: false }));
+stubProseMirrorLayout();
 
 function makeEditorStub({ markdownOut, htmlOut }) {
   return {
@@ -19,6 +24,277 @@ function getContent(editor, isReady, format) {
   if (!editor.storage?.markdown) return '';
   return editor.storage.markdown.getMarkdown();
 }
+
+const annotatedMath =
+  '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math>';
+const formulaCarrier = `<span data-mathml='${annotatedMath}'></span>`;
+
+it.each([false, true])('saves a trailing empty paragraph only when pasted (%s)', async paste => {
+  const ready = jest.fn();
+  const update = jest.fn();
+  const heading = '<h2>Heading</h2>';
+  render(TipTapEditor, {
+    props: { mode: 'edit', format: 'html', value: heading },
+    listeners: { ready, update },
+    routes: new VueRouter(),
+  });
+  await waitFor(() => expect(ready).toHaveBeenCalled());
+  const [editor] = ready.mock.calls[0];
+  editor.view.dom.focus();
+  await nextTick();
+  editor.commands.selectAll();
+  expect(editor.getHTML()).toBe(`${heading}<p></p>`);
+  if (paste) {
+    editor.commands.selectAll();
+    const { dom } = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(dom.lastElementChild.localName).toBe('p');
+    editor.view.pasteHTML(dom.innerHTML, new Event('paste'));
+  }
+  editor.view.dom.blur();
+  await nextTick();
+  expect(update.mock.calls).toEqual(paste ? [[`${heading}<p></p>`]] : []);
+});
+
+it('shows the whole formula text when only a nested annotation has text', async () => {
+  const math =
+    '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><semantics><pi/><annotation encoding="application/x-tex">\\pi</annotation></semantics></mrow></math>';
+  render(TipTapEditor, {
+    props: { format: 'html', value: `<p>A<span data-mathml='${math}'></span>B</p>` },
+    routes: new VueRouter(),
+  });
+  const editor = screen.getByRole('textbox', { name: /^text editor/ });
+  expect(await within(editor).findByText('\\pi')).toBeVisible();
+});
+
+it.each(['text/plain', 'text/x-speech'])(
+  'shows a %s annotation when MathML has no presentation text',
+  async encoding => {
+    const math = `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><pi/><annotation encoding="${encoding}">pi constant</annotation></semantics></math>`;
+    render(TipTapEditor, {
+      props: { format: 'html', value: `<p><span data-mathml='${math}'></span></p>` },
+      routes: new VueRouter(),
+    });
+    const editor = screen.getByRole('textbox', { name: /^text editor/ });
+    expect(await within(editor).findByText('pi constant')).toBeVisible();
+  },
+);
+
+it.each(['Close modal', 'Insert'])('returns focus to the editor on %s', async label => {
+  const { container } = render(TipTapEditor, {
+    props: { mode: 'edit', format: 'html', value: `<p>${formulaCarrier}</p>` },
+    routes: new VueRouter(),
+  });
+  const formula = await waitFor(() => {
+    const field = container.querySelector('.math-node-wrapper math-field');
+    expect(field).not.toBeNull();
+    return field;
+  });
+  await fireEvent.click(formula);
+  const button = await screen.findByRole('button', { name: label });
+  await waitFor(() => expect(button).toBeEnabled());
+  if (label === 'Insert') {
+    const field = await screen.findByLabelText('Math formula editor');
+    field.getValue = () => 'x';
+  }
+  button.focus();
+  await fireEvent.click(button);
+  await waitFor(() => expect(container.querySelector('.ProseMirror')).toHaveFocus());
+});
+
+it('emits an edited imported MathML formula when focus leaves the editor after Insert', async () => {
+  const { container, emitted } = render(TipTapEditor, {
+    props: { mode: 'edit', format: 'html', value: `<p>A ${formulaCarrier} B</p>` },
+    routes: new VueRouter(),
+  });
+  const user = userEvent.setup();
+  const formula = await waitFor(() => {
+    const field = container.querySelector('.math-node-wrapper math-field');
+    expect(field).not.toBeNull();
+    return field;
+  });
+  await fireEvent.click(formula);
+  const field = await screen.findByLabelText('Math formula editor');
+  const save = screen.getByRole('button', { name: 'Insert' });
+  await waitFor(() => expect(save).toBeEnabled());
+  field.getValue = () => 'y';
+  await fireEvent.click(save);
+  const editor = container.querySelector('.ProseMirror');
+  await waitFor(() => expect(editor).toHaveFocus());
+  await user.tab();
+  await waitFor(() =>
+    expect(emitted().update).toEqual([['<p>A <span data-latex="y"></span> B</p>']]),
+  );
+});
+
+it.each(['p', 'button'])('returns focus to the editor after clicking an outside %s', async tag => {
+  const { container } = render(TipTapEditor, {
+    props: { mode: 'edit', format: 'html', value: `<p>${formulaCarrier}</p>` },
+    routes: new VueRouter(),
+  });
+  render({ template: `<${tag}>Outside math dialog</${tag}>` }, { routes: new VueRouter() });
+  const outside = screen.getByText('Outside math dialog');
+  const formula = await waitFor(() => {
+    const field = container.querySelector('.math-node-wrapper math-field');
+    expect(field).not.toBeNull();
+    return field;
+  });
+  await fireEvent.click(formula);
+  await screen.findByLabelText('Math formula editor');
+  await userEvent.setup().click(outside);
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await waitFor(() => expect(container.querySelector('.ProseMirror')).toHaveFocus());
+});
+
+it.each(['MathML-Presentation', 'application/mathml-presentation+xml', 'application/mathml+xml'])(
+  'shows the %s alternative for an empty textual fallback',
+  async encoding => {
+    const math = `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><pi/><annotation-xml encoding="${encoding}"><mi>π</mi></annotation-xml></semantics></math>`;
+    render(TipTapEditor, {
+      props: { format: 'html', value: `<p><span data-mathml='${math}'></span></p>` },
+      routes: new VueRouter(),
+    });
+    const editor = screen.getByRole('textbox', { name: /^text editor/ });
+    expect(await within(editor).findByText('π')).toBeVisible();
+  },
+);
+
+it.each([
+  ['<p>gone</p>', '<p>gone</p>'],
+  [`<p>Before ${formulaCarrier} later</p>`, '<p>Before <span data-latex="y"></span> later</p>'],
+])('saves safely after refreshing the value to %s', async (value, expected) => {
+  const ready = jest.fn();
+  const { container, updateProps } = render(TipTapEditor, {
+    props: { format: 'html', value: `<p>Before ${formulaCarrier} after</p>` },
+    listeners: { ready },
+    routes: new VueRouter(),
+  });
+  const formula = await waitFor(() => {
+    const field = container.querySelector('.math-node-wrapper math-field');
+    expect(field).not.toBeNull();
+    return field;
+  });
+  await fireEvent.click(formula);
+  const field = await screen.findByLabelText('Math formula editor');
+  const save = screen.getByRole('button', { name: 'Insert' });
+  await waitFor(() => expect(save).toBeEnabled());
+  await updateProps({ value });
+  field.getValue = () => 'y';
+  await fireEvent.click(save);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(ready.mock.calls[0][0].getHTML()).toBe(expected);
+});
+
+it('preserves a code-block newline when the loaded value changes', async () => {
+  const ready = jest.fn();
+  const { updateProps } = render(TipTapEditor, {
+    props: { format: 'html', value: '<p>Question</p>' },
+    listeners: { ready },
+    routes: new VueRouter(),
+  });
+  await waitFor(() => expect(ready).toHaveBeenCalled());
+  await updateProps({ value: '<pre><code>\n</code></pre>' });
+  const [[editor]] = ready.mock.calls;
+  expect(editor.getHTML()).toContain('<code>\n</code>');
+});
+
+it('keeps imported MathML when MathLive normalizes the TeX without changing the formula', async () => {
+  const markup =
+    '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">x + 1</annotation></semantics></math>';
+  const ready = jest.fn();
+  const { container } = render(TipTapEditor, {
+    props: { format: 'html', mode: 'edit', value: `<p><span data-mathml='${markup}'></span></p>` },
+    listeners: { ready },
+    routes: new VueRouter(),
+  });
+  HTMLElement.prototype.getValue = function (format) {
+    return format === 'latex-expanded' ? this.value.replaceAll(' ', '') : this.value;
+  };
+  try {
+    const formula = await waitFor(() => {
+      const field = container.querySelector('.math-node-wrapper math-field');
+      expect(field).not.toBeNull();
+      return field;
+    });
+    await fireEvent.click(formula);
+    const field = await screen.findByLabelText('Math formula editor');
+    const save = screen.getByRole('button', { name: 'Insert' });
+    await waitFor(() => expect(save).toBeEnabled());
+    field.value = 'x+1';
+    await fireEvent.click(save);
+    const saved = new DOMParser().parseFromString(ready.mock.calls[0][0].getHTML(), 'text/html');
+    const savedMarkup = saved.querySelector('span')?.getAttribute('data-mathml');
+    expect(savedMarkup).toBe(markup);
+  } finally {
+    delete HTMLElement.prototype.getValue;
+  }
+});
+
+it('does not overwrite a replacement formula when saving a stale dialog', async () => {
+  const markup =
+    '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math>';
+  const ready = jest.fn();
+  const { container } = render(TipTapEditor, {
+    props: {
+      format: 'html',
+      mode: 'edit',
+      value: `<p>abc<span data-mathml='${markup}'></span>def<span data-latex="w"></span></p>`,
+    },
+    listeners: { ready },
+    routes: new VueRouter(),
+  });
+  const formula = await waitFor(() => {
+    const field = container.querySelector('.math-node-wrapper math-field');
+    expect(field).not.toBeNull();
+    return field;
+  });
+  await fireEvent.click(formula);
+  const field = await screen.findByLabelText('Math formula editor');
+  const save = screen.getByRole('button', { name: 'Insert' });
+  await waitFor(() => expect(save).toBeEnabled());
+
+  const editor = ready.mock.calls[0][0];
+  editor.commands.setContent('<p>abc<span data-latex="x"></span></p>');
+  field.getValue = () => 'y';
+  await fireEvent.click(save);
+
+  expect(editor.getHTML()).toBe('<p>abc<span data-latex="x"></span></p>');
+});
+
+it('displays the annotation instead of conflicting carrier LaTeX', async () => {
+  const { container } = render(TipTapEditor, {
+    props: {
+      format: 'html',
+      value: `<p>${formulaCarrier.replace('<span ', '<span data-latex="y" ')}</p>`,
+    },
+    routes: new VueRouter(),
+  });
+  await waitFor(() => {
+    const preview = container.querySelector('.math-node-wrapper math-field');
+    const displayedLatex = preview?.getAttribute('value');
+    expect(displayedLatex).toBe('x');
+  });
+});
+
+it('keeps stored MathML even when it cannot be edited and its fallback conflicts', async () => {
+  const math = annotatedMath.replace('<mi>', '<mi id="here">');
+  const ready = jest.fn();
+  const { container } = render(TipTapEditor, {
+    props: {
+      format: 'html',
+      value: `<p><span data-latex="y" data-mathml='${math}'></span></p>`,
+    },
+    listeners: { ready },
+    routes: new VueRouter(),
+  });
+  await waitFor(() => {
+    const displayedLatex = container.querySelector('math-field')?.getAttribute('value');
+    expect(displayedLatex).toBe('x');
+  });
+  const [[editor]] = ready.mock.calls;
+  const saved = new DOMParser().parseFromString(editor.getHTML(), 'text/html');
+  expect(saved.querySelector('span')?.getAttribute('data-mathml')).toBe(math);
+});
+
 describe('TipTapEditor — format prop declaration', () => {
   const { format: formatProp } = TipTapEditor.props;
 
@@ -361,46 +637,64 @@ describe('TipTapEditor — inline-only mode', () => {
     });
     await waitFor(() => expect(ready).toHaveBeenCalled());
     await nextTick();
-    return { container, update, updateProps };
+    return { container, update, updateProps, editor: ready.mock.calls[0][0] };
   };
 
   const minimize = () =>
     userEvent.setup().click(screen.getByRole('button', { name: 'Minimize Toolbar' }));
 
-  it('saves stored blocks back as one inline run', async () => {
-    const { update } = await renderEditor({ inlineOnly: true });
+  it('shows stored blocks as one inline run without saving on minimize', async () => {
+    const { update, editor } = await renderEditor({ inlineOnly: true });
 
     await minimize();
 
-    expect(update).toHaveBeenLastCalledWith('a b');
+    expect(editor.getHTML()).toBe('a b');
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('reads and writes HTML whatever the format', async () => {
     const value = '<p>a <strong>b</strong></p><p>c</p>';
-    const { update } = await renderEditor({ inlineOnly: true, value, format: 'markdown' });
+    const { update, editor } = await renderEditor({ inlineOnly: true, value, format: 'markdown' });
 
+    editor.commands.insertContentAt(editor.state.doc.content.size, ' d');
     await minimize();
 
-    expect(update).toHaveBeenLastCalledWith('a <strong>b</strong> c');
+    expect(update).toHaveBeenLastCalledWith('a <strong>b</strong> c d');
   });
 
   it('flattens blocks set after it loads', async () => {
-    const { update, updateProps } = await renderEditor({ inlineOnly: true, value: 'x' });
+    const { update, updateProps, editor } = await renderEditor({ inlineOnly: true, value: 'x' });
     await updateProps({ value: BLOCKS });
 
     await minimize();
 
-    expect(update).toHaveBeenLastCalledWith('a b');
+    expect(editor.getHTML()).toBe('a b');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('reports the original value when the author undoes a saved edit', async () => {
+    const { update, updateProps, editor } = await renderEditor({
+      inlineOnly: false,
+      value: 'before',
+    });
+    editor.commands.insertContentAt(7, ' after');
+    await minimize();
+    expect(update).toHaveBeenLastCalledWith('<p>before after</p>');
+    await updateProps({ value: '<p>before after</p>' });
+
+    editor.commands.undo();
+    await minimize();
+    expect(update).toHaveBeenLastCalledWith('before');
   });
 
   it('keeps blocks without it', async () => {
-    const { update } = await renderEditor({ inlineOnly: false });
+    const { update, editor } = await renderEditor({ inlineOnly: false });
 
     await minimize();
 
-    const saved = update.mock.calls.at(-1)[0];
-    expect(saved).toContain('<ul><li><p>b</p></li></ul>');
-    expect(saved).toContain('<img');
+    expect(editor.getHTML()).toContain('<ul><li><p>b</p></li></ul>');
+    expect(editor.getHTML()).toContain('<img');
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('marks the editor single-line', async () => {
@@ -436,19 +730,6 @@ describe('TipTapEditor — inline-only mode', () => {
 });
 
 describe('TipTapEditor — focusing when it switches into edit mode', () => {
-  // Focusing scrolls the caret into view, which reads layout that jsdom doesn't have.
-  const rect = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
-  beforeAll(() => {
-    Range.prototype.getClientRects = () => [rect];
-    Range.prototype.getBoundingClientRect = () => rect;
-    Element.prototype.getClientRects = () => [rect];
-  });
-  afterAll(() => {
-    delete Range.prototype.getClientRects;
-    delete Range.prototype.getBoundingClientRect;
-    delete Element.prototype.getClientRects;
-  });
-
   // Switched to edit mode, with autofocus, as soon as it mounts: before the editor is ready.
   const renderOpenedAtOnce = () => {
     const ready = jest.fn();

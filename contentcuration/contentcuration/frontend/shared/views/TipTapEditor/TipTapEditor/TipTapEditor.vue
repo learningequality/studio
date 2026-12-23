@@ -107,6 +107,7 @@
   import { preprocessMarkdown } from './utils/markdown';
   import { resolveImageSrcs, storedHTML } from './utils/imageSrc';
   import { toInlineHTML } from './utils/inlineContent';
+  import { contentWithCodeBlockWhitespace } from './utils/editorHTML';
   import MobileTopBar from './components/toolbar/MobileTopBar.vue';
   import MobileFormattingBar from './components/toolbar/MobileFormattingBar.vue';
   import { getTipTapEditorStrings } from './TipTapEditorStrings';
@@ -186,6 +187,36 @@
       // detect when an incoming prop.value is just our own emitted value echoed
       // back, so we can skip unnecessary re-rendering of the editor content.
       let lastEmittedMarkdown = null;
+      let loadedValue = props.value;
+      let loadedContent = null;
+      let loadedDoc = null;
+      const autoTrailingParagraphs = new WeakSet();
+
+      const addsOnlyTrailingParagraph = (before, after) => {
+        const paragraph = after.type.schema.nodes.paragraph;
+        return Boolean(
+          paragraph &&
+            before.lastChild?.type !== paragraph &&
+            after.childCount === before.childCount + 1 &&
+            after.lastChild.eq(paragraph.create()) &&
+            after.content.cutByIndex(0, before.childCount).eq(before.content),
+        );
+      };
+
+      const recordAutoTrailingParagraphs = ({ appendedTransactions }) => {
+        for (const { before, doc } of appendedTransactions) {
+          if (addsOnlyTrailingParagraph(before, doc)) autoTrailingParagraphs.add(doc.lastChild);
+        }
+      };
+
+      const rememberLoadedContent = value => {
+        const { doc } = editor.value.state;
+        loadedValue = value;
+        loadedContent = getContent();
+        loadedDoc = autoTrailingParagraphs.has(doc.lastChild)
+          ? doc.copy(doc.content.cutByIndex(0, doc.childCount - 1))
+          : doc;
+      };
 
       /**
        * Focus the content once it is in the page. TipTap puts it there only when the editor is
@@ -247,12 +278,17 @@
               extensions: props.extensions,
               inlineOnly,
             });
+            editor.value.on('transaction', recordAutoTrailingParagraphs);
             return;
           }
 
           if (getContent() !== newValue) {
-            editor.value.commands.setContent(processedContent, false);
+            editor.value.commands.setContent(
+              contentWithCodeBlockWhitespace(processedContent, () => editor.value.schema),
+              false,
+            );
           }
+          rememberLoadedContent(newValue);
         },
         { immediate: true },
       );
@@ -263,7 +299,13 @@
           return;
         }
 
-        const content = getContent();
+        const current = getContent();
+        const { doc } = editor.value.state;
+        const unchanged =
+          loadedDoc && addsOnlyTrailingParagraph(loadedDoc, doc)
+            ? autoTrailingParagraphs.has(doc.lastChild)
+            : current === loadedContent;
+        const content = unchanged ? loadedValue : current;
         if (content !== props.value) {
           lastEmittedMarkdown = content;
           emit('update', content);
@@ -275,6 +317,7 @@
        */
       watch(isReady, ready => {
         if (ready) {
+          rememberLoadedContent(props.value);
           emit('ready', editor.value);
         }
       });
