@@ -633,11 +633,78 @@ class UnconvertibleMathTests(unittest.TestCase):
         for latex, expected in (
             (r"\color{orange}{x}", '<mstyle mathcolor="#ffa500"><mrow><mi>x</mi>'),
             (r"\color{BurntOrange}{x}", "<mstyle><mrow><mi>x</mi>"),
+            (
+                r"\textcolor{red}{x}+y",
+                '<mstyle mathcolor="#ff0000"><mrow><mi>x</mi></mrow></mstyle></mrow>'
+                "<mo>+</mo><mi>y</mi>",
+            ),
+            (
+                r"\textcolor{dark-grey}{x}",
+                '<mstyle mathcolor="#696969"><mrow><mi>x</mi>',
+            ),
+            (
+                r"\color{light-grey}{x}",
+                '<mstyle mathcolor="#d3d3d3"><mrow><mi>x</mi>',
+            ),
+            (
+                r"\colorbox{orange}{\textcolor{red}{$ x $}\textcolor{red}{ a\&b }}",
+                '<mstyle mathcolor="#ff0000"><mrow><mtext>\xa0a&amp;b\xa0</mtext></mrow>',
+            ),
+            (
+                r"\colorbox{red}{a \colorbox{blue}{b} c}",
+                '<mrow><mtext>a\xa0</mtext><mpadded mathbackground="#0000ff">'
+                "<mtext>b</mtext></mpadded><mtext>\xa0c</mtext></mrow>",
+            ),
+            (
+                r"\colorbox{yellow}{x}",
+                '<mpadded mathbackground="#ffff00"><mtext>x</mtext></mpadded>',
+            ),
+            (r"\colorbox{yellow}{x^2'}", "<mtext>x^2'</mtext>"),
+            (r"\colorbox{yellow}{50%}", "<mtext>50%</mtext>"),
+            (
+                r"\newcommand{\hl}[1]{\colorbox{yellow}{a #1}}\hl{x}+y",
+                "<mrow><mtext>a\xa0</mtext><mi>x</mi></mrow><mo>+</mo><mi>y</mi>",
+            ),
+            (
+                r"\colorbox{red}{$a\colorbox{blue}{$b$}$}",
+                "<mrow><mi>a</mi><mrow><mi>b</mi></mrow></mrow>",
+            ),
+            (
+                r"\colorbox{red}{\text{a {b}}}",
+                "<mrow><mtext>a\xa0</mtext><mrow><mtext>b</mtext></mrow></mrow>",
+            ),
+            (
+                r"\text{a\textcolor{red}{b}c}",
+                '<mtext>a</mtext><mrow><mstyle mathcolor="#ff0000"><mrow><mtext>b</mtext>'
+                "</mrow></mstyle></mrow><mtext>c</mtext>",
+            ),
+            (
+                r"\bbox[5px,border: 2px solid red]{x+1}",
+                "<mrow><mrow><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></mrow></mrow>",
+            ),
             (r"a\mkern 3mu b", '<mi>a</mi><mspace width="0.167em" /><mi>b</mi>'),
             (r"a \above 2bp b", '<mfrac linethickness="2.000pt"><mi>a</mi>'),
         ):
             with self.subTest(latex=latex):
                 self.assertIn(expected, latex_to_mathml(latex))
+
+    def test_characters_the_editor_escapes_in_text_show_as_typed(self):
+        for latex, text in (
+            (r"\text{50\% off}", "50%\xa0off"),
+            (r"\text{a\textbraceleft b\textbraceright c}", "a{b}c"),
+            (r"\text{Yes\!\lbrack5\euro\rbrack}", "Yes![5€]"),
+        ):
+            with self.subTest(latex=latex):
+                self.assertIn(
+                    f"<mtext>{text}</mtext>",
+                    render_markdown(f"It is $${latex}$$ here."),
+                )
+
+    def test_editor_color_name_in_text_is_kept(self):
+        self.assertIn(
+            "<mtext>dark-grey</mtext>",
+            render_markdown(r"It is $$\text{dark-grey}$$ here."),
+        )
 
     def test_backslash_in_text_is_kept(self):
         self.assertIn(

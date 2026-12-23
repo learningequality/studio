@@ -351,6 +351,23 @@ def test_render_latex_spans_keeps_fences_with_what_they_enclose(latex, scripted)
     assert (fenced[0].text, fenced[-1].text) == ("(", ")")
 
 
+@pytest.mark.parametrize(
+    "latex,text",
+    [
+        (r"\int x\differentialD x", "∫xdx"),
+        (r"\exponentialE^{\imaginaryI}+\imaginaryJ", "ei+j"),
+        (r"f^{\doubleprime}", "f″"),
+        (r"\arg z", "argz"),
+        (r"\begin{matrix}a\\arg\end{matrix}", "aarg"),
+        (r"\bm{x+1}", "𝒙+𝟏"),
+        (r"\overgroup{x}+\undergroup{y}", "x⏞+y⏟"),
+        (r"\int_{\placeholder{}}^{\placeholder{}}x^2dx", "∫x2dx"),
+    ],
+)
+def test_render_latex_spans_converts_the_editors_own_commands(latex, text):
+    assert "".join(_published_formula(latex).itertext()) == text
+
+
 @pytest.mark.parametrize("latex", ["x_", r"\foo x"])
 def test_render_latex_spans_leaves_unconvertible_latex_as_its_source_text(latex):
     result = render_qti_latex_spans(

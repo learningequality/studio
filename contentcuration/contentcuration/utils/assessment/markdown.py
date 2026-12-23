@@ -300,6 +300,50 @@ def _decode_references(math_element):
         )
 
 
+# Commands the formula editor writes that latex2mathml 3.81.1 or MathJax 3.2.2 does not know: MathLive
+# 0.110.0's default inline shortcuts, empty boxes, and Bold and Accent menu items.
+EDITOR_COMMANDS = {
+    "arg": r"\operatorname{arg}",
+    "bm": r"\boldsymbol ",
+    "degree": "°",
+    "differentialD": r"\mathrm{d}",
+    "doubleprime": "″",
+    "exponentialE": r"\mathrm{e}",
+    "imaginaryI": r"\mathrm{i}",
+    "imaginaryJ": r"\mathrm{j}",
+    "overgroup": r"\overbrace ",
+    "placeholder": "",
+    "undergroup": r"\underbrace ",
+}
+# TeX ignores whitespace after a command named in letters.
+COMMAND_PATTERN = re.compile(r"\\(?:([A-Za-z]+)\s*|(.))", re.S)
+# MathLive 0.110.0's Decoration menu writes these; MathJax's bbox extension defines them.
+BBOX_PATTERN = re.compile(r"(\\\\)|\\bbox\s*\[[^\]]*\]")
+# The two names in MathLive 0.110.0's colour menus that CSS lacks, with the nearest it has.
+GREY_PATTERN = re.compile(r"(\\(?:color|textcolor|colorbox)\s*)\{(dark|light)-grey\}")
+CSS_GREYS = {"dark": "{dimgrey}", "light": "{lightgrey}"}
+
+# How MathLive 0.110.0 writes characters typed in its text mode.
+TEXT_SYMBOLS = {
+    "euro": "€",
+    "textasciicircum": "^",
+    "textasciitilde": "~",
+    "textasteriskcentered": "*",
+    "textbackslash": "\\",
+    "textbraceleft": "{",
+    "textbraceright": "}",
+    "textbullet": "•",
+    "textdagger": "†",
+    "textdaggerdbl": "‡",
+    "textsterling": "£",
+}
+TEXT_CHARACTERS = {
+    **TEXT_SYMBOLS,
+    **{character: character for character in "!#$%&_{}"},
+    "lbrack": "[",
+    "ldots": "…",
+    "rbrack": "]",
+}
 UNREAD_COMMAND_PATTERN = re.compile(r"\\[A-Za-z]")
 
 FIXED_CHILD_COUNTS = {
@@ -312,6 +356,93 @@ FIXED_CHILD_COUNTS = {
     "msubsup": 3,
     "munderover": 3,
 }
+
+
+def replace_commands(latex, replacements):
+    return COMMAND_PATTERN.sub(
+        lambda match: replacements.get(match[1] or match[2], match[0]), latex
+    )
+
+
+def replace_editor_latex(latex):
+    latex = BBOX_PATTERN.sub(lambda match: match[1] or r"\boxed", latex)
+    latex = GREY_PATTERN.sub(lambda match: match[1] + CSS_GREYS[match[2]], latex)
+    return replace_commands(latex, EDITOR_COMMANDS)
+
+
+COLOR_COMMAND = r"\\(?:textcolor|colorbox)\s*\{[^{}]*\}"
+GROUP_COMMAND = rf"(?:\\text|{COLOR_COMMAND})\s*\{{"
+COLOR_SWITCH = r"\\color\{[^{}]*\}"
+MACRO_ARGUMENT = r"#[1-9]"
+TOKEN_PATTERN = re.compile(
+    rf"(?P<command>{GROUP_COMMAND})"
+    rf"|{COLOR_SWITCH}"
+    rf"|{MACRO_ARGUMENT}"
+    rf"|(?P<text>(?:(?!{GROUP_COMMAND}|{COLOR_SWITCH}|{MACRO_ARGUMENT})(?:\\.|[^{{}}$\\]))+)"
+    r"|.",
+    re.S,
+)
+# latex2mathml 3.81.1 reads a \colorbox itself only when its content has no special character.
+PLAIN_COLORBOX = re.compile(r"\\colorbox\s*\{[^{}]*\}\s*\{[^\\${}\s^_'%]*")
+DELIMITER_PATTERN = re.compile(r"\\.|[{}$]", re.S)
+
+
+def find_closing(latex, start, delimiter):
+    depth = 0
+    for match in DELIMITER_PATTERN.finditer(latex, start):
+        if depth == 0 and match[0] == delimiter:
+            return match.start()
+        depth += {"{": 1, "}": -1}.get(match[0], 0)
+    return None
+
+
+def _replace_group(command, content, in_text):
+    if command.startswith(r"\textcolor"):
+        color = command[len(r"\textcolor") : -1].strip()
+        return rf"{{\color{color}{{{_replace_color_commands(content, in_text)}}}}}"
+    is_uncolored_text = command.startswith(r"\text") and not re.search(
+        COLOR_COMMAND, content
+    )
+    is_plain_colorbox = PLAIN_COLORBOX.fullmatch(command + content)
+    if is_plain_colorbox or (is_uncolored_text and not in_text):
+        return f"{command}{content}}}"
+    return f"{{{_replace_color_commands(content, in_text=True)}}}"
+
+
+def _replace_color_commands(latex, in_text=False):
+    """latex2mathml 3.81.1 reads neither ``\\textcolor`` in text nor math or commands in a
+    ``\\colorbox``, whose contents are in text mode. MathLive's colour menus write both.
+    Its ``\\color`` colours everything up to the end of the group."""
+    parts = []
+    position = 0
+    while position < len(latex):
+        token = TOKEN_PATTERN.match(latex, position)
+        position = token.end()
+        command = token["command"]
+        end = None
+        if command:
+            end = find_closing(latex, position, "}")
+        elif in_text and token[0] == "$":
+            end = find_closing(latex, position, "$")
+
+        if end is None:
+            is_text = in_text and token["text"]
+            parts.append(rf"\text{{{token[0]}}}" if is_text else token[0])
+            continue
+        content = latex[position:end]
+        position = end + 1
+        parts.append(
+            _replace_group(command, content, in_text)
+            if command
+            else _replace_color_commands(content)
+        )
+    return "".join(parts)
+
+
+def _unescape_text(math_element):
+    """latex2mathml 3.81.1 copies the contents of ``\\text`` as they are written."""
+    for element in math_element.iter("mtext"):
+        element.text = replace_commands(element.text, TEXT_CHARACTERS)
 
 
 def _is_fence_body(element):
@@ -399,6 +530,7 @@ def _annotate(math_element, latex):
 
 
 def _latex_to_element(latex, inline):
+    latex = _replace_color_commands(replace_editor_latex(latex))
     latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
     latex = MATHNORMAL.sub(r"\1\\mathit", latex)
     converter = Converter(display="inline" if inline else "block")
@@ -423,6 +555,7 @@ def latex_to_mathml(latex, inline=True):
         ) from e
     if _shows_unread_command(math_element):
         raise UnsupportedMathError(f"LaTeX {latex} has a command with no MathML")
+    _unescape_text(math_element)
     _group_fences(math_element)
     _use_schema_units(math_element)
     _conform_to_mathml_core(math_element)
