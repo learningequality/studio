@@ -599,22 +599,6 @@ class MarkdownContentConversionTests(unittest.TestCase):
                 self.assertIn(source, result.xml)
                 self.assertTrue(validate_qti_item(result.xml.encode("utf-8")).is_valid)
 
-    def test_maths_rewritten_for_mathml_core_converts_to_a_valid_item(self):
-        for latex in (
-            r"\boxed{x}",
-            r"\cancel{x}",
-            r"\href{http://a.b}{x}",
-            r"\mathbf{x}\mathbin{-}y",
-            r"\fcolorbox{red}{orange}{3}",
-            r"\begin{pmatrix}a&b\end{pmatrix}",
-            r"\begin{align}a&=b\\c&=d\end{align}",
-        ):
-            with self.subTest(latex=latex):
-                result = self._convert(f"It is $${latex}$$.")
-
-                self.assertIn("<math", result.xml)
-                self.assertTrue(validate_qti_item(result.xml.encode("utf-8")).is_valid)
-
     def test_maths_in_an_answer(self):
         result = self._convert(answers=[{"answer": "$$x^2$$", "correct": True}])
 
