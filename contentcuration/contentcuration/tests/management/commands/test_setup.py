@@ -17,3 +17,19 @@ class SetupTestCase(StudioTestCase):
                 call_command("setup")
         self.assertFalse(Channel.objects.filter(name="Published Channel").exists())
         self.assertFalse(ContentNode.objects.filter(title="Sample Audio").exists())
+
+    def test_seeded_channel_roots_are_complete(self):
+        names = [
+            "Published Channel",
+            "Ricecooker Channel",
+            "Empty Channel",
+            "Imported Channel",
+        ]
+        with patch("contentcuration.management.commands.setup.publish_channel"):
+            call_command("setup")
+        self.assertCountEqual(
+            Channel.objects.filter(name__in=names).values_list(
+                "main_tree__title", "main_tree__complete"
+            ),
+            [(name, True) for name in names],
+        )
