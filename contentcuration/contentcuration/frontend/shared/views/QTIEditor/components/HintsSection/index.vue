@@ -389,6 +389,10 @@
       &.is-open {
         flex-direction: column-reverse;
 
+        .hint-content {
+          width: 100%;
+        }
+
         .hint-actions {
           display: flex;
           justify-content: flex-end;
