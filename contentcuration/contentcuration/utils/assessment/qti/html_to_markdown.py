@@ -20,7 +20,6 @@ simple-markdown — which renders the derived exercise — treats ``__text__`` a
 This module has no knowledge of QTI items — it operates on a sequence of sibling
 lxml elements.
 """
-import logging
 import re
 from typing import Iterable
 
@@ -36,8 +35,6 @@ from contentcuration.utils.assessment.markdown import STRIKETHROUGH_DECORATION
 from contentcuration.utils.assessment.markdown import TEXT_SYMBOLS
 from contentcuration.utils.assessment.markdown import UNDERLINE_DECORATION
 from contentcuration.utils.assessment.qti.media import img_pixel_size
-
-logger = logging.getLogger(__name__)
 
 CONTENT_STORAGE_PREFIX = exercises.CONTENT_STORAGE_FORMAT.format("")
 
@@ -91,6 +88,10 @@ def _render_inline(el):
     return "".join(parts)
 
 
+class MathWithoutLatexError(ValueError):
+    pass
+
+
 def _replace_text_commands(latex, in_text=False):
     replacements = PERSEUS_TEXT_COMMANDS if in_text else {}
     parts = []
@@ -120,20 +121,16 @@ def _render_latex(latex):
 
 
 def _render_math(el):
+    latex = el.findtext('.//{*}annotation[@encoding="application/x-tex"]', "")
+    if not latex.strip():
+        raise MathWithoutLatexError
     # ``render_markdown`` emits display math as a top-level ``<math
     # display="block">`` sibling (not wrapped in a paragraph), so it must carry
     # its own trailing block separator like the other block renderers; otherwise
     # the following block is glued onto the math line. Inline math
     # (``display="inline"``) stays inline within its paragraph.
     suffix = "\n\n" if el.get("display") == "block" else ""
-    for annotation in el.iter():
-        if (
-            _localname(annotation) == "annotation"
-            and annotation.get("encoding") == "application/x-tex"
-        ):
-            return _render_latex(annotation.text or "") + suffix
-    logger.warning("MathML element without an application/x-tex annotation; dropping")
-    return ""
+    return _render_latex(latex) + suffix
 
 
 def _render_img(el):
