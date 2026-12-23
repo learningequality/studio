@@ -131,26 +131,14 @@ jobs:
     env:
       DJANGO_SETTINGS_MODULE: contentcuration.settings
       DATA_DB_HOST: localhost
-      AWS_S3_ENDPOINT_URL: http://localhost:9000
       AWS_BUCKET_NAME: content
       CELERY_BROKER_ENDPOINT: localhost
       CELERY_REDIS_DB: "0"
       CELERY_REDIS_PASSWORD: ""
-      # generate_storage_url() only handles k8s / docker-compose / unset — an
-      # unrecognized value leaves the URL unbound (500). MinIO runs on :9000
-      # here, which is exactly the docker-compose path.
-      RUN_MODE: docker-compose
       SMOKE_EMAIL: smokeadmin@example.com
       SMOKE_PASSWORD: smokepass1234
     steps:
       - uses: actions/checkout@v7
-      - name: Set up MinIO
-        run: |
-          docker run -d -p 9000:9000 --name minio \
-            -e "MINIO_ROOT_USER=development" \
-            -e "MINIO_ROOT_PASSWORD=development" \
-            -e "MINIO_DEFAULT_BUCKETS=content:public" \
-            bitnamilegacy/minio:2024.5.28
       - name: Install gettext (for compilemessages)
         run: |
           sudo apt-get update -y
