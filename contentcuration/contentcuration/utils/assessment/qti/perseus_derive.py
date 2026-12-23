@@ -21,6 +21,7 @@ from lxml import etree
 from contentcuration.utils.assessment.qti.catalog import KOLIBRI_HINT_SUPPORT
 from contentcuration.utils.assessment.qti.constants import BaseType
 from contentcuration.utils.assessment.qti.html_to_markdown import html_to_markdown
+from contentcuration.utils.assessment.qti.html_to_markdown import MathWithoutLatexError
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
 
 logger = logging.getLogger(__name__)
@@ -224,13 +225,28 @@ def _parse(raw_data):
     return root, item_body
 
 
+def _derive_content(root, item_body, derivable):
+    """``(type, question, answers, hints)``, or ``None`` when Perseus would show a
+    formula without LaTeX."""
+    deriver, interaction, declaration = derivable
+    try:
+        return (*deriver(interaction, item_body, declaration), _derive_hints(root))
+    except MathWithoutLatexError:
+        return None
+
+
 def is_perseus_derivable(raw_data: str) -> bool:
     """True iff the item has exactly one Perseus-expressible interaction whose
-    response-identifier resolves to a response declaration."""
+    response-identifier resolves to a response declaration, and the LaTeX of
+    every formula Perseus would show. Perseus never shows an answerless entry."""
     root, item_body = _parse(raw_data)
     if item_body is None:
         return False
-    return _derivable_interaction(root, item_body) is not None
+    derivable = _derivable_interaction(root, item_body)
+    return derivable is not None and (
+        _is_answerless(derivable)
+        or _derive_content(root, item_body, derivable) is not None
+    )
 
 
 def _is_answerless(derivable) -> bool:
@@ -258,6 +274,9 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
     same id the QTI archive records for the item in the manifest, and hence in
     ``AssessmentMetaData.assessment_item_ids`` for these dual-published nodes —
     so older Kolibri resolves the derived Perseus item JSON by that id.
+
+    An item where Perseus would show a formula without LaTeX also returns
+    ``None``, with a warning.
     """
     root, item_body = _parse(assessment_item.raw_data)
     if item_body is None:
@@ -294,14 +313,20 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
         )
         return None
 
-    deriver, interaction, declaration = derivable
-    item_type, question, answers = deriver(interaction, item_body, declaration)
+    content = _derive_content(root, item_body, derivable)
+    if content is None:
+        logger.warning(
+            "QTI item %s has a formula without LaTeX; skipping derivation",
+            assessment_item.assessment_id,
+        )
+        return None
+    item_type, question, answers, hints = content
 
     return DerivedAssessmentItem(
         type=item_type,
         question=question,
         answers=json.dumps(answers),
-        hints=json.dumps(_derive_hints(root)),
+        hints=json.dumps(hints),
         assessment_id=identifier,
         randomize=assessment_item.randomize,
     )

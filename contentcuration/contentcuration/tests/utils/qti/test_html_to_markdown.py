@@ -252,6 +252,7 @@ CANONICAL_MARKDOWN = "\n\n".join(
         "First line  \nsecond line after a hard break.",
         "---",
         "$$a^2 + b^2 = c^2$$",
+        r"$$x+1\ $$",
     ]
 )
 
