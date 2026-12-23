@@ -3,7 +3,7 @@
 # Kolibri Studio Development Guide for AI Coding Agents
 
 **Project:** Kolibri Studio — web app for authoring and publishing learning channels to Kolibri
-**Stack:** Python/Django backend, Vue.js 2.7 frontend, Kolibri Design System (KDS) + legacy Vuetify 1.5, Postgres/Redis/MinIO/Celery services, pytest/Jest testing
+**Stack:** Python/Django backend, Vue.js 2.7 frontend, Kolibri Design System (KDS) + legacy Vuetify 1.5, Postgres/Redis/GCS emulator/Celery services, pytest/Jest testing
 **Platform:** web (server-deployed, not packaged for clients)
 
 ## Quick Start
@@ -12,7 +12,7 @@
 uv pip sync requirements.txt requirements-dev.txt  # Python deps
 pnpm install                                       # Node deps
 prek install                                       # Required — commits fail without this
-make dcservicesup                                  # Bring up postgres / redis / minio in docker
+make dcservicesup                                  # Bring up postgres / redis / GCS emulator in docker
 pnpm devsetup                                      # Migrate + load sample data + create admin
 pnpm devserver                                     # Django :8080 + Webpack watcher
 ```

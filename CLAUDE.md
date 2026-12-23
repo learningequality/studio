@@ -61,4 +61,4 @@ Server-side direct ORM mutations on synced models are only safe for system-inter
 
 ### Multi-Worktree Isolation
 
-The `Makefile` derives `COMPOSE_PROJECT_NAME` from the current git branch name (`COMPOSE_PROJECT_NAME=studio_$(BRANCH_NAME)`, near the `BRANCH_NAME := $(shell git rev-parse --abbrev-ref HEAD ...)` definition), so docker-compose stacks from different worktrees don't collide. For multiple worktrees running concurrently against the same machine, unique ports are also needed (Django on `:8080`, webpack dev server on `:4000`, MinIO on `:9000`, Postgres on `:5432`) — override via env or override-files.
+The `Makefile` derives `COMPOSE_PROJECT_NAME` from the current git branch name (`COMPOSE_PROJECT_NAME=studio_$(BRANCH_NAME)`, near the `BRANCH_NAME := $(shell git rev-parse --abbrev-ref HEAD ...)` definition), so docker-compose stacks from different worktrees don't collide. For multiple worktrees running concurrently against the same machine, unique ports are also needed (Django on `:8080`, webpack dev server on `:4000`, GCS emulator on `:4443`, Postgres on `:5432`) — override via env or override-files.
