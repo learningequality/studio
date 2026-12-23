@@ -12,6 +12,7 @@ from lxml import etree
 
 SCHEMA_DIR = Path(__file__).parent / "schema" / "xsd"
 ITEM_SCHEMA_PATH = SCHEMA_DIR / "imsqti_itemv3p0p1_v1p0.xsd"
+PRESENTATION_MATHML_SCHEMA_PATH = SCHEMA_DIR / "mathml3-presentation-only.xsd"
 
 # lxml's XMLSchema.validate() writes results to the schema object's shared
 # error_log, so concurrent validate() calls on the same cached schema instance
@@ -24,6 +25,11 @@ _VALIDATION_LOCK = threading.Lock()
 def _compiled_schema() -> etree.XMLSchema:
     schema_doc = etree.parse(str(ITEM_SCHEMA_PATH))
     return etree.XMLSchema(schema_doc)
+
+
+@lru_cache(maxsize=1)
+def _presentation_mathml_schema() -> etree.XMLSchema:
+    return etree.XMLSchema(etree.parse(str(PRESENTATION_MATHML_SCHEMA_PATH)))
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,14 @@ def parse_qti_xml(xml: Union[str, bytes]) -> etree._Element:
             "entity references are not supported", 0, entity.sourceline or 0, 1
         )
     return doc
+
+
+def is_valid_presentation_mathml(xml: Union[str, bytes]) -> bool:
+    try:
+        doc = parse_qti_xml(xml)
+    except etree.XMLSyntaxError:
+        return False
+    return _presentation_mathml_schema().validate(doc)
 
 
 def validate_qti_item(xml: Union[str, bytes]) -> QTIValidationResult:

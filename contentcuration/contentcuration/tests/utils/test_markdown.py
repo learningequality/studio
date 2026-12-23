@@ -1,5 +1,7 @@
+import html
 import unittest
 
+from contentcuration.utils.assessment.markdown import latex_to_mathml
 from contentcuration.utils.assessment.markdown import MathConversionError
 from contentcuration.utils.assessment.markdown import render_markdown
 from contentcuration.utils.assessment.qti import ElementTreeBase
@@ -168,7 +170,8 @@ class TexMathTestMixin:
         markdown_text = "The sum $$\\sum_{i=1}^{n} x_i$$ is finite."
         expected = (
             "<p>The sum "
-            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><msubsup><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">'
+            "<semantics><mrow><msubsup><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow>"
             "<mi>n</mi></mrow></msubsup><msub><mi>x</mi><mi>i</mi></msub></mrow>"
             '<annotation encoding="application/x-tex">\\sum_{i=1}^{n} x_i</annotation></semantics></math>'
             " is finite.</p>\n"
@@ -445,7 +448,7 @@ class TexMathTestMixin:
         markdown_text = "$$\\fcolorbox{red}{white}{3}$$"
         expected = (
             '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
-            '<semantics><mrow><mpadded mathbackground="white"><mtext>3</mtext></mpadded></mrow>'
+            '<semantics><mrow><mpadded mathbackground="#ffffff"><mtext>3</mtext></mpadded></mrow>'
             '<annotation encoding="application/x-tex">\\fcolorbox{red}{white}{3}</annotation></semantics>'
             "</math>"
         )
@@ -581,6 +584,51 @@ class MathConversionErrorTests(unittest.TestCase):
             with self.subTest(latex=latex):
                 with self.assertRaisesRegex(MathConversionError, "too much LaTeX"):
                     render_markdown(f"$${latex}$$")
+
+
+class UnconvertibleMathTests(unittest.TestCase):
+    def test_math_without_an_equivalent_renders_as_its_source(self):
+        for latex in (
+            r"\foo{a<b}",
+            r"\left\foo x\right)",
+            r"\frac{x}",
+        ):
+            with self.subTest(latex=latex):
+                with self.assertLogs(
+                    "contentcuration.utils.assessment.markdown", "WARNING"
+                ):
+                    rendered = render_markdown(f"It is $${latex}$$ here.")
+                self.assertEqual(
+                    rendered, f"<p>It is $${html.escape(latex)}$$ here.</p>\n"
+                )
+
+    def test_ampersands_latex2mathml_reads_still_convert(self):
+        cell = '<mtd style="text-align: left;"><mi>{}</mi></mtd>'
+        for latex, expected in (
+            (r"a \& b", "<mi>a</mi><mi>&amp;</mi><mi>b</mi>"),
+            (
+                r"\begin{cases}a&b\\c&d\end{cases}",
+                f"<mtable><mtr>{cell.format('a')}{cell.format('b')}</mtr>"
+                f"<mtr>{cell.format('c')}{cell.format('d')}</mtr></mtable>",
+            ),
+        ):
+            with self.subTest(latex=latex):
+                self.assertIn(expected, latex_to_mathml(latex))
+
+    def test_colors_and_lengths_outside_the_mathml_schema_convert(self):
+        for latex, expected in (
+            (r"\color{orange}{x}", '<mstyle mathcolor="#ffa500"><mrow><mi>x</mi>'),
+            (r"\color{BurntOrange}{x}", "<mstyle><mrow><mi>x</mi>"),
+            (r"a\mkern 3mu b", '<mi>a</mi><mspace width="0.167em" /><mi>b</mi>'),
+            (r"a \above 2bp b", '<mfrac linethickness="2.000pt"><mi>a</mi>'),
+        ):
+            with self.subTest(latex=latex):
+                self.assertIn(expected, latex_to_mathml(latex))
+
+    def test_backslash_in_text_is_kept(self):
+        self.assertIn(
+            r"<mtext>a\b</mtext>", render_markdown(r"It is $$\text{a\b}$$ here.")
+        )
 
 
 class SizedImageTests(unittest.TestCase):
