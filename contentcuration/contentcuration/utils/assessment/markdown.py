@@ -302,6 +302,38 @@ def _decode_references(math_element):
 
 UNREAD_COMMAND_PATTERN = re.compile(r"\\[A-Za-z]")
 
+FIXED_CHILD_COUNTS = {
+    "mfrac": 2,
+    "mroot": 2,
+    "msub": 2,
+    "msup": 2,
+    "munder": 2,
+    "mover": 2,
+    "msubsup": 3,
+    "munderover": 3,
+}
+
+
+def _is_fence_body(element):
+    return element.tag == "mtable" or element.get("linethickness") == "0"
+
+
+def _group_fences(math_element):
+    """latex2mathml 3.81.1 writes the fences of a matrix or binomial as siblings of it,
+    even where MathML takes a fixed number of children, as in ``\\binom{n}{k}^2``."""
+    for parent in math_element.iter():
+        count = FIXED_CHILD_COUNTS.get(parent.tag)
+        if count is None or len(parent) == count:
+            continue
+        for body in [child for child in parent if _is_fence_body(child)]:
+            start = list(parent).index(body) - 1
+            fenced = parent[start : start + 3]
+            if [child.tag for child in fenced] != ["mo", body.tag, "mo"]:
+                continue
+            row = ET.Element("mrow")
+            row.extend(fenced)
+            parent[start : start + 3] = [row]
+
 
 def _shows_unread_command(math_element):
     """latex2mathml 3.81.1 writes a command it does not know as an ``<mi>`` holding its
@@ -391,6 +423,7 @@ def latex_to_mathml(latex, inline=True):
         ) from e
     if _shows_unread_command(math_element):
         raise UnsupportedMathError(f"LaTeX {latex} has a command with no MathML")
+    _group_fences(math_element)
     _use_schema_units(math_element)
     _conform_to_mathml_core(math_element)
     _annotate(math_element, latex)

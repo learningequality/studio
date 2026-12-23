@@ -4,6 +4,7 @@ from lxml import etree
 from contentcuration.tests.utils.qti.test_validation import SINGLE_HINT_CATALOG
 from contentcuration.tests.utils.qti.test_validation import VALID_CHOICE_ITEM
 from contentcuration.utils.assessment.markdown import latex_to_mathml
+from contentcuration.utils.assessment.qti.constants import MATHML_NAMESPACE
 from contentcuration.utils.assessment.qti.media import get_qti_media_references
 from contentcuration.utils.assessment.qti.media import render_qti_latex_spans
 from contentcuration.utils.assessment.qti.media import rewrite_qti_media_paths
@@ -322,6 +323,32 @@ def test_render_latex_spans_puts_mathml_in_the_prompt_and_a_hint():
     )
     validation = validate_qti_item(result)
     assert validation.is_valid, validation.errors
+
+
+def _published_formula(latex):
+    result = render_qti_latex_spans(
+        _with_latex_spans(f'<span data-latex="{latex}"></span>', "Hint.")
+    )
+    validation = validate_qti_item(result)
+    assert validation.is_valid, validation.errors
+    semantics = _root(result).find(f".//{{{MATHML_NAMESPACE}}}semantics")
+    assert semantics.find("{*}annotation").text == latex
+    return semantics.find("{*}mrow")
+
+
+@pytest.mark.parametrize(
+    "latex,scripted",
+    [
+        (r"\binom{n}{k}_1^2", ["mrow", "mn", "mn"]),
+        (r"\begin{pmatrix}a\\b\end{pmatrix}^T", ["mrow", "mi"]),
+        (r"x^\binom{n}{k}", ["mi", "mrow"]),
+    ],
+)
+def test_render_latex_spans_keeps_fences_with_what_they_enclose(latex, scripted):
+    (script,) = _published_formula(latex)
+    assert [etree.QName(child).localname for child in script] == scripted
+    fenced = script[scripted.index("mrow")]
+    assert (fenced[0].text, fenced[-1].text) == ("(", ")")
 
 
 @pytest.mark.parametrize("latex", ["x_", r"\foo x"])
