@@ -16,7 +16,6 @@ from markdown_it.utils import EnvType
 from markdown_it.utils import OptionsDict
 
 from contentcuration.utils.assessment.qti.base import ElementTreeBase
-from contentcuration.utils.assessment.qti.constants import MATHML_NAMESPACE
 from contentcuration.utils.assessment.qti.mathml.core import Annotation
 from contentcuration.utils.assessment.qti.mathml.core import Semantics
 
@@ -179,8 +178,6 @@ STYLED_CHARACTERS = _index_styled_characters()
 MATHNORMAL = re.compile(r"(?<!\\)((?:\\\\)*)\\mathnormal(?![a-zA-Z])")
 # MathJax reads a digits-only \unicode argument as decimal; latex2mathml reads it as hex.
 DECIMAL_UNICODE = re.compile(r"\\unicode\s*\{\s*([0-9]+)\s*\}")
-# latex2mathml writes \unicode{0x221E} as "&#x0x221E;", which is not well-formed XML.
-PREFIXED_HEX_REFERENCE = re.compile(r"&#x0[xX]")
 
 
 def _decimal_unicode_to_hex(match):
@@ -275,18 +272,33 @@ class _BoundedMacros(UserDict):
         return macro
 
 
+# latex2mathml writes \unicode{0x221E} as "&#x0x221E;".
+CHARACTER_REFERENCE_PATTERN = re.compile(r"&#x(?:0[xX])?([^;]*);")
+
+
+def _decode_references(math_element):
+    """latex2mathml 3.81.1 puts symbols in the element text as literal references such as
+    "&#x0222B;", which its convert() decodes by unescaping the whole serialized formula,
+    the author's own < and & included."""
+    for element in math_element.iter():
+        element.text = CHARACTER_REFERENCE_PATTERN.sub(
+            lambda match: ET.fromstring(f"<mi>&#x{match[1]};</mi>").text,
+            element.text or "",
+        )
+
+
 def _latex_to_element(latex, inline):
     latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
     latex = MATHNORMAL.sub(r"\1\\mathit", latex)
     converter = Converter(display="inline" if inline else "block")
     converter.macros = _BoundedMacros(latex)
-    # ElementTree serializes a parsed default namespace as ns0: prefixes, so parse
-    # without it and declare it on the root afterwards.
-    markup = converter.convert(latex).replace(f' xmlns="{MATHML_NAMESPACE}"', "")
-    markup = PREFIXED_HEX_REFERENCE.sub("&#x", markup)
-    # By default latex2mathml encodes operators that don't need to be encoded
-    # so we parse it with ElementTree, which decodes them.
-    return ET.fromstring(markup)
+    math_element = converter.convert_to_element(latex)
+    # latex2mathml writes "\&" as a reference, and an alignment "&" it does not read, as
+    # in aligned, as it is.
+    if any(element.text == "&" for element in math_element.iter("mi")):
+        raise ValueError("unread alignment")
+    _decode_references(math_element)
+    return math_element
 
 
 def latex_to_mathml(latex, inline=True):
@@ -311,7 +323,6 @@ def latex_to_mathml(latex, inline=True):
         semantics_element.append(child)
     semantics_element.append(latex_annotation_element)
     math_element.append(semantics_element)
-    math_element.attrib = {"xmlns": MATHML_NAMESPACE, **math_element.attrib}
 
     return ET.tostring(math_element, encoding="unicode")
 
