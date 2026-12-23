@@ -86,6 +86,21 @@ class TexMathTestMixin:
 
         self._assert_conversion(markdown_text, expected)
 
+    def test_text_with_markup_characters(self):
+        markdown_text = "$$\\text{a<b}+\\text{c&d}+\\text{e &lt; f}$$"
+        expected = (
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
+            "<semantics><mrow><mtext>a&lt;b</mtext><mo>+</mo>"
+            "<mtext>c&amp;d</mtext><mo>+</mo>"
+            "<mtext>e &amp;lt; f</mtext></mrow>"
+            '<annotation encoding="application/x-tex">'
+            "\\text{a&lt;b}+\\text{c&amp;d}+\\text{e &amp;lt; f}"
+            "</annotation></semantics>"
+            "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
     def test_multiple_math_expressions(self):
         """Test multiple math expressions in one document"""
 
