@@ -1,7 +1,12 @@
 <template>
 
   <div class="organization-users-table">
-    <h2>{{ organizationsStrings.users$() }}</h2>
+    <h2
+      ref="heading"
+      tabindex="-1"
+    >
+      {{ organizationsStrings.users$() }}
+    </h2>
 
     <div
       v-if="show('loader', loading, 500)"
@@ -19,7 +24,7 @@
       <template #cell="{ content, colIndex, rowIndex }">
         <span v-if="colIndex < 3">{{ content }}</span>
         <KIconButton
-          v-else-if="!isSoleActiveAdmin(rows[rowIndex][3])"
+          v-else-if="mayManage(rows[rowIndex][3])"
           icon="optionsVertical"
           appearance="flat-button"
           :ariaLabel="organizationsStrings.optionsFor$({ email: rows[rowIndex][1] })"
@@ -157,7 +162,13 @@
           member.user_name || member.user_email,
           member.user_email,
           roleLabels[member.role](),
-          { type: 'member', id: member.id, userId: member.user, email: member.user_email },
+          {
+            type: 'member',
+            id: member.id,
+            userId: member.user,
+            role: member.role,
+            email: member.user_email,
+          },
         ]);
         const invitationRows = this.invitations.map(invitation => [
           `${invitation.first_name || ''} ${invitation.last_name || ''}`.trim() || invitation.email,
@@ -172,6 +183,11 @@
       },
     },
     methods: {
+      mayManage(target) {
+        const isAnotherAdmin =
+          target.role === OrganizationRoles.ADMIN && target.userId !== this.currentUserId;
+        return (this.isAdmin || !isAnotherAdmin) && !this.isSoleActiveAdmin(target);
+      },
       isSoleActiveAdmin(target) {
         if (target.type !== 'member') {
           return false;
@@ -194,8 +210,7 @@
         if (this.isAdmin || target.userId !== this.currentUserId) {
           options.push({ label: organizationsStrings.closeRole$(), value: 'close' });
         }
-        const { role } = this.members.find(member => member.id === target.id);
-        return options.filter(option => option.value !== role);
+        return options.filter(option => option.value !== target.role);
       },
       handleSelect(option, target) {
         if (target.type === 'pending') {
@@ -218,9 +233,20 @@
         if (option.value === 'close') {
           this.closeTarget = target;
         } else {
-          this.changeRole(target.id, option.value).catch(error => {
-            this.handleMembershipError(error);
-          });
+          this.changeRole(target.id, option.value)
+            .then(() => {
+              if (!this.mayManage({ ...target, role: option.value })) {
+                this.$nextTick(() => {
+                  // The browser moves focus to <body> when the focused element is removed.
+                  if (document.activeElement === document.body) {
+                    this.$refs.heading?.focus();
+                  }
+                });
+              }
+            })
+            .catch(error => {
+              this.handleMembershipError(error);
+            });
         }
       },
       confirmClose() {

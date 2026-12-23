@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/vue';
+import { render, screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
@@ -6,6 +6,7 @@ import Vuex, { Store } from 'vuex';
 import OrganizationUsersTable from '../OrganizationUsersTable.vue';
 import { organizationsStrings } from 'shared/strings/organizationsStrings';
 import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+import Deferred from 'shared/utils/deferred';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
@@ -74,8 +75,30 @@ const secondAdmin = () => ({
   role: 'admin',
 });
 
+const withBobAsAdmin = members =>
+  members.map(member => (member.id === 'role-2' ? { ...member, role: 'admin' } : member));
+
+const optionsButton = email =>
+  screen.queryByRole('button', { name: organizationsStrings.optionsFor$({ email }) });
+
 const openMenuFor = (user, email) =>
   user.click(screen.getByRole('button', { name: organizationsStrings.optionsFor$({ email }) }));
+
+const renderTable = (props, storeOptions) => ({
+  user: userEvent.setup(),
+  ...render(OrganizationUsersTable, {
+    localVue,
+    router,
+    store: createStore(storeOptions),
+    props,
+  }),
+});
+
+const renderWithSecondAdmin = storeOptions => {
+  const props = baseProps();
+  props.members.push(secondAdmin());
+  return renderTable(props, storeOptions).user;
+};
 
 describe('OrganizationUsersTable', () => {
   it('resends the invitation when "Resend invitation" is selected', async () => {
@@ -167,46 +190,57 @@ describe('OrganizationUsersTable', () => {
     });
   });
 
-  it('hides the options button for the sole active admin', () => {
-    render(OrganizationUsersTable, { localVue, router, store: createStore(), props: baseProps() });
+  it('moves focus to the heading when a promotion to admin removes the row options', async () => {
+    const props = baseProps();
+    props.changeRole = jest.fn(async () => {
+      await updateProps({ members: withBobAsAdmin(props.members) });
+    });
+    const { user, updateProps } = renderTable(props);
 
-    expect(
-      screen.queryByRole('button', {
-        name: organizationsStrings.optionsFor$({ email: 'ann@example.com' }),
-      }),
-    ).not.toBeInTheDocument();
+    await openMenuFor(user, 'bob@example.com');
+    await user.click(screen.getByText(organizationsStrings.makeAdmin$()));
+
+    expect(props.changeRole).toHaveBeenCalledWith('role-2', 'admin');
+    expect(optionsButton('bob@example.com')).not.toBeInTheDocument();
+    const heading = screen.getByRole('heading', { name: organizationsStrings.users$() });
+    await waitFor(() => expect(heading).toHaveFocus());
   });
 
-  it('shows the options button for an admin when another active admin exists', () => {
+  it("leaves focus on another row's options button while a promotion was pending", async () => {
     const props = baseProps();
-    props.members.push(secondAdmin());
-    render(OrganizationUsersTable, { localVue, router, store: createStore(), props });
+    const pendingChange = new Deferred();
+    props.changeRole = jest.fn(async () => {
+      await pendingChange.promise();
+      await updateProps({ members: withBobAsAdmin(props.members) });
+    });
+    const { user, updateProps } = renderTable(props);
+    const otherRowOptions = optionsButton('pending@example.com');
 
-    expect(
-      screen.getByRole('button', {
-        name: organizationsStrings.optionsFor$({ email: 'ann@example.com' }),
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', {
-        name: organizationsStrings.optionsFor$({ email: 'cara@example.com' }),
-      }),
-    ).toBeInTheDocument();
+    await openMenuFor(user, 'bob@example.com');
+    await user.click(screen.getByText(organizationsStrings.makeAdmin$()));
+    otherRowOptions.focus();
+    pendingChange.resolve({});
+    await waitFor(() => expect(optionsButton('bob@example.com')).not.toBeInTheDocument());
+    await user.keyboard('{Shift}');
+
+    expect(otherRowOptions).toHaveFocus();
+  });
+
+  it('hides the options button for the sole active admin', () => {
+    renderTable(baseProps(), { currentUserId: 'user-ann' });
+
+    expect(optionsButton('ann@example.com')).not.toBeInTheDocument();
+  });
+
+  it('hides the options button on another admin row for a non-web-admin', () => {
+    renderWithSecondAdmin({ currentUserId: 'user-ann', isAdmin: false });
+
+    expect(optionsButton('cara@example.com')).not.toBeInTheDocument();
+    expect(optionsButton('ann@example.com')).toBeInTheDocument();
+    expect(optionsButton('bob@example.com')).toBeInTheDocument();
   });
 
   describe("on the viewer's own row", () => {
-    const renderWithSecondAdmin = storeOptions => {
-      const props = baseProps();
-      props.members.push(secondAdmin());
-      render(OrganizationUsersTable, {
-        localVue,
-        router,
-        store: createStore(storeOptions),
-        props,
-      });
-      return userEvent.setup();
-    };
-
     it('omits "Remove from organization" for a non-site-admin', async () => {
       const user = renderWithSecondAdmin({ currentUserId: 'user-ann', isAdmin: false });
 
