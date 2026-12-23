@@ -1,3 +1,4 @@
+import logging
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -8,17 +9,22 @@ from itertools import pairwise
 
 from latex2mathml.converter import Converter
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import escapeHtml
 from markdown_it.renderer import RendererProtocol
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 from markdown_it.utils import EnvType
 from markdown_it.utils import OptionsDict
+from PIL import ImageColor
 
 from contentcuration.utils.assessment.qti.base import ElementTreeBase
 from contentcuration.utils.assessment.qti.mathml.core import Annotation
 from contentcuration.utils.assessment.qti.mathml.core import Semantics
+from contentcuration.utils.assessment.qti.validation import is_valid_presentation_mathml
 
+
+logger = logging.getLogger(__name__)
 
 # The QTI 3.0 HTML profile has no <s> or <u>, so a decoration is carried as a style
 # on a <span>. Shared with the reverse conversion in qti/html_to_markdown.py and with
@@ -244,6 +250,10 @@ class MathConversionError(ValueError):
     pass
 
 
+class UnsupportedMathError(MathConversionError):
+    pass
+
+
 MAX_EXPANDED_LENGTH = 20_000
 
 
@@ -287,6 +297,72 @@ def _decode_references(math_element):
         )
 
 
+UNREAD_COMMAND_PATTERN = re.compile(r"\\[A-Za-z]")
+
+
+def _shows_unread_command(math_element):
+    """latex2mathml 3.81.1 writes a command it does not know as an ``<mi>`` holding its
+    name, or an ``<mo>`` after ``\\left``, and the author's own text as an ``<mtext>``."""
+    return any(
+        UNREAD_COMMAND_PATTERN.search(element.text or "")
+        for element in math_element.iter()
+        if element.tag != "mtext"
+    )
+
+
+# A CSS pt is TeX's bp, 1/72 inch.
+TEX_UNITS = {
+    "mu": (1 / 18, "em"),
+    "bp": (1, "pt"),
+    "dd": (1.066, "pt"),
+    "cc": (12.792, "pt"),
+    "sp": (0.0000152, "pt"),
+}
+TEX_LENGTH_PATTERN = re.compile(rf"(-?[0-9]+(?:\.[0-9]+)?)({'|'.join(TEX_UNITS)})")
+
+
+def _schema_length(match):
+    scale, unit = TEX_UNITS[match[2]]
+    return f"{float(match[1]) * scale:.3f}{unit}"
+
+
+def _hex_color(color):
+    try:
+        red, green, blue = ImageColor.getrgb(color.strip())[:3]
+    except ValueError:
+        return None
+    return f"#{red:02x}{green:02x}{blue:02x}"
+
+
+def _use_schema_units(math_element):
+    """latex2mathml 3.81.1 copies colours and lengths from the LaTeX, but the MathML 3
+    schema takes only 16 colour names and not every TeX unit. Browsers ignore an unknown
+    colour."""
+    for element in math_element.iter():
+        for name in ("mathcolor", "mathbackground"):
+            if name in element.attrib:
+                color = _hex_color(element.attrib.pop(name))
+                if color:
+                    element.set(name, color)
+        for name in ("width", "linethickness"):
+            length = TEX_LENGTH_PATTERN.fullmatch(element.get(name, ""))
+            if length:
+                element.set(name, _schema_length(length))
+
+
+def _annotate(math_element, latex):
+    latex_annotation_element = Annotation(
+        encoding="application/x-tex", children=[latex]
+    ).to_element()
+
+    semantics_element = Semantics().to_element()
+    for child in math_element:
+        math_element.remove(child)
+        semantics_element.append(child)
+    semantics_element.append(latex_annotation_element)
+    math_element.append(semantics_element)
+
+
 def _latex_to_element(latex, inline):
     latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
     latex = MATHNORMAL.sub(r"\1\\mathit", latex)
@@ -310,21 +386,27 @@ def latex_to_mathml(latex, inline=True):
         raise MathConversionError(
             f"cannot convert LaTeX {latex} to MathML ({type(e).__name__}: {e})"
         ) from e
+    if _shows_unread_command(math_element):
+        raise UnsupportedMathError(f"LaTeX {latex} has a command with no MathML")
+    _use_schema_units(math_element)
     _conform_to_mathml_core(math_element)
+    _annotate(math_element, latex)
+    mathml = ET.tostring(math_element, encoding="unicode")
+    if not is_valid_presentation_mathml(mathml):
+        raise UnsupportedMathError(f"LaTeX {latex} has no valid MathML")
+    return mathml
 
-    # Create LaTeX annotation
-    latex_annotation_element = Annotation(
-        encoding="application/x-tex", children=[latex]
-    ).to_element()
 
-    semantics_element = Semantics().to_element()
-    for child in math_element:
-        math_element.remove(child)
-        semantics_element.append(child)
-    semantics_element.append(latex_annotation_element)
-    math_element.append(semantics_element)
+def latex_source(latex):
+    return f"$${latex}$$"
 
-    return ET.tostring(math_element, encoding="unicode")
+
+def _render_latex(latex, inline=True):
+    try:
+        return latex_to_mathml(latex, inline)
+    except UnsupportedMathError as e:
+        logger.warning("Showing a formula as its source: %s", e)
+        return None
 
 
 def render_math_inline(
@@ -335,7 +417,8 @@ def render_math_inline(
     env: EnvType,
 ) -> str:
     """Render inline math to MathML"""
-    return latex_to_mathml(tokens[idx].content)
+    latex = tokens[idx].content
+    return _render_latex(latex) or escapeHtml(latex_source(latex))
 
 
 def render_math_block(
@@ -346,7 +429,11 @@ def render_math_block(
     env: EnvType,
 ) -> str:
     """Render block math to MathML"""
-    return latex_to_mathml(tokens[idx].content, inline=False)
+    latex = tokens[idx].content
+    return (
+        _render_latex(latex, inline=False)
+        or f"<p>{escapeHtml(latex_source(latex))}</p>\n"
+    )
 
 
 def texmath_to_mathml_plugin(md: MarkdownIt) -> None:
