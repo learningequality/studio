@@ -7,11 +7,7 @@
     <template #header>
       <span class="notranslate">
         {{
-          isNew
-            ? organizationStrings.newOrganizationTitle$()
-            : organization
-              ? organization.name
-              : ''
+          isNew ? organizationsStrings.newOrganization$() : organization ? organization.name : ''
         }}
       </span>
     </template>
@@ -24,7 +20,7 @@
         tabsId="organization-edit-tabs"
         :tabs="tabs"
         :activeTabId="tab"
-        :ariaLabel="organizationStrings.tabsLabel$()"
+        :ariaLabel="organizationsStrings.tabsLabel$()"
       />
     </nav>
 
@@ -74,7 +70,7 @@
   import OrganizationChannelsTab from './OrganizationChannelsTab.vue';
   import OrganizationDetailsTab from './OrganizationDetailsTab.vue';
   import OrganizationSharingTab from './OrganizationSharingTab.vue';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import { routerMixin } from 'shared/mixins';
   import StudioImmersiveModal from 'shared/views/StudioImmersiveModal';
 
@@ -99,7 +95,7 @@
         create,
         refresh,
         tabIds: OrganizationEditTabs,
-        organizationStrings,
+        organizationsStrings,
       };
     },
     props: {
@@ -131,17 +127,17 @@
         return [
           {
             id: OrganizationEditTabs.DETAILS,
-            label: organizationStrings.detailsTab$(),
+            label: organizationsStrings.detailsTab$(),
             to: this.tabLink(OrganizationEditTabs.DETAILS),
           },
           {
             id: OrganizationEditTabs.CHANNELS,
-            label: organizationStrings.channelsTab$(),
+            label: organizationsStrings.channelsTab$(),
             to: this.tabLink(OrganizationEditTabs.CHANNELS),
           },
           {
             id: OrganizationEditTabs.SHARING,
-            label: organizationStrings.sharingTab$(),
+            label: organizationsStrings.sharingTab$(),
             to: this.tabLink(OrganizationEditTabs.SHARING),
           },
         ];
@@ -193,7 +189,7 @@
       },
       updateTitle() {
         if (this.isNew) {
-          this.updateTabTitle(organizationStrings.newOrganizationTitle$());
+          this.updateTabTitle(organizationsStrings.newOrganization$());
           return;
         }
         const orgName = this.organization ? this.organization.name : '';

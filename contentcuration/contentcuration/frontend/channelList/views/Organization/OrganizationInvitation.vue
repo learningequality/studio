@@ -8,7 +8,7 @@
       <div class="invitation__main--right">
         <div class="invitation__main--right__btn-one">
           <KIconButton
-            :tooltip="organizationStrings.accept$({ organization: invitation.organization_name })"
+            :tooltip="organizationsStrings.accept$({ organization: invitation.organization_name })"
             :primary="true"
             icon="check"
             :color="$themePalette.green.v_600"
@@ -20,7 +20,7 @@
         <div class="invitation__main--right__btn-two">
           <KIconButton
             :tooltip="
-              organizationStrings.declineTooltip$({ organization: invitation.organization_name })
+              organizationsStrings.declineTooltip$({ organization: invitation.organization_name })
             "
             :primary="true"
             icon="close"
@@ -36,15 +36,15 @@
     <KModal
       v-if="dialog"
       size="small"
-      :submitText="organizationStrings.decline$()"
-      :cancelText="organizationStrings.cancel$()"
-      :title="organizationStrings.decliningInvitation$()"
+      :submitText="organizationsStrings.declineAction$()"
+      :cancelText="cancelAction$()"
+      :title="organizationsStrings.decliningInvitation$()"
       data-testid="organization-invitation-modal"
       @submit="declineAndClose"
       @cancel="dialog = false"
     >
       <template>
-        {{ organizationStrings.decliningInvitationMessage$() }}
+        {{ organizationsStrings.decliningInvitationMessage$() }}
       </template>
     </KModal>
   </li>
@@ -55,10 +55,15 @@
 <script>
 
   import { InvitationShareModes } from '../../constants';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'OrganizationInvitation',
+    setup() {
+      const { cancelAction$ } = communityChannelsStrings;
+      return { cancelAction$, organizationsStrings };
+    },
     props: {
       invitation: {
         type: Object,
@@ -68,7 +73,6 @@
     data() {
       return {
         dialog: false,
-        organizationStrings,
       };
     },
     computed: {
@@ -78,11 +82,11 @@
           sender: this.invitation.sender_name,
         };
         if (this.invitation.share_mode === InvitationShareModes.ADMIN) {
-          return organizationStrings.ownText$(messageParams);
+          return organizationsStrings.ownText$(messageParams);
         } else if (this.invitation.share_mode === InvitationShareModes.EDIT) {
-          return organizationStrings.editText$(messageParams);
+          return organizationsStrings.editText$(messageParams);
         }
-        return organizationStrings.viewText$(messageParams);
+        return organizationsStrings.viewText$(messageParams);
       },
     },
     methods: {

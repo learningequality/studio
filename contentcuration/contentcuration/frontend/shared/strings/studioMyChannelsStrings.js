@@ -2,10 +2,6 @@ import { createTranslator } from 'shared/i18n';
 
 export const studioMyChannelsStrings = createTranslator('StudioMyChannels', {
   newChannel: { message: 'New channel', context: 'Button to create a channel' },
-  createOrganization: {
-    message: 'Create',
-    context: 'Button to create an organization beside the channel filter',
-  },
   title: { message: 'My channels', context: 'Heading for the editable channel list' },
   moreOptions: { message: 'More options', context: 'Accessible label for channel actions' },
   editChannel: { message: 'Edit channel details', context: 'Menu action to edit channel details' },
