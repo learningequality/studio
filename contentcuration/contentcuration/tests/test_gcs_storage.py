@@ -1,5 +1,6 @@
 from gzip import decompress
 from io import BytesIO
+from uuid import uuid4
 
 import mock
 import requests
@@ -303,6 +304,44 @@ class LazyCompositeGCSTestCase(SimpleTestCase):
         self.assertEqual(send.call_args.kwargs["timeout"], 5)
         self.assertEqual(
             send.call_args.args[1].path_url.partition("?")[0], "/storage/v1/b/content"
+        )
+
+    def test_emulator_creates_missing_bucket(self):
+        name = f"missing-{uuid4().hex}"
+        self.addCleanup(lambda: Client().bucket(name).delete())
+        with override_settings(GCS_BUCKET_NAME=name):
+            self.assertFalse(CompositeGCS().exists("first"))
+        self.assertIsNotNone(Client().lookup_bucket(name))
+
+    @override_settings(GCS_EMULATOR_HOST="http://emulator:4443")
+    @mock.patch.dict("os.environ", {"STORAGE_EMULATOR_HOST": "http://emulator:4443"})
+    @mock.patch("requests.adapters.HTTPAdapter.send", autospec=True)
+    def test_emulator_bucket_created_concurrently_is_used(self, send):
+        def response(status, content):
+            sent = requests.Response()
+            sent.status_code = status
+            sent._content = content
+            sent.request = requests.Request("GET", "http://emulator:4443/").prepare()
+            return sent
+
+        send.side_effect = [
+            response(404, b'{"error": {"code": 404}}'),
+            response(409, b'{"error": {"code": 409}}'),
+            response(200, b'{"name": "content"}'),
+            response(200, b'{"name": "first"}'),
+        ]
+        self.assertTrue(CompositeGCS().exists("first"))
+        self.assertEqual(
+            [
+                (call.args[1].method, call.args[1].path_url.partition("?")[0])
+                for call in send.call_args_list
+            ],
+            [
+                ("GET", "/storage/v1/b/content"),
+                ("POST", "/storage/v1/b"),
+                ("GET", "/storage/v1/b/content"),
+                ("GET", "/storage/v1/b/content/o/first"),
+            ],
         )
 
     @override_settings(GCS_EMULATOR_HOST="http://emulator:4443")

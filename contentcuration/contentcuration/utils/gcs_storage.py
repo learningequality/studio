@@ -1,6 +1,8 @@
 import logging
 import tempfile
+from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 from gzip import GzipFile
 from io import BytesIO
 
@@ -11,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files import File
 from django.core.files.storage import Storage
 from django.utils.functional import cached_property
+from google.cloud.exceptions import Conflict
 from google.cloud.exceptions import InternalServerError
 from google.cloud.exceptions import NotFound
 from google.cloud.storage import Client
@@ -256,14 +259,20 @@ class CompositeGCS(Storage):
     def backends(self):
         client = _create_default_client()
         if settings.GCS_EMULATOR_HOST:
+            retry_options = {"retry": None, "timeout": 5}
+            emulator_storage = partial(
+                GoogleCloudStorage,
+                client,
+                settings.GCS_BUCKET_NAME,
+                retry_options=retry_options,
+            )
             try:
-                return [
-                    GoogleCloudStorage(
-                        client,
-                        settings.GCS_BUCKET_NAME,
-                        retry_options={"retry": None, "timeout": 5},
-                    )
-                ]
+                try:
+                    return [emulator_storage()]
+                except NotFound:
+                    with suppress(Conflict):
+                        client.create_bucket(settings.GCS_BUCKET_NAME, **retry_options)
+                    return [emulator_storage()]
             except requests.exceptions.RequestException as e:
                 raise ImproperlyConfigured(
                     "No GCS emulator reachable at STORAGE_EMULATOR_HOST={}".format(

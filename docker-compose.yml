@@ -19,20 +19,7 @@ x-studio-environment:
     WEBPACK_DEV_PORT: ${WEBPACK_DEV_PORT:-4000}
     WEBPACK_DEV_PUBLIC_HOST: ${WEBPACK_DEV_PUBLIC_HOST:-localhost}
     WEBPACK_DEV_PUBLIC_PORT: ${WEBPACK_DEV_PUBLIC_PORT:-${WEBPACK_DEV_PORT:-4000}}
-
-x-studio-worker:
-  &studio-worker
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.dev
-    image: learningequality/studio-app-dev
-    depends_on:
-      - gcs
-      - postgres
-      - redis
-    volumes:
-      - .:/src
-    environment: *studio-environment
+    GCS_PUBLIC_PORT: ${GCS_PUBLIC_PORT:-4443}
 
 services:
   studio-nginx:
@@ -40,6 +27,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.nginx.prod
+    image: learningequality/studio-nginx-dev
     ports:
       - "8081:8080"
     depends_on:
@@ -47,25 +35,62 @@ services:
     environment: *studio-environment
 
   studio-app:
-    <<: *studio-worker
-    entrypoint: python docker/studio-dev/entrypoint.py
-    command: pnpm run devserver
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+    image: learningequality/studio-app-dev
+    working_dir: /src
+    command: pnpm run devserver:celery
+    depends_on:
+      gcs:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "8080:8080"
       - "${WEBPACK_DEV_PUBLIC_PORT:-${WEBPACK_DEV_PORT:-4000}}:${WEBPACK_DEV_PORT:-4000}"
-
-  celery-worker:
-    <<: *studio-worker
-    command: make prodceleryworkers
+    volumes:
+      - .:/src
+      - studio-node-modules:/src/node_modules
+    environment: *studio-environment
+    x-agent:
+      commands:
+        serve: rm -f contentcuration/build/webpack-stats.json && pnpm run devserver:celery
+        test: make test
+        test-jest: pnpm test
+        lint: prek run --all-files
+      hosts:
+        - pypi.org
+        - files.pythonhosted.org
+        - registry.npmjs.org
+        - github.com
+        - codeload.github.com
+        - objects.githubusercontent.com
+        - release-assets.githubusercontent.com
+      ports:
+        "8080": {env: STUDIO_PUBLIC_PORT}
+        "4000": {env: WEBPACK_DEV_PUBLIC_PORT}
+        "gcs:4443": {env: GCS_PUBLIC_PORT}
+      ready:
+        command: >-
+          grep -q '"status": "done"' contentcuration/build/webpack-stats.json
+          && curl -sf -o /dev/null localhost:8080/accounts/
+        timeout: 900
 
   gcs:
     image: fsouza/fake-gcs-server:1.55.1
-    entrypoint: ["sh", "-c", "mkdir -p /storage/content && exec /bin/fake-gcs-server \"$$@\"", "--"]
     command: -scheme http -public-host ${GCS_PUBLIC_HOST:-gcs:4443} -backend filesystem -filesystem-root /storage -cors-headers Content-MD5,X-CSRFToken
     ports:
-      - "4443:4443"
+      - "${GCS_PUBLIC_PORT:-4443}:4443"
     volumes:
       - gcs:/storage
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4443/_internal/healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   postgres:
     image: ghcr.io/learningequality/postgres
@@ -82,13 +107,26 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data/pgdata
       - .docker/postgres:/docker-entrypoint-initdb.d
+    # TCP, not the socket: while setting up a new database, Postgres runs a temporary server
+    # that only listens on the socket, so a socket check passes before studio-app can connect.
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=learningequality", "--dbname=kolibri-studio"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   redis:
     image: redis:6.0.9
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
 
 volumes:
   gcs:
   pgdata:
+  studio-node-modules:

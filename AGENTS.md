@@ -3,8 +3,26 @@
 # Kolibri Studio Development Guide for AI Coding Agents
 
 **Project:** Kolibri Studio — web app for authoring and publishing learning channels to Kolibri
-**Stack:** Python/Django backend, Vue.js 2.7 frontend, Kolibri Design System (KDS) + legacy Vuetify 1.5, Postgres/Redis/MinIO/Celery services, pytest/Jest testing
+**Stack:** Python/Django backend, Vue.js 2.7 frontend, Kolibri Design System (KDS) + legacy Vuetify 1.5, Postgres/Redis/GCS emulator/Celery services, pytest/Jest testing
 **Platform:** web (server-deployed, not packaged for clients)
+
+## Agents: run Studio through agent-containers
+
+A sandboxed agent can't start containers. Run every build, test, lint and serve command through [`agent-containers`](https://github.com/learningequality/agent-containers), which starts the `studio-app` service of `docker-compose.yml` with its postgres, redis and GCS emulator:
+
+```bash
+agent-containers run -- make test                  # Python tests
+agent-containers run -- pnpm test                  # Frontend tests
+agent-containers run -- prek run --all-files       # Lint
+agent-containers serve                             # Dev server + celery worker; prints the URLs to open
+agent-containers run -- sh -c 'uv pip sync requirements.txt requirements-dev.txt && pnpm install --frozen-lockfile'  # After a requirements or lockfile change mid-session
+```
+
+- `agent-containers install` must be run once outside the sandbox, with the checkout under one of its roots. If a command reports it isn't installed, stop and ask for that.
+- Run git on the host, not in the container.
+- To QA a running server, follow `integration_testing/QA.md`.
+
+Quick Start and Running Tests below are the engineer's host setup.
 
 ## Quick Start
 
@@ -12,7 +30,7 @@
 uv pip sync requirements.txt requirements-dev.txt  # Python deps
 pnpm install                                       # Node deps
 prek install                                       # Required — commits fail without this
-make dcservicesup                                  # Bring up postgres / redis / minio in docker
+make dcservicesup                                  # Bring up postgres / redis / GCS emulator in docker
 pnpm devsetup                                      # Migrate + load sample data + create admin
 pnpm devserver                                     # Django :8080 + Webpack watcher
 ```
