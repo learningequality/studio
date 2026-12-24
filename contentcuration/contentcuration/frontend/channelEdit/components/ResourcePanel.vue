@@ -488,6 +488,8 @@
 
 <script>
 
+  import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
+
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import orderBy from 'lodash/orderBy';
   import sortBy from 'lodash/sortBy';
@@ -546,7 +548,8 @@
     mixins: [constantsTranslationMixin, metadataTranslationMixin, fileSizeMixin, titleMixin],
     setup() {
       const { createSnackbar } = useKSnackbar();
-      return { createSnackbar };
+      const { sendPoliteMessage } = useKLiveRegion();
+      return { createSnackbar, sendPoliteMessage };
     },
     props: {
       nodeId: {
@@ -565,11 +568,15 @@
     data() {
       return {
         loading: false,
+        loadNodeRequest: null,
         showAnswers: false,
         currentTab: 'details',
       };
     },
     computed: {
+      loadingAnnouncement() {
+        return this.loading || !this.node ? this.$tr('loadingContent') : '';
+      },
       ...mapGetters('contentNode', [
         'getContentNode',
         'getImmediateNextStepsList',
@@ -747,6 +754,14 @@
       },
     },
     watch: {
+      loadingAnnouncement: {
+        immediate: true,
+        handler(message) {
+          if (message) {
+            this.sendPoliteMessage(message);
+          }
+        },
+      },
       // Listen to node id specifically to avoid recursive call to watcher,
       // but still get updated properly if need to wait for node to be loaded
       'node.id'() {
@@ -822,6 +837,9 @@
         }
       },
       loadNode() {
+        const request = {};
+        this.loadNodeRequest = request;
+        this.loading = false;
         // Load related models
         if (this.node) {
           const promises = [];
@@ -838,7 +856,9 @@
           if (promises.length) {
             this.loading = true;
             Promise.all(promises).then(() => {
-              this.loading = false;
+              if (this.loadNodeRequest === request) {
+                this.loading = false;
+              }
             });
           }
         }
@@ -863,6 +883,7 @@
       },
     },
     $trs: {
+      loadingContent: 'Loading content',
       questions: 'Questions',
       details: 'Details',
       showAnswers: 'Show answers',
