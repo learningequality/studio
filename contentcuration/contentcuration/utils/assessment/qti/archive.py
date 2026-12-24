@@ -14,8 +14,11 @@ from django.utils.functional import cached_property
 from le_utils.constants import exercises
 from le_utils.constants import format_presets
 from lxml import etree
+from pydantic import ValidationError
 
 from contentcuration.utils.assessment.base import ExerciseArchiveGenerator
+from contentcuration.utils.assessment.markdown import MathConversionError
+from contentcuration.utils.assessment.qti.base import UnregisteredTagError
 from contentcuration.utils.assessment.qti.constants import ResourceType
 from contentcuration.utils.assessment.qti.convert import (
     build_perseus_custom_interaction_item,
@@ -326,7 +329,20 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             title=self._next_item_title(),
             language=self._node_language(),
         )
-        result = convert_legacy_assessment_item_to_qti(legacy_item)
+        try:
+            result = convert_legacy_assessment_item_to_qti(legacy_item)
+        except (
+            MathConversionError,
+            UnregisteredTagError,
+            ValidationError,
+            etree.XMLSyntaxError,
+        ) as e:
+            self._log_exclusion(
+                assessment_item,
+                logging.ERROR,
+                f"could not be converted to QTI ({e})",
+            )
+            return None
 
         # Sized images come out of the conversion with a bare filename
         image_entries = processed_data.get("question_images", []) + [

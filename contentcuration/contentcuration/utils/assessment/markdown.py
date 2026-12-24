@@ -1,7 +1,12 @@
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections import UserDict
+from itertools import chain
+from itertools import pairwise
 
-from latex2mathml.converter import convert
+from latex2mathml.converter import Converter
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererProtocol
 from markdown_it.rules_block import StateBlock
@@ -10,6 +15,7 @@ from markdown_it.token import Token
 from markdown_it.utils import EnvType
 from markdown_it.utils import OptionsDict
 
+from contentcuration.utils.assessment.qti.base import ElementTreeBase
 from contentcuration.utils.assessment.qti.mathml.core import Annotation
 from contentcuration.utils.assessment.qti.mathml.core import Semantics
 
@@ -120,14 +126,179 @@ def math_block_func(
     return True
 
 
-def _convert(latex, inline=True):
+# MathML 3 named space widths (MathML 3 §2.1.5.2), which MathML Core does not define.
+NAMED_MATH_SPACES = {
+    "thinmathspace": "0.167em",
+    "thickmathspace": "0.278em",
+    "negativethinmathspace": "-0.167em",
+    "negativemediummathspace": "-0.222em",
+    "negativethickmathspace": "-0.278em",
+}
+
+SPACING_ATTRIBUTES = ("lspace", "rspace")
+
+TOKEN_ELEMENTS = {"mi", "mo"}
+
+MATHVARIANT_STYLES = {
+    "bold": "BOLD",
+    "italic": "ITALIC",
+    "bold-italic": "BOLD ITALIC",
+    "double-struck": "DOUBLE-STRUCK",
+    "script": "SCRIPT",
+    "fraktur": "FRAKTUR",
+    "sans-serif": "SANS-SERIF",
+    "sans-serif-italic": "SANS-SERIF ITALIC",
+    "monospace": "MONOSPACE",
+}
+
+STYLE_NAME = re.compile(
+    r"(?:MATHEMATICAL )?"
+    r"((?:(?:BOLD|ITALIC|DOUBLE-STRUCK|SCRIPT|FRAKTUR|BLACK-LETTER|SANS-SERIF|MONOSPACE) )+)"
+)
+
+
+def _index_styled_characters():
+    # Unicode names U+210E, the italic h, PLANCK CONSTANT.
+    styled = {("ITALIC", "h"): "\u210e"}
+    # Letterlike Symbols fill the holes in Mathematical Alphanumeric Symbols. A few, such
+    # as U+2113 SCRIPT SMALL L, have a counterpart there.
+    for codepoint in chain(range(0x2100, 0x2150), range(0x1D400, 0x1D800)):
+        char = chr(codepoint)
+        name = STYLE_NAME.match(unicodedata.name(char, ""))
+        kind, _, base = unicodedata.decomposition(char).partition(" ")
+        if name and kind == "<font>":
+            style = name[1].strip().replace("BLACK-LETTER", "FRAKTUR")
+            styled[style, chr(int(base, 16))] = char
+    return styled
+
+
+STYLED_CHARACTERS = _index_styled_characters()
+
+# latex2mathml sets \mathnormal upright, but TeX defines it as the default italic math font.
+MATHNORMAL = re.compile(r"(?<!\\)((?:\\\\)*)\\mathnormal(?![a-zA-Z])")
+# MathJax reads a digits-only \unicode argument as decimal; latex2mathml reads it as hex.
+DECIMAL_UNICODE = re.compile(r"\\unicode\s*\{\s*([0-9]+)\s*\}")
+# latex2mathml writes \unicode{0x221E} as "&#x0x221E;", which is not well-formed XML.
+PREFIXED_HEX_REFERENCE = re.compile(r"&#x0[xX]")
+
+
+def _decimal_unicode_to_hex(match):
+    return f"\\unicode{{x{int(match[1]):X}}}"
+
+
+def _apply_mathvariant(element):
+    style = MATHVARIANT_STYLES.get(element.get("mathvariant"))
+    if style and element.text and element.tag != "mtext":
+        element.text = "".join(
+            STYLED_CHARACTERS.get((style, char), char) for char in element.text
+        )
+
+
+def _operator_core(element):
+    while element.tag == "mrow" and len(element) == 1:
+        element = element[0]
+    return element if element.tag == "mo" else None
+
+
+def _token_to_mrow(element):
+    is_operator = element.tag == "mo"
+    if is_operator:
+        spacing = {
+            name: element.get(name)
+            for name in SPACING_ATTRIBUTES
+            if name in element.attrib
+        }
+    else:
+        spacing = {name: "0em" for name in SPACING_ATTRIBUTES}
+    element.tag = "mrow"
+    element.attrib.clear()
+    core = _operator_core(element)
+    if core is not None:
+        core.attrib.update(spacing)
+    elif is_operator:
+        if "lspace" in spacing:
+            element.insert(0, ET.Element("mspace", width=spacing["lspace"]))
+        if "rspace" in spacing:
+            element.append(ET.Element("mspace", width=spacing["rspace"]))
+
+
+def _conform_to_mathml_core(math_element):
+    for element in list(math_element.iter()):
+        if element.tag == "menclose":
+            notation = element.get("notation", "")
+            element.tag = "mrow"
+            element.attrib.clear()
+            if "strike" in notation:
+                element.set("style", f"text-decoration: {STRIKETHROUGH_DECORATION};")
+        elif element.tag in TOKEN_ELEMENTS and len(element):
+            _token_to_mrow(element)
+        _apply_mathvariant(element)
+        columnalign = element.attrib.pop("columnalign", None)
+        if columnalign:
+            element.set("style", f"text-align: {columnalign};")
+        for name, value in element.attrib.items():
+            element.set(name, NAMED_MATH_SPACES.get(value, value))
+        for name in ElementTreeBase.invalid_attributes(element):
+            del element.attrib[name]
+
+
+class MathConversionError(ValueError):
+    pass
+
+
+MAX_EXPANDED_LENGTH = 20_000
+
+
+# latex2mathml caps only the depth of macro expansion, and restarts it in each brace group.
+class _BoundedMacros(UserDict):
+    def __init__(self, latex):
+        super().__init__()
+        self._expanded_length = len(latex)
+
+    def __getitem__(self, name):
+        macro = super().__getitem__(name)
+        body, _ = macro
+        uses = Counter(
+            int(number)
+            for marker, number in pairwise(body)
+            if marker == "#" and number.isdecimal()
+        )
+        copies = max(uses.values(), default=0)
+        # latex2mathml substitutes an environment's arguments into both of its bodies.
+        if name.startswith(r"\end{"):
+            copies += 1
+        self._expanded_length *= max(copies, 1)
+        self._expanded_length += sum(map(len, body))
+        if self._expanded_length > MAX_EXPANDED_LENGTH:
+            raise ValueError("macros expand to too much LaTeX")
+        return macro
+
+
+def _latex_to_element(latex, inline):
+    latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
+    latex = MATHNORMAL.sub(r"\1\\mathit", latex)
+    converter = Converter(display="inline" if inline else "block")
+    converter.macros = _BoundedMacros(latex)
     # Remove the namespace declaration for cleaner output
-    markup = convert(latex, display="inline" if inline else "block").replace(
+    markup = converter.convert(latex).replace(
         ' xmlns="http://www.w3.org/1998/Math/MathML"', ""
     )
+    markup = PREFIXED_HEX_REFERENCE.sub("&#x", markup)
     # By default latex2mathml encodes operators that don't need to be encoded
-    # so we parse it with ElementTree and turn it back into a string here for consistency.
-    math_element = ET.fromstring(markup)
+    # so we parse it with ElementTree, which decodes them.
+    return ET.fromstring(markup)
+
+
+def _convert(latex, inline=True):
+    try:
+        math_element = _latex_to_element(latex, inline)
+    # latex2mathml's exceptions share no base class, and it also leaks StopIteration,
+    # ValueError and RecursionError on malformed input.
+    except Exception as e:
+        raise MathConversionError(
+            f"cannot convert LaTeX {latex} to MathML ({type(e).__name__}: {e})"
+        ) from e
+    _conform_to_mathml_core(math_element)
 
     # Create LaTeX annotation
     latex_annotation_element = Annotation(
