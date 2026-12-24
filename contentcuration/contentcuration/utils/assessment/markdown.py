@@ -113,7 +113,8 @@ def math_block_func(
     if not state.src.startswith("$$", begin):
         return False
 
-    match = BLOCK_PATTERN.match(state.src[begin:])
+    source = state.getLines(begLine, endLine, state.blkIndent, False)
+    match = BLOCK_PATTERN.match(source.lstrip())
     if not match:
         return False
 
@@ -124,13 +125,7 @@ def math_block_func(
         token.markup = "$$"
 
     # Advance to next line after the math block
-    endpos = begin + match.end() - 1
-    line = begLine
-    while line < endLine:
-        if endpos >= state.bMarks[line] and endpos <= state.eMarks[line]:
-            state.line = line + 1
-            break
-        line += 1
+    state.line = begLine + match[0].count("\n") + 1
 
     return True
 

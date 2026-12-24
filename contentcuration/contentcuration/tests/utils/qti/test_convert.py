@@ -578,7 +578,10 @@ class MarkdownContentConversionTests(unittest.TestCase):
         self.assertTrue(validate_qti_item(result.xml.encode("utf-8")).is_valid)
 
     def test_maths_in_a_blockquote(self):
-        for markdown in ("> $$x^2$$", "> Solve\n>\n> $$x^2$$\n>\n> now"):
+        for markdown in (
+            "> Solve\n>\n> $$x^2$$\n>\n> now",
+            "> $$\n> x^2\n> $$",
+        ):
             with self.subTest(markdown=markdown):
                 result = self._convert(markdown)
 
