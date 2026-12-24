@@ -26,6 +26,7 @@ from django.core.validators import MinValueValidator
 from django.db import connection
 from django.db import IntegrityError
 from django.db import models
+from django.db import transaction
 from django.db.models import Count
 from django.db.models import Exists
 from django.db.models import F
@@ -1362,9 +1363,25 @@ class Channel(models.Model):
                 channel=self, version=self.version
             )
 
+    def _kolibri_public_sync_needed(self):
+        changed = self._field_updates.changed()
+        return "public" in changed or ("deleted" in changed and self.public)
+
+    def _schedule_kolibri_public_sync(self):
+        from contentcuration.tasks import sync_channel_to_kolibri_public_task
+
+        channel_id = self.id
+
+        transaction.on_commit(
+            lambda: sync_channel_to_kolibri_public_task.apply_async(
+                kwargs={"channel_id": channel_id}
+            )
+        )
+
     def save(self, *args, **kwargs):
         self._actor_id = kwargs.pop("actor_id", None)
         creating = self._state.adding
+        sync_kolibri_public = not creating and self._kolibri_public_sync_needed()
         if creating:
             if self._actor_id is None:
                 raise ValueError("No actor_id passed to save method")
@@ -1373,6 +1390,9 @@ class Channel(models.Model):
             self.on_update()
 
         super(Channel, self).save(*args, **kwargs)
+
+        if sync_kolibri_public:
+            self._schedule_kolibri_public_sync()
 
         if creating:
             self.history.create(
@@ -1438,6 +1458,7 @@ class Channel(models.Model):
             Channel.objects.filter(id=self.id).update(public=True)
             # clear the channel cache
             delete_public_channel_cache_keys()
+            self._schedule_kolibri_public_sync()
         else:
             self.public = True
             self.save()
@@ -1521,6 +1542,12 @@ class Channel(models.Model):
             models.Index(fields=["name"], name=CHANNEL_NAME_INDEX_NAME),
         ]
         index_together = [["deleted", "public"]]
+
+
+@receiver(models.signals.post_delete, sender=Channel)
+def sync_kolibri_public_on_channel_delete(sender, instance, **kwargs):
+    if instance.public:
+        instance._schedule_kolibri_public_sync()
 
 
 KIND_COUNT_ITEM_SCHEMA = {
