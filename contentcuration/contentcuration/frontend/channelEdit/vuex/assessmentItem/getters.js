@@ -1,3 +1,4 @@
+import { sortAssessmentItems } from './order';
 import { ContentModalities } from 'shared/constants';
 import { getAssessmentItemErrors } from 'shared/utils/validation';
 /**
@@ -10,7 +11,7 @@ export function getAssessmentItems(state) {
     }
 
     const items = Object.values(state.assessmentItemsMap[contentNodeId]);
-    return items.sort((item1, item2) => (item1.order > item2.order ? 1 : -1));
+    return sortAssessmentItems(items);
   };
 }
 

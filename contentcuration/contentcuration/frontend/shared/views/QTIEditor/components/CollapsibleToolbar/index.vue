@@ -83,9 +83,11 @@
 
       /** Moves focus to an action's button, or to the options menu holding it if collapsed. */
       function focusAction(id) {
-        if (!props.actions.some(action => action.id === id)) return;
-        const button = actionButtons[id] ?? optionsButton.value;
+        const action = props.actions.find(action => action.id === id);
+        if (!action) return false;
+        const button = (!action.disabled && actionButtons[id]) || optionsButton.value;
         button?.$el.focus();
+        return document.activeElement === button?.$el;
       }
 
       return {

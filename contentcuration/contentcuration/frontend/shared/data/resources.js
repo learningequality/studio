@@ -2299,6 +2299,9 @@ export const AssessmentItem = new Resource({
   idField: '[contentnode+assessment_id]',
   indexFields: ['contentnode'],
   uuid: false,
+  getForContentNode(contentnode) {
+    return this.table.where('contentnode').equals(contentnode).toArray();
+  },
   /**
    * @param {Object} original
    * @return {Object}
@@ -2328,11 +2331,11 @@ export const AssessmentItem = new Resource({
   // Retain super's delete method
   _delete: Resource.prototype.delete,
   delete(id) {
-    const nodeId = id[0];
-    return this._delete(id).then(data => {
-      return this.modifyAssessmentItemCount(nodeId, -1).then(() => {
-        return data;
-      });
+    return this.transaction({ mode: 'rw' }, TABLE_NAMES.CONTENTNODE, CHANGES_TABLE, async () => {
+      if (!(await this.table.get(id))) return;
+      const data = await this._delete(id);
+      await this.modifyAssessmentItemCount(id[0], -1);
+      return data;
     });
   },
   // Retain super's add method

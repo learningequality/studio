@@ -586,6 +586,122 @@ describe('QTIItemEditor', () => {
         },
       });
 
+    const refreshedItem = {
+      ...defaultProps.item,
+      assessment_id: 'item-id',
+      raw_data: NUMERIC_ITEM_DOCUMENT,
+    };
+
+    it('reloads a changed prompt without reporting an edit', async () => {
+      const { emitted, updateProps } = renderWithContent('view');
+      await updateProps({
+        item: {
+          ...refreshedItem,
+          raw_data: VALID_CHOICE_ITEM_DOCUMENT.replace('Pick one.', 'Pick a letter.'),
+        },
+      });
+      expect(screen.getByText('Pick a letter.')).toBeInTheDocument();
+      expect(emitted()['update:rawData']).toBeUndefined();
+    });
+
+    it('keeps the rendered prompt mounted when only the item title changes', async () => {
+      const { updateProps } = renderWithContent('view');
+      const prompt = screen.getByText('Pick one.');
+      await updateProps({
+        item: {
+          ...refreshedItem,
+          raw_data: VALID_CHOICE_ITEM_DOCUMENT.replace(/ title="[^"]*"/, ' title="New title"'),
+        },
+      });
+      expect(screen.getByText('Pick one.')).toBe(prompt);
+    });
+
+    it('opens a converted legacy question with its prompt', async () => {
+      const { emitted, updateProps } = renderComponent({
+        item: { ...refreshedItem, type: 'single_selection', raw_data: '' },
+      });
+      await updateProps({ item: { ...refreshedItem, raw_data: VALID_CHOICE_ITEM_DOCUMENT } });
+      await fireEvent.click(screen.getByText('Pick one.'));
+      expect(emitted().open).toHaveLength(1);
+    });
+
+    it('clears an incomplete indicator when the replacement is valid', async () => {
+      const item = { ...refreshedItem, raw_data: CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER };
+      const { updateProps } = renderComponent({ item });
+      expect(await screen.findByTestId('incompleteIndicator')).toBeInTheDocument();
+      await updateProps({ item: { ...item, raw_data: VALID_CHOICE_ITEM_DOCUMENT } });
+      expect(screen.queryByTestId('incompleteIndicator')).not.toBeInTheDocument();
+    });
+
+    it('shows and hides hints as the stored item gains and loses them', async () => {
+      const item = { ...refreshedItem, raw_data: VALID_CHOICE_ITEM_DOCUMENT };
+      const { updateProps } = renderComponent({ item, showAnswers: true });
+      await updateProps({ item: { ...item, raw_data: CHOICE_ITEM_DOCUMENT_WITH_HINTS } });
+      const hintsButton = screen.getByRole('button', { name: hintsLabel$() });
+      hintsButton.focus();
+      await updateProps({ item });
+      expect(screen.getByRole('heading', { level: 3 }).closest('.question-card')).toHaveFocus();
+      expect(screen.queryByText(hintsLabel$())).not.toBeInTheDocument();
+    });
+
+    it('clears the question type when an adaptive item disables editing', async () => {
+      const { updateProps } = renderWithContent('view');
+      await updateProps({
+        item: {
+          ...refreshedItem,
+          raw_data: VALID_CHOICE_ITEM_DOCUMENT.replace('adaptive="false"', 'adaptive="true"'),
+        },
+      });
+      expect(screen.getByText(unsupportedItemMessage$())).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(unknownTypeLabel$());
+    });
+
+    it('clears the prompt and type when replacement XML is unreadable', async () => {
+      const { updateProps } = renderWithContent('view');
+      await updateProps({ item: { ...refreshedItem, raw_data: '<broken>' } });
+      expect(screen.queryByText('Pick one.')).not.toBeInTheDocument();
+      expect(screen.getByText(unsupportedItemMessage$())).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          questionNumberAndTypeLabel$({
+            number: 1,
+            total: 5,
+            type: unknownTypeLabel$(),
+          }),
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('shows an editable placeholder when stored XML is cleared', async () => {
+      const { emitted, updateProps } = renderWithContent('view');
+      await updateProps({ item: { ...refreshedItem, raw_data: '' } });
+      expect(screen.queryByText('Pick one.')).not.toBeInTheDocument();
+      await fireEvent.click(screen.getByText(questionContentPlaceholder$()));
+      expect(emitted().open).toHaveLength(1);
+      expect(emitted()['update:rawData']).toBeUndefined();
+    });
+
+    it.each(['view', 'edit'])('shows refreshed content when viewed from %s mode', async mode => {
+      const { emitted, updateProps } = renderWithContent(mode);
+      await updateProps({ item: refreshedItem });
+
+      if (mode === 'edit') {
+        expect(screen.getByRole('button', { name: /add choice/i })).toBeInTheDocument();
+        await updateProps({ mode: 'view' });
+      }
+
+      expect(
+        screen.getByText(
+          questionNumberAndTypeLabel$({
+            number: 1,
+            total: 5,
+            type: qtiEditorStrings.numericLabel$(),
+          }),
+        ),
+      ).toBeInTheDocument();
+      expect(emitted()['update:rawData']).toBeUndefined();
+    });
+
     it('a card that is only being viewed reports nothing', async () => {
       // A closed card re-assembles its XML too; reporting that would rewrite every
       // question in the list just for being on screen.
@@ -682,6 +798,57 @@ describe('QTIItemEditor', () => {
         showAnswers: true,
       });
       expect(screen.getByText(hintsLabel$())).toBeInTheDocument();
+    });
+
+    it('keeps mounted hints when only the item title changes', async () => {
+      const item = { ...defaultProps.item, raw_data: CHOICE_ITEM_DOCUMENT_WITH_HINTS };
+      const { updateProps } = renderComponent({ item, mode: 'view', showAnswers: true });
+      await fireEvent.click(screen.getByRole('button', { name: hintsLabel$() }));
+      const hint = screen.getByText('<p>test2 2</p>');
+      const raw_data = item.raw_data.replace(/ title="[^"]*"/, ' title="Updated"');
+      await updateProps({ item: { ...item, raw_data } });
+      expect(screen.getByText('<p>test2 2</p>')).toBe(hint);
+    });
+
+    it.each([false, true])(
+      'keeps hint editing after deletions with an intermediate echo of %s',
+      async intermediateEcho => {
+        const item = { ...defaultProps.item, raw_data: CHOICE_ITEM_DOCUMENT_WITH_HINTS };
+        const { emitted, updateProps } = renderComponent({ item, mode: 'edit', showAnswers: true });
+        await fireEvent.click(screen.getByRole('button', { name: hintsLabel$() }));
+        for (const button of screen.getAllByRole('button', { name: 'Delete hint' })) {
+          await fireEvent.click(button);
+        }
+        const [raw_data] = emitted()['update:rawData'].at(-1);
+        const [earlierXml] = emitted()['update:rawData'][0];
+        await updateProps({
+          item: { ...item, raw_data: intermediateEcho ? earlierXml : raw_data },
+        });
+        expect(screen.getByRole('button', { name: hintsLabel$() })).toBeInTheDocument();
+        await updateProps({ mode: 'view' });
+        await updateProps({ item: { ...item, raw_data } });
+        expect(screen.queryByRole('button', { name: hintsLabel$() })).not.toBeInTheDocument();
+
+        await updateProps({ mode: 'edit' });
+        await fireEvent.click(screen.getByRole('button', { name: hintsLabel$() }));
+        expect(screen.getByTestId('addHintBtn')).toBeInTheDocument();
+      },
+    );
+
+    it('shows only saved hints in view mode and keeps the empty draft on reopen', async () => {
+      const item = { ...defaultProps.item, raw_data: CHOICE_ITEM_DOCUMENT_WITH_HINTS };
+      const { emitted, updateProps } = renderComponent({ item, mode: 'edit', showAnswers: true });
+      await fireEvent.click(screen.getByRole('button', { name: hintsLabel$() }));
+      const savedCount = screen.getAllByTestId('hint').length;
+      await fireEvent.click(screen.getByTestId('addHintBtn'));
+      const [raw_data] = emitted()['update:rawData'].at(-1);
+      await updateProps({ item: { ...item, raw_data } });
+
+      await updateProps({ mode: 'view' });
+      expect(screen.getAllByTestId('hint')).toHaveLength(savedCount);
+
+      await updateProps({ mode: 'edit' });
+      expect(screen.getAllByTestId('hint')).toHaveLength(savedCount + 1);
     });
 
     it('reports the item XML when a hint changes', async () => {

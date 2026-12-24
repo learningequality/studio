@@ -5,7 +5,7 @@ import IndexedDBPlugin, {
   dispatchListener,
   Listener,
 } from 'shared/vuex/indexedDBPlugin/index';
-import { CHANGE_TYPES } from 'shared/data';
+import { CHANGE_TYPES, LAST_FETCHED } from 'shared/data/constants';
 
 describe('Listener', function () {
   let callback;
@@ -167,6 +167,34 @@ describe('IndexedDBPlugin', function () {
     expect(result).toBeInstanceOf(Function);
     result(store);
     expect(register).toHaveBeenCalledWith(expect.any(EventEmitter), store);
+  });
+
+  it('includes a filtered resulting row only for opted-in listeners', () => {
+    const table = 'questions';
+    db[table] = { schema: { primKey: { keyPath: 'id' } } };
+    const regular = jest.fn();
+    const withRow = jest.fn();
+    IndexedDBPlugin(db, [
+      new Listener(regular).bind(table, CHANGE_TYPES.UPDATED),
+      new Listener(withRow, { includeResultingRow: true }).bind(table, CHANGE_TYPES.UPDATED),
+    ])(store);
+
+    db.events.emit('changes', [
+      {
+        table,
+        type: CHANGE_TYPES.UPDATED,
+        key: 'a',
+        mods: { raw_data: 'new XML', [LAST_FETCHED]: 1 },
+        obj: { id: 'a', raw_data: 'new XML', [LAST_FETCHED]: 1 },
+      },
+    ]);
+
+    expect(regular).toHaveBeenCalledWith(store, { id: 'a', raw_data: 'new XML' });
+    expect(withRow).toHaveBeenCalledWith(store, {
+      id: 'a',
+      raw_data: 'new XML',
+      resultingRow: { id: 'a', raw_data: 'new XML' },
+    });
   });
 
   it('should handle change events and trigger listeners', () => {
