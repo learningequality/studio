@@ -700,6 +700,12 @@ class UnconvertibleMathTests(unittest.TestCase):
                     render_markdown(f"It is $${latex}$$ here."),
                 )
 
+    def test_math_opened_in_a_blockquote_and_closed_after_it_is_text(self):
+        self.assertEqual(
+            render_markdown("> $$5\n\nThe cost is 5$$"),
+            "<blockquote>\n<p>$$5</p>\n</blockquote>\n<p>The cost is 5$$</p>\n",
+        )
+
     def test_editor_color_name_in_text_is_kept(self):
         self.assertIn(
             "<mtext>dark-grey</mtext>",
