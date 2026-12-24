@@ -5,7 +5,15 @@
 
 import { HINT_CATALOG_ID, HINT_SUPPORT, hintHasContent } from './hints';
 import { QTIDeclaration } from './qti/QTIDeclaration';
-import { QTI_SCHEMA_LOCATION, XSI_NS, buildFloatNode, buildXmlNode, parseXML } from './xml';
+import {
+  QTI_NS,
+  QTI_SCHEMA_LOCATION,
+  XSI_NS,
+  buildFloatNode,
+  buildXmlNode,
+  inNamespace,
+  parseXML,
+} from './xml';
 
 const serializer = new XMLSerializer();
 
@@ -194,10 +202,9 @@ export function assembleItemXml({
   const catalogInfoNode = buildHintCatalogNode(hints);
   const { outcomeDeclarations, responseProcessing } = buildScoringNodes(declNodes);
 
-  const assessmentItemNode = buildXmlNode({
+  const itemNode = buildXmlNode({
     tag: 'qti-assessment-item',
     attrs: {
-      xmlns: 'http://www.imsglobal.org/xsd/imsqtiasi_v3p0',
       // New items get their identifier and title from createBlankItem.js; these fallbacks
       // only cover items assembled from XML that never carried them.
       identifier: identifier || 'item',
@@ -221,6 +228,8 @@ export function assembleItemXml({
       ...(responseProcessing ? [responseProcessing] : []),
     ],
   });
+  // Not an `xmlns` attribute: see inNamespace.
+  const assessmentItemNode = inNamespace(itemNode, QTI_NS);
   // As the converter writes it; setAttribute would leave it outside the xsi namespace.
   assessmentItemNode.setAttributeNS(XSI_NS, 'xsi:schemaLocation', QTI_SCHEMA_LOCATION);
 
