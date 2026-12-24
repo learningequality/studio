@@ -17,8 +17,13 @@ const {
   deleteDistractorBtn$,
   saveChipBtn$,
 } = qtiEditorStrings;
-const { TipTapEditorLabel$, insertImage$, closeModal$, textFormatOptions$ } =
-  getTipTapEditorStrings();
+const {
+  TipTapEditorLabel$,
+  insertImage$,
+  closeModal$,
+  textFormatOptionsWithCurrent$,
+  formatNormal$,
+} = getTipTapEditorStrings();
 
 const CHIPS = [
   { id: 'choice_a', content: '<p>Antonio</p>' },
@@ -170,7 +175,7 @@ describe('EditableChipList with the real TipTapEditor', () => {
         const user = renderHost(addMode);
         await writeIn(user, editButton(2));
         const formatButton = within(openEditor()).getByRole('button', {
-          name: textFormatOptions$(),
+          name: textFormatOptionsWithCurrent$({ format: formatNormal$() }),
         });
         await user.click(formatButton);
         await waitFor(() => expect(formatButton).toHaveAttribute('aria-expanded', 'true'));
