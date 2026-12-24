@@ -112,6 +112,20 @@ READABLE_PERSEUS_INPUT_ANSWERS = [
     ([ZERO_SIZE_IMAGE, "4"], [4]),
 ]
 
+QTI_EXTRA_FIELDS = {
+    "options": {
+        "completion_criteria": {
+            "model": "mastery",
+            "threshold": {"m": 1, "n": 2, "mastery_model": exercises.M_OF_N},
+        }
+    }
+}
+
+NATIVE_LEAD = (exercises.QTI, VALID_CHOICE_ITEM)
+READABLE_INPUTS = [
+    (exercises.INPUT_QUESTION, answers) for answers, _ in READABLE_PERSEUS_INPUT_ANSWERS
+]
+
 
 # Larger than the signed 32-bit maximum (2_147_483_647); ~3 GB.
 LARGE_FILE_SIZE = 3 * 1024 ** 3
@@ -145,18 +159,119 @@ def _read_perseus_archive(node):
         return item_stems, json.loads(archive.read("exercise.json"))
 
 
-class ExportChannelTestCase(StudioTestCase):
+class ExportChannelTestBase(StudioTestCase):
     @classmethod
     def setUpClass(cls):
-        super(ExportChannelTestCase, cls).setUpClass()
+        super().setUpClass()
         cls.patch_copy_db = patch("contentcuration.utils.publish.save_export_database")
         cls.patch_copy_db.start()
 
     @classmethod
     def tearDownClass(cls):
-        super(ExportChannelTestCase, cls).tearDownClass()
+        super().tearDownClass()
         cls.patch_copy_db.stop()
 
+    def _create_assessment_item(
+        self,
+        node,
+        item_type,
+        raw_data,
+        order,
+        question="What is 2+2?",
+        answers=("4",),
+    ):
+        return cc.AssessmentItem.objects.create(
+            contentnode=node,
+            assessment_id=uuid.uuid4().hex,
+            type=item_type,
+            question=question,
+            answers=json.dumps(
+                [
+                    {"answer": answer, "correct": True, "order": answer_order}
+                    for answer_order, answer in enumerate(answers, start=1)
+                ]
+            ),
+            hints="[]",
+            raw_data=raw_data,
+            order=order,
+            randomize=False,
+        ).assessment_id
+
+    def _create_native_qti_exercise(self, title, raw_items, parent):
+        exercise = create_node(
+            {"kind_id": "exercise", "title": title, "extra_fields": QTI_EXTRA_FIELDS},
+            parent=parent,
+        )
+        for item_order, raw_data in enumerate(raw_items, start=1):
+            self._create_assessment_item(
+                exercise, exercises.QTI, raw_data, item_order, question="", answers=()
+            )
+
+    def _create_mixed_exercise(self, title, lead, items, parent):
+        lead_type, lead_raw_data = lead
+        mixed_exercise = create_node(
+            {"kind_id": "exercise", "title": title, "extra_fields": QTI_EXTRA_FIELDS},
+            parent=parent,
+        )
+        self._create_assessment_item(
+            mixed_exercise, lead_type, lead_raw_data, 1, question="", answers=()
+        )
+        for item_order, (item_type, answers) in enumerate(items, start=2):
+            self._create_assessment_item(
+                mixed_exercise,
+                item_type,
+                "{}",
+                item_order,
+                question="What is the answer?",
+                answers=answers,
+            )
+        return mixed_exercise
+
+    def tearDown(self):
+        # Clean up datbase connection after the test
+        cleanup_content_database_connection(self.tempdb)
+        super().tearDown()
+        set_active_content_database(None)
+        if os.path.exists(self.tempdb):
+            os.remove(self.tempdb)
+
+    def _read_qti_manifest_ids(self, node):
+        qti_file = node.files.get(preset_id=format_presets.QTI_ZIP)
+        with qti_file.file_on_disk.open("rb") as file_handle:
+            return get_assessment_ids_from_manifest(file_handle)
+
+    def _published_item_ids(self, title):
+        return (
+            kolibri_models.ContentNode.objects.get(title=title)
+            .assessmentmetadata.get()
+            .assessment_item_ids
+        )
+
+    def _assert_archive_ids_match_assessment_metadata(self, title, item_count):
+        node = cc.ContentNode.objects.get(title=title)
+        manifest_ids = self._read_qti_manifest_ids(node)
+        item_stems, exercise_data = _read_perseus_archive(node)
+
+        assessment_item_ids = self._published_item_ids(title)
+
+        self.assertEqual(len(assessment_item_ids), item_count)
+        self.assertEqual(manifest_ids, assessment_item_ids)
+        self.assertEqual(item_stems, set(assessment_item_ids))
+        self.assertEqual(exercise_data["all_assessment_items"], assessment_item_ids)
+        self.assertEqual(
+            set(exercise_data["assessment_mapping"]), set(assessment_item_ids)
+        )
+
+    def _republish(self, force_exercises):
+        cleanup_content_database_connection(self.tempdb)
+        os.remove(self.tempdb)
+        self.tempdb = create_content_database(
+            self.content_channel, True, self.admin_user.id, force_exercises
+        )
+        set_active_content_database(self.tempdb)
+
+
+class ExportChannelTestCase(ExportChannelTestBase):
     def setUp(self):
         super(ExportChannelTestCase, self).setUp()
         self.content_channel = channel()
@@ -302,23 +417,11 @@ class ExportChannelTestCase(StudioTestCase):
             ai.save()
 
         # Add an exercise with free response question to test QTI generation
-        qti_extra_fields = {
-            "options": {
-                "completion_criteria": {
-                    "model": "mastery",
-                    "threshold": {
-                        "m": 1,
-                        "n": 2,
-                        "mastery_model": exercises.M_OF_N,
-                    },
-                }
-            }
-        }
         qti_exercise = create_node(
             {
                 "kind_id": "exercise",
                 "title": "QTI Free Response Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         qti_exercise.complete = True
@@ -348,7 +451,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Native QTI Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         native_qti_exercise.complete = True
@@ -370,7 +473,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Native QTI Commented Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         native_qti_commented_exercise.complete = True
@@ -393,7 +496,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Native QTI Unsupported Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         native_qti_unsupported_exercise.complete = True
@@ -411,33 +514,17 @@ class ExportChannelTestCase(StudioTestCase):
             randomize=False,
         )
 
-        native_qti_entity_exercise = create_node(
-            {
-                "kind_id": "exercise",
-                "title": "Native QTI Entity Exercise",
-                "extra_fields": qti_extra_fields,
-            }
-        )
-        native_qti_entity_exercise.complete = True
-        native_qti_entity_exercise.parent = current_exercise.parent
-        native_qti_entity_exercise.save()
-        cc.AssessmentItem.objects.create(
-            contentnode=native_qti_entity_exercise,
-            assessment_id=uuid.uuid4().hex,
-            type=exercises.QTI,
-            question="",
-            answers="[]",
-            hints="[]",
-            raw_data=ENTITY_CHOICE_ITEM,
-            order=1,
-            randomize=False,
+        self._create_native_qti_exercise(
+            "Native QTI Entity Exercise",
+            [ENTITY_CHOICE_ITEM],
+            current_exercise.parent,
         )
 
         native_qti_string_entry_exercise = create_node(
             {
                 "kind_id": "exercise",
                 "title": "Native QTI String Entry Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         native_qti_string_entry_exercise.complete = True
@@ -460,7 +547,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Legacy No Perseus Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         legacy_no_perseus_exercise.complete = True
@@ -483,7 +570,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Perseus Only Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         perseus_only_exercise.complete = True
@@ -506,7 +593,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Perseus Answerless Input Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         perseus_answerless_input_exercise.complete = True
@@ -540,7 +627,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Native QTI Answerless Input Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         native_qti_answerless_input_exercise.complete = True
@@ -600,7 +687,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Perseus + Native QTI Mixed Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         mixed_perseus_qti_exercise.complete = True
@@ -634,7 +721,7 @@ class ExportChannelTestCase(StudioTestCase):
             {
                 "kind_id": "exercise",
                 "title": "Native QTI + Legacy Mixed Exercise",
-                "extra_fields": qti_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         native_qti_legacy_mixed_exercise.complete = True
@@ -665,52 +752,19 @@ class ExportChannelTestCase(StudioTestCase):
 
         # Mixed nodes with legacy input questions -> QTI only if Perseus can't
         # read an answer, so each unreadable answer needs a node of its own
-        mixed_input_answers = {
-            f"Native QTI + Input {answer!r} Mixed Exercise": [[answer]]
-            for answer in UNREADABLE_PERSEUS_INPUT_ANSWERS
-        }
-        mixed_input_answers["Native QTI + Readable Inputs Mixed Exercise"] = [
-            answers for answers, _ in READABLE_PERSEUS_INPUT_ANSWERS
-        ]
-        for title, input_answers in mixed_input_answers.items():
-            mixed_exercise = create_node(
-                {
-                    "kind_id": "exercise",
-                    "title": title,
-                    "extra_fields": qti_extra_fields,
-                }
+        for answer in UNREADABLE_PERSEUS_INPUT_ANSWERS:
+            self._create_mixed_exercise(
+                f"Native QTI + Input {answer!r} Mixed Exercise",
+                NATIVE_LEAD,
+                [(exercises.INPUT_QUESTION, [answer])],
+                current_exercise.parent,
             )
-            mixed_exercise.complete = True
-            mixed_exercise.parent = current_exercise.parent
-            mixed_exercise.save()
-            cc.AssessmentItem.objects.create(
-                contentnode=mixed_exercise,
-                assessment_id=uuid.uuid4().hex,
-                type=exercises.QTI,
-                question="",
-                answers="[]",
-                hints="[]",
-                raw_data=VALID_CHOICE_ITEM,
-                order=1,
-                randomize=False,
-            )
-            for item_order, answers in enumerate(input_answers, start=2):
-                cc.AssessmentItem.objects.create(
-                    contentnode=mixed_exercise,
-                    assessment_id=uuid.uuid4().hex,
-                    type=exercises.INPUT_QUESTION,
-                    question="What is the answer?",
-                    answers=json.dumps(
-                        [
-                            {"answer": answer, "correct": True, "order": order}
-                            for order, answer in enumerate(answers, start=1)
-                        ]
-                    ),
-                    hints="[]",
-                    raw_data="{}",
-                    order=item_order,
-                    randomize=False,
-                )
+        self._create_mixed_exercise(
+            "Native QTI + Readable Inputs Mixed Exercise",
+            NATIVE_LEAD,
+            READABLE_INPUTS,
+            current_exercise.parent,
+        )
 
         first_topic = self.content_channel.main_tree.get_descendants().first()
 
@@ -868,14 +922,6 @@ class ExportChannelTestCase(StudioTestCase):
         )
 
         set_active_content_database(self.tempdb)
-
-    def tearDown(self):
-        # Clean up datbase connection after the test
-        cleanup_content_database_connection(self.tempdb)
-        super(ExportChannelTestCase, self).tearDown()
-        set_active_content_database(None)
-        if os.path.exists(self.tempdb):
-            os.remove(self.tempdb)
 
     def test_channel_rootnode_data(self):
         channel = kolibri_models.ChannelMetadata.objects.first()
@@ -1302,21 +1348,8 @@ class ExportChannelTestCase(StudioTestCase):
 
     def test_mixed_native_legacy_perseus_ids_match_assessment_metadata(self):
         """Older Kolibri looks up legacy items by the QTI manifest id too."""
-        title = "Native QTI + Legacy Mixed Exercise"
-        node = cc.ContentNode.objects.get(title=title)
-        item_stems, exercise_data = _read_perseus_archive(node)
-
-        assessment_item_ids = (
-            kolibri_models.ContentNode.objects.get(title=title)
-            .assessmentmetadata.first()
-            .assessment_item_ids
-        )
-
-        self.assertEqual(len(assessment_item_ids), 2)
-        self.assertEqual(item_stems, set(assessment_item_ids))
-        self.assertEqual(exercise_data["all_assessment_items"], assessment_item_ids)
-        self.assertEqual(
-            set(exercise_data["assessment_mapping"]), set(assessment_item_ids)
+        self._assert_archive_ids_match_assessment_metadata(
+            "Native QTI + Legacy Mixed Exercise", 2
         )
 
     def test_dual_published_numeric_inputs_have_answers(self):
@@ -1539,18 +1572,7 @@ class ExportChannelTestCase(StudioTestCase):
         )
 
 
-class IdentifierClashPublishTestCase(StudioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        super(IdentifierClashPublishTestCase, cls).setUpClass()
-        cls.patch_copy_db = patch("contentcuration.utils.publish.save_export_database")
-        cls.patch_copy_db.start()
-
-    @classmethod
-    def tearDownClass(cls):
-        super(IdentifierClashPublishTestCase, cls).tearDownClass()
-        cls.patch_copy_db.stop()
-
+class IdentifierClashPublishTestCase(ExportChannelTestBase):
     def setUp(self):
         super(IdentifierClashPublishTestCase, self).setUp()
         self.content_channel = channel()
@@ -1600,26 +1622,6 @@ class IdentifierClashPublishTestCase(StudioTestCase):
             )
         self.publish_log = "\n".join(logs.output)
         set_active_content_database(self.tempdb)
-
-    def tearDown(self):
-        cleanup_content_database_connection(self.tempdb)
-        super(IdentifierClashPublishTestCase, self).tearDown()
-        set_active_content_database(None)
-        if os.path.exists(self.tempdb):
-            os.remove(self.tempdb)
-
-    def _create_assessment_item(self, node, item_type, raw_data, order):
-        return cc.AssessmentItem.objects.create(
-            contentnode=node,
-            assessment_id=uuid.uuid4().hex,
-            type=item_type,
-            question="What is 2+2?",
-            answers=json.dumps([{"answer": "4", "correct": True, "order": 1}]),
-            hints="[]",
-            raw_data=raw_data,
-            order=order,
-            randomize=False,
-        ).assessment_id
 
     def _create_identifier_clash_nodes(self, exercise_extra_fields, exercise_parent):
         exercise = create_node(
@@ -1727,15 +1729,10 @@ class IdentifierClashPublishTestCase(StudioTestCase):
         unit.complete = True
         unit.save()
 
-    def _qti_manifest_ids(self, node):
-        qti_file = node.files.get(preset_id=format_presets.QTI_ZIP)
-        with qti_file.file_on_disk.open("rb") as file_handle:
-            return get_assessment_ids_from_manifest(file_handle)
-
     def test_items_with_clashing_or_missing_identifiers_are_left_out(self):
         title = "Native QTI Identifier Clash Exercise"
         node = cc.ContentNode.objects.get(title=title)
-        self.assertEqual(self._qti_manifest_ids(node), ["item_2"])
+        self.assertEqual(self._read_qti_manifest_ids(node), ["item_2"])
         item_stems, exercise_data = _read_perseus_archive(node)
         self.assertEqual(item_stems, {"item_2"})
         self.assertEqual(exercise_data["all_assessment_items"], ["item_2"])
@@ -1818,13 +1815,8 @@ class IdentifierClashPublishTestCase(StudioTestCase):
         qti_file_pk = unit.files.get(preset_id=format_presets.QTI_ZIP).pk
         unit.changed = False
         unit.save()
-        cleanup_content_database_connection(self.tempdb)
-        os.remove(self.tempdb)
 
-        self.tempdb = create_content_database(
-            self.content_channel, True, self.admin_user.id, False
-        )
-        set_active_content_database(self.tempdb)
+        self._republish(force_exercises=False)
 
         self.assertEqual(
             unit.files.get(preset_id=format_presets.QTI_ZIP).pk, qti_file_pk
