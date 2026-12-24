@@ -29,7 +29,6 @@ function generateFileData({
   file_on_disk = NOVALUE,
   contentnode = NOVALUE,
   assessment_item = NOVALUE,
-  slideshow_slide = NOVALUE,
   file_format = NOVALUE,
   preset = NOVALUE,
   language = NOVALUE,
@@ -53,9 +52,6 @@ function generateFileData({
   }
   if (assessment_item !== NOVALUE) {
     fileData.assessment_item = assessment_item;
-  }
-  if (slideshow_slide !== NOVALUE) {
-    fileData.slideshow_slide = slideshow_slide;
   }
   if (file_format !== NOVALUE) {
     fileData.file_format = file_format;

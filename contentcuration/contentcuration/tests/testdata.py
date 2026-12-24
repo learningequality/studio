@@ -56,13 +56,6 @@ def exercise():
     return mixer.blend(cc.ContentKind, kind="exercise")
 
 
-def slideshow():
-    """
-    Returns a slideshow content kind object.
-    """
-    return mixer.blend(cc.ContentKind, kind="slideshow")
-
-
 def fileformat_perseus():
     """
     Create a perseus FileFormat entry.
