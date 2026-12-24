@@ -51,8 +51,8 @@ importers:
         specifier: ^8.18.0
         version: 8.18.0
       axios:
-        specifier: ^1.21.0
-        version: 1.21.0
+        specifier: ^1.22.0
+        version: 1.22.0
       broadcast-channel:
         specifier: ^7.1.0
         version: 7.1.0
@@ -2925,8 +2925,8 @@ packages:
   aws4@1.13.2:
     resolution: {integrity: sha512-lHe62zvbTB5eEABUVi/AwVh0ZKY9rMMDhmm+eeyuuUQbQ3+J+fONVQOZyj+DdrvD4BY33uYniyRJ4UJIaSKAfw==}
 
-  axios@1.21.0:
-    resolution: {integrity: sha512-YCzXMB53Q9PZBsh7yN7wtapit4WepwcHS2fP8QhGsBxSz5YtgYobV7GGlWlAJi+RxfU77GQTQi2DSLUma42EYA==}
+  axios@1.22.0:
+    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
 
   babel-code-frame@6.26.0:
     resolution: {integrity: sha512-XqYMR2dfdGMW+hd0IUZ2PwK+fGeFkOxZJ0wY+JaQAHzt1Zx8LcvpiZD2NiGkEG8qx0CfkAOr5xt76d1e8vG90g==}
@@ -7001,10 +7001,6 @@ packages:
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
-
-  proxy-from-env@2.1.0:
-    resolution: {integrity: sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==}
-    engines: {node: '>=10'}
 
   pseudomap@1.0.2:
     resolution: {integrity: sha512-b/YwNhb8lk1Zz2+bXXpS/LK9OisiZZ1SNsSLxN1x2OXVEhW2Ckr/7mWE5vrC1ZTiJlD9g19jWszTmJsB+oEpFQ==}
@@ -11861,12 +11857,11 @@ snapshots:
 
   aws4@1.13.2: {}
 
-  axios@1.21.0:
+  axios@1.22.0:
     dependencies:
       follow-redirects: 1.16.3
       form-data: 4.0.7
       https-proxy-agent: 5.0.1
-      proxy-from-env: 2.1.0
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -15616,7 +15611,7 @@ snapshots:
   kolibri@0.18.0:
     dependencies:
       '@vueuse/core': 11.3.0(vue@2.7.16)
-      axios: 1.21.0
+      axios: 1.22.0
       fontfaceobserver: 2.3.0
       frame-throttle: 3.0.0
       intl: 1.2.5
@@ -16860,8 +16855,6 @@ snapshots:
     dependencies:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
-
-  proxy-from-env@2.1.0: {}
 
   pseudomap@1.0.2: {}
 
