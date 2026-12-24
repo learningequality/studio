@@ -88,6 +88,27 @@ describe('OrganizationUsersTable', () => {
     expect(props.resendInvitation).toHaveBeenCalledWith('invite-1');
   });
 
+  it.each([
+    ['viewer', ['editor', 'admin']],
+    ['editor', ['viewer', 'admin']],
+    ['admin', ['viewer', 'editor']],
+  ])('offers a member whose role is %s only the roles %j', async (role, otherRoles) => {
+    const props = baseProps();
+    props.members[1].role = role;
+    render(OrganizationUsersTable, {
+      localVue,
+      router,
+      store: createStore({ isAdmin: true }),
+      props,
+    });
+
+    await openMenuFor(userEvent.setup(), 'bob@example.com');
+    // KDS gives menu options the non-ARIA role `menu-item`.
+    screen.getAllByRole('menu-item').forEach(option => option.click());
+
+    expect(props.changeRole.mock.calls).toEqual(otherRoles.map(other => ['role-2', other]));
+  });
+
   it('closes a member role after confirming the modal', async () => {
     const props = baseProps();
     render(OrganizationUsersTable, { localVue, router, store: createStore(), props });

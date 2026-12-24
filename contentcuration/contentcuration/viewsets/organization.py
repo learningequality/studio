@@ -99,6 +99,10 @@ class OrganizationMemberSerializer(BulkModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("organization", None)
         validated_data.pop("user", None)
+        if all(
+            getattr(instance, attr) == value for attr, value in validated_data.items()
+        ):
+            return instance
         return super(OrganizationMemberSerializer, self).update(
             instance, validated_data
         )
