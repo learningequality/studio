@@ -34,6 +34,7 @@
             class="editor"
             @update="setPrompt"
             @minimize="closeOpenTarget"
+            @blur="touch('prompt')"
           />
         </div>
       </ClickableRegion>
@@ -153,6 +154,7 @@
                   class="editor"
                   @update="html => setRowContent(index, html)"
                   @minimize="closeOpenTarget"
+                  @blur="touch('answers', row.id, 'prompt')"
                 />
               </div>
             </ClickableRegion>
@@ -301,7 +303,7 @@
         :errorMessages="distractorErrorMessages"
         @open="onListOpen(OpenTarget.DISTRACTORS)"
         @close="onListClose(OpenTarget.DISTRACTORS)"
-        @add-chip="addDistractor"
+        @add-chip="onAddDistractor"
         @update-chip="setDistractorContent"
         @remove-chip="onRemoveDistractor"
       />
@@ -313,7 +315,7 @@
 
 <script>
 
-  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, nextTick, ref, watch } from 'vue';
   import groupBy from 'lodash/groupBy';
   import useKResponsiveWindow from 'kolibri-design-system/lib/composables/useKResponsiveWindow';
   import { themeTokens } from 'kolibri-design-system/lib/styles/theme';
@@ -321,6 +323,8 @@
   import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { useMatchInteraction } from '../../composables/useMatchInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
+  import { listErrorSubject } from '../../utils/errorSubject';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -465,8 +469,13 @@
         if (!isOpenInRow(kind, rowIndex)) setOpenTarget(kind, rowIndex);
       }
 
+      // A list names no chip as it closes, and ids may repeat: closing a row's answers leaves
+      // all of them, and closing the distractors leaves them all.
       function onListClose(kind, rowIndex = null) {
         if (isOpenInRow(kind, rowIndex)) openTarget.value = null;
+        const row = kind === OpenTarget.ANSWERS && state.value.rows[rowIndex];
+        if (row) touch('answers', row.id, 'answers');
+        if (kind === OpenTarget.DISTRACTORS) touch('distractors');
       }
 
       function openPrompt() {
@@ -479,6 +488,7 @@
 
       function onAddRow() {
         addRow();
+        markAdded('answers', state.value.rows.at(-1).id);
         openRow(state.value.rows.length - 1);
       }
 
@@ -511,59 +521,16 @@
         responseDeclarations: responseDeclarations.value,
       }));
 
-      // An open editor writes on the blur at mousedown, and a message that write
-      // raises moves the click target before mouseup. So the shown errors wait
-      // for the pointer to come up, or for a context menu, which no pointerup follows.
-      // A touch fires its mousedown after pointerup, so a tap holds until its click.
-      // The hold is a plain flag, so a click that changes no errors re-renders nothing.
-      const shownErrors = ref(errors.value);
-      let holding = false;
-
-      watch(
-        errors,
-        newVal => {
-          if (!holding) shownErrors.value = newVal;
-        },
-        { flush: 'sync' },
-      );
-
-      function holdErrors() {
-        holding = Boolean(openTarget.value);
-      }
-
-      function releaseErrors() {
-        holding = false;
-        shownErrors.value = errors.value;
-      }
-
-      function onPointerUp(event) {
-        if (event.pointerType !== 'touch') releaseErrors();
-      }
-
-      function listenForPointer(listen) {
-        const method = listen ? 'addEventListener' : 'removeEventListener';
-        window[method]('pointerdown', holdErrors, true);
-        window[method]('pointerup', onPointerUp, true);
-        window[method]('click', releaseErrors, true);
-        window[method]('pointercancel', releaseErrors, true);
-        window[method]('contextmenu', releaseErrors, true);
-      }
-
-      onBeforeUnmount(() => listenForPointer(false));
-
       watch(
         () => props.mode,
         newMode => {
-          listenForPointer(newMode === 'edit');
           // Leaving edit mode unmounts the chip lists, throwing a draft away
           // rather than committing it: the parent stops listening for updates,
           // so a commit would go unreported.
           if (newMode !== 'edit') {
             openTarget.value = null;
-            releaseErrors();
           }
         },
-        { immediate: true },
       );
 
       useInteractionUpdates(
@@ -574,6 +541,25 @@
 
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
+
+      // A row's prompt and its answers are left apart: a fault of either waits for that part.
+      const rowSubject = listErrorSubject({
+        rowKey: index => state.value.rows[index].id,
+        distractors: () => state.value.distractors,
+      });
+      const rowPartOf = {
+        [ValidationError.EMPTY_ROW_CONTENT]: 'prompt',
+        [ValidationError.DUPLICATE_ROW_CONTENT]: 'prompt',
+        [ValidationError.ROW_WITHOUT_MATCH]: 'answers',
+        [ValidationError.DUPLICATE_MATCH_CONTENT]: 'answers',
+      };
+      const { shownErrors, isRevealed, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: error => {
+          const path = rowSubject(error);
+          const part = rowPartOf[error.code];
+          return part ? [...path, part] : path;
+        },
+      });
 
       const errorsByCode = computed(() => groupBy(shownErrors.value, 'code'));
       const getErrorsWith = code => errorsByCode.value[code] || [];
@@ -661,12 +647,18 @@
 
       const matchErrorMessages = computed(() =>
         state.value.rows.map((row, index) =>
-          row.matches.map(choice => choiceErrorMessage(choice, repeats.value.matches[index])),
+          row.matches.map(choice =>
+            isRevealed('answers', row.id, 'answers')
+              ? choiceErrorMessage(choice, repeats.value.matches[index])
+              : null,
+          ),
         ),
       );
 
       const distractorErrorMessages = computed(() =>
-        state.value.distractors.map(choice => choiceErrorMessage(choice)),
+        state.value.distractors.map(choice =>
+          isRevealed('distractors') ? choiceErrorMessage(choice) : null,
+        ),
       );
 
       function getBorderStyle(hasError) {
@@ -702,6 +694,11 @@
         ...state.value.distractors.map(({ content }) => ({ content, isCorrect: false })),
       ]);
 
+      function onAddDistractor(content) {
+        addDistractor(content);
+        touch('distractors');
+      }
+
       return {
         // Public: opens the question for editing, which focuses it.
         // eslint-disable-next-line vue/no-unused-properties
@@ -725,11 +722,12 @@
         openRow,
         onListOpen,
         onListClose,
+        touch,
         setRowContent,
         addMatch,
         onRemoveMatch,
         setMatchContent,
-        addDistractor,
+        onAddDistractor,
         onRemoveDistractor,
         setDistractorContent,
         setPrompt,

@@ -13,6 +13,8 @@ Changing a question's type goes through `conversion/`: the old descriptor export
 
 `validateItem.js` `validateQtiItem` runs the same parse and validation headless, without the Vue editors.
 
+Which of those errors a question shows is decided by `composables/useErrorReveal.js`, which `QTIItemEditor` provides: an error about a part the author added, or about any part of a question created in this session, waits until the author leaves that part. The rest show at once, and closing the card, or a type change that leaves the question with content, shows them all. The header's incomplete indicator counts every error.
+
 > [!IMPORTANT]
 > The editor is meant to be extractable, like `TipTapEditor`. Don't import Studio code from outside `QTIEditor/` and `TipTapEditor/` unless strictly necessary; take what it needs, such as the exercise language, as a prop.
 
@@ -32,6 +34,7 @@ Changing a question's type goes through `conversion/`: the old descriptor export
 2. Register the descriptor in `interactions/descriptors.js` and the editor in `interactions/index.js`.
 3. Add its question types to `constants.js` and strings to `qtiEditorStrings.js`.
 4. Override `getConversionFormat`, `exportContent` and `importContent` with `convert.js`, so its answers carry over when an author changes the question's type, and add a filled question of each type to `conversion/__tests__/questions.js`. Until it does, a type change from it keeps only the question without telling the author, which is why the conversion tests fail without it.
+5. In `Editor.vue`, call `useErrorReveal`: render messages and error styles from `shownErrors` (or `isRevealed`, for faults worked out from the state), `touch` each field as the author leaves it (`@blur`, or `@close` on an `EditableChipList`), and `markAdded` each part the author adds. `subjectOf` returns a path such as `['answers', id]`, which `touch('answers', id)` and `markAdded('answers', id)` name part by part. Leaving a path also leaves each shorter one it starts with: leaving `['answers', id]` leaves `['answers']`, where an error about the whole list belongs. `utils/errorSubject.js` maps errors to paths for a prompt above answers, or above rows and distractors; other layouts map their own. `interactions/__tests__/editors.spec.js` fails until the messages go through the reveal; test leaving and adding parts in the editor's own spec, with `renderNewQuestion` and `renderExistingQuestion` from `interactions/__tests__/renderInCard.js`.
 
 ### Rich text fields
 Prompts, choices, items and hints are edited in `TipTapEditor` with `format="html"`.

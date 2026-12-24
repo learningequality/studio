@@ -9,6 +9,7 @@ import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
 import { updates } from '../../../utils/testingFixtures';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 import { CHIP, chip } from './renderPassage';
 import { dragSortStrings as dragTr } from 'shared/views/dragSort/dragSortStrings';
 import { getTipTapEditorStrings } from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditorStrings';
@@ -1099,6 +1100,170 @@ describe('InlineChoiceEditor', () => {
       expect(incomplete).toHaveTextContent(new RegExp(`^${tr.chooseAnswer$()}$`));
       expect(incomplete.querySelector('svg')).toBeInTheDocument();
       expect(complete.querySelector('svg')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on a new question', () => {
+    async function renderNew(passage) {
+      const user = userEvent.setup();
+      renderNewQuestion(InlineChoiceEditor, {
+        props: {
+          interaction: interactionOf({ passage }),
+          questionType: QuestionType.INLINE_CHOICE,
+          mode: 'edit',
+          teleportTargetId: 'settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      return user;
+    }
+
+    it('keeps the passage messages back while the author is still in the passage', async () => {
+      const user = await renderNew('<p>The sky is blue</p>');
+      await user.click(screen.getByRole('button', { name: tr.insertInlineChoice$(), exact: true }));
+      await screen.findByRole('dialog');
+
+      // Undoing the insert from its panel removes the dropdown and closes the panel.
+      await user.keyboard('{Control>}z{/Control}');
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.queryAllByRole('button', CHIP)).toHaveLength(0);
+      expect(screen.queryByText(tr.errorNoInlineChoice$())).not.toBeInTheDocument();
+    });
+
+    it('announces the passage messages once the author leaves the passage', async () => {
+      await renderNew('');
+      const passage = await waitFor(() => {
+        const editor = section(tr.passageEditorLabel$()).querySelector('.ProseMirror');
+        expect(editor).toHaveFocus();
+        return editor;
+      });
+      expect(screen.queryByText(tr.errorNoInlineChoice$())).not.toBeInTheDocument();
+
+      // Focus leaves the passage, which stays open.
+      passage.blur();
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(tr.errorNoInlineChoice$());
+    });
+
+    it("shows a dropdown's problems in its panel once the author has left the panel", async () => {
+      const user = await renderNew(`<p>The ${chip('r1', [['sun', '']])}</p>`);
+      await waitFor(() => expect(chips()).not.toHaveLength(0));
+      await openChip(user, 0);
+      expect(dialog()).not.toHaveAccessibleDescription();
+      expect(within(dialog()).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: tr.closeInlineChoiceOptions$() }));
+      await openChip(user, 0);
+
+      expect(dialog()).toHaveAccessibleDescription(
+        `${tr.errorNoCorrectAnswer$()} ${tr.errorTooFewInlineChoiceOptions$({ count: 2 })}`,
+      );
+      expect(within(dialog()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+    });
+  });
+
+  describe('on a question that is not new', () => {
+    it("shows a dropdown's problems once the author has left the dropdown they inserted", async () => {
+      const user = userEvent.setup();
+      const valid = chip(
+        'r1',
+        [
+          ['sun', 'Sun'],
+          ['moon', 'Moon'],
+        ],
+        'sun',
+      );
+      renderExistingQuestion(InlineChoiceEditor, {
+        props: {
+          interaction: interactionOf({ passage: `<p>The ${valid} rises</p>` }),
+          questionType: QuestionType.INLINE_CHOICE,
+          mode: 'edit',
+          teleportTargetId: 'settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      await waitFor(() => expect(chips()).toHaveLength(1));
+      const passage = within(section(tr.passageEditorLabel$()));
+
+      await user.click(screen.getByRole('button', { name: tr.insertInlineChoice$(), exact: true }));
+      await screen.findByRole('dialog');
+      expect(passage.queryByText(tr.errorInlineChoiceOptionProblems$())).not.toBeInTheDocument();
+      expect(dialog()).not.toHaveAccessibleDescription();
+
+      await user.click(screen.getByRole('button', { name: tr.closeInlineChoiceOptions$() }));
+
+      expect(passage.getByText(tr.errorInlineChoiceOptionProblems$())).toBeInTheDocument();
+    });
+
+    it("shows an inserted dropdown's option message once the author leaves the option", async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(InlineChoiceEditor, {
+        props: {
+          interaction: interactionOf({ passage: '<p>The sun rises</p>' }),
+          questionType: QuestionType.INLINE_CHOICE,
+          mode: 'edit',
+          teleportTargetId: 'settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      await user.click(screen.getByRole('button', { name: tr.insertInlineChoice$(), exact: true }));
+      await screen.findByRole('dialog');
+      await user.click(optionInputs()[0]);
+      expect(within(dialog()).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+
+      await user.tab();
+
+      expect(within(dialog()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+      // The dropdown's own problems wait for its panel to close.
+      expect(dialog()).not.toHaveAccessibleDescription();
+    });
+
+    it('shows the message of an option the author adds once they leave it', async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(InlineChoiceEditor, {
+        props: {
+          interaction: interactionOf(),
+          questionType: QuestionType.INLINE_CHOICE,
+          mode: 'edit',
+          teleportTargetId: 'settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      await waitFor(() => expect(chips()).not.toHaveLength(0));
+      await openChip(user, 1);
+
+      await user.click(screen.getByRole('button', { name: tr.addInlineChoiceOptionBtn$() }));
+      expect(within(dialog()).queryByText(tr.errorEmptyChoiceContent$())).not.toBeInTheDocument();
+
+      await user.tab();
+      expect(within(dialog()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
+    });
+
+    it('shows the message of an option the author adds once its panel closes', async () => {
+      const user = userEvent.setup();
+      renderExistingQuestion(InlineChoiceEditor, {
+        props: {
+          interaction: interactionOf(),
+          questionType: QuestionType.INLINE_CHOICE,
+          mode: 'edit',
+          teleportTargetId: 'settings-target',
+        },
+        routes: new VueRouter(),
+      });
+      await user.click(await screen.findByRole('button', { name: tr.editPassageLabel$() }));
+      await waitFor(() => expect(chips()).not.toHaveLength(0));
+      await openChip(user, 1);
+      await user.click(screen.getByRole('button', { name: tr.addInlineChoiceOptionBtn$() }));
+      expect(chips()[1]).not.toHaveAccessibleName(/needs attention/);
+
+      await user.keyboard('{Escape}');
+
+      expect(chips()[1]).toHaveAccessibleName(/needs attention/);
     });
   });
 });

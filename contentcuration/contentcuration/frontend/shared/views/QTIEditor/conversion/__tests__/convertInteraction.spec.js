@@ -200,6 +200,62 @@ describe('convertInteraction', () => {
     it('loses nothing from a question nobody has filled in', () => {
       expect(convert(blankInteraction(fromType), fromType, toType).losses).toEqual([]);
     });
+
+    it('says it carried content from a filled question', () => {
+      expect(convert(filledInteraction(fromType), fromType, toType).carriesContent).toBe(true);
+    });
+
+    it('says it carried nothing from a question nobody has filled in', () => {
+      expect(convert(blankInteraction(fromType), fromType, toType).carriesContent).toBe(false);
+    });
+  });
+
+  describe('says it carried content from a question whose only content is', () => {
+    const blankWith = (questionType, change) => {
+      const descriptor = descriptorFor(questionType);
+      return descriptor.buildXML(change(descriptor.parse('', [])), questionType);
+    };
+
+    it('the question', () => {
+      const interaction = blankWith(QuestionType.SINGLE_SELECT, state => ({
+        ...state,
+        prompt: '<p>Pick one</p>',
+      }));
+      const result = convert(interaction, QuestionType.SINGLE_SELECT, QuestionType.ORDERING);
+      expect(result.carriesContent).toBe(true);
+    });
+
+    it('a typed answer', () => {
+      const interaction = blankWith(QuestionType.TEXT_ENTRY, state => ({
+        ...state,
+        answers: [{ ...state.answers[0], value: 'cat' }],
+      }));
+      const result = convert(interaction, QuestionType.TEXT_ENTRY, QuestionType.NUMERIC);
+      expect(result.carriesContent).toBe(true);
+    });
+
+    it('a pair', () => {
+      const interaction = blankWith(QuestionType.ASSOCIATE, state => ({
+        ...state,
+        pairs: [
+          [
+            { id: 'choice_a', content: '<p>Antonio</p>' },
+            { id: 'choice_b', content: '' },
+          ],
+        ],
+      }));
+      const result = convert(interaction, QuestionType.ASSOCIATE, QuestionType.MATCH);
+      expect(result.carriesContent).toBe(true);
+    });
+
+    it('a passage', () => {
+      const interaction = blankWith(QuestionType.GAP_MATCH, state => ({
+        ...state,
+        passage: '<p>Now is the winter of our discontent.</p>',
+      }));
+      const result = convert(interaction, QuestionType.GAP_MATCH, QuestionType.INLINE_CHOICE);
+      expect(result.carriesContent).toBe(true);
+    });
   });
 
   const answersOf = (interaction, toType) => {
