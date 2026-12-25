@@ -366,13 +366,13 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             os.path.basename(image["name"]): image["name"] for image in image_entries
         }
         try:
-            item_xml = rewrite_qti_media_paths(result.xml, path_by_filename)
-        except etree.XMLSyntaxError as e:
-            logging.error(
-                f"QTI item {assessment_item.assessment_id} on node {self.ccnode.pk} "
-                f"is not well-formed XML and will be excluded from the package: {e}"
+            parse_qti_xml(result.xml)
+        except (etree.XMLSyntaxError, UnicodeEncodeError) as e:
+            self._log_exclusion(
+                assessment_item, logging.ERROR, f"is not well-formed XML ({e})"
             )
             return None
+        item_xml = rewrite_qti_media_paths(result.xml, path_by_filename)
         file_dependencies = list(
             dict.fromkeys(path_by_filename.get(d, d) for d in result.file_dependencies)
         )
