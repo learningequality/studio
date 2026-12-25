@@ -7,7 +7,6 @@ from dataclasses import replace
 
 from django.template.loader import render_to_string
 from django.utils.functional import cached_property
-from le_utils.constants import content_kinds
 from le_utils.constants import exercises
 from le_utils.constants import file_formats
 from le_utils.constants import format_presets
@@ -43,13 +42,14 @@ def is_perseus_readable_input_item(assessment_item):
     )
 
 
-def answerless_input_ids(ccnode):
-    """Input questions an exercise's Perseus archive leaves out, judged from
+def answerless_input_ids(assessment_items):
+    """Input questions a Perseus archive leaves out, judged from
     stored answers, as exercise.json is written before any item is processed."""
     return {
         item.assessment_id
-        for item in ccnode.assessment_items.filter(type=exercises.INPUT_QUESTION)
-        if is_answerless_input(item.type, packageable_answers(item))
+        for item in assessment_items
+        if item.type == exercises.INPUT_QUESTION
+        and is_answerless_input(item.type, packageable_answers(item))
     }
 
 
@@ -83,8 +83,9 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
         "true_false": "perseus/multiple_selection.json",
     }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, qti_item_ids=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.qti_item_ids = qti_item_ids
         # Derived proxies for native QTI items, keyed by source assessment_id.
         # Computed once and reused by both exercise.json and item processing.
         self._derived_cache = None
@@ -104,9 +105,7 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
 
     @cached_property
     def _answerless_input_ids(self):
-        if self.ccnode.kind_id != content_kinds.EXERCISE:
-            return set()
-        answerless_ids = answerless_input_ids(self.ccnode)
+        answerless_ids = answerless_input_ids(self.ccnode.assessment_items.all())
         for item in self.ccnode.assessment_items.filter(
             assessment_id__in=answerless_ids
         ):
@@ -122,6 +121,22 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
         return answerless_ids
 
     @cached_property
+    def _unpackageable_ids(self):
+        if not self.qti_item_ids:
+            return set()
+        unpackageable_ids = {
+            item.assessment_id
+            for item in self.ccnode.assessment_items.exclude(type=exercises.QTI)
+            if qti_package_identifier(item) is None
+        }
+        for assessment_id in unpackageable_ids:
+            logger.error(
+                f"Item {assessment_id} on node {self.ccnode.pk} has an id that is "
+                f"not 32 hex digits and will be excluded from the Perseus archive"
+            )
+        return unpackageable_ids
+
+    @cached_property
     def _excluded_ids(self):
         clashes = identifier_clashes(self.ccnode.assessment_items.all())
         for assessment_id, identifier in clashes.items():
@@ -130,7 +145,7 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
                 f"'{identifier}' with another item and will be excluded from the "
                 f"Perseus archive"
             )
-        return self._answerless_input_ids | clashes.keys()
+        return self._answerless_input_ids | self._unpackageable_ids | clashes.keys()
 
     def _process_formulas(self, content):
         return _DOUBLE_DOLLAR_RE.sub(r"$\1$", content)
@@ -149,7 +164,7 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
             return super().process_assessment_item(derived)
         if assessment_item.type == exercises.PERSEUS_QUESTION:
             self._write_raw_perseus_assets(assessment_item, self.get_image_file_path())
-        if self._derived_items():
+        if self.qti_item_ids:
             # Dual-published: AssessmentMetaData records the QTI manifest id.
             assessment_item = copy.copy(assessment_item)
             assessment_item.assessment_id = hex_to_qti_id(assessment_item.assessment_id)
@@ -182,9 +197,9 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
 
     def _exercise_data_for_archive(self):
         """``exercise.json`` must list the same item ids and types as the item
-        JSON files written into this archive. When the node has native QTI
-        items, every item is written by its QTI manifest id, and native items
-        carry their derived proxy's legacy Perseus ``type``. On a mismatch,
+        JSON files written into this archive. With ``qti_item_ids``, every item
+        is written by its QTI manifest id, and native items carry their derived
+        proxy's legacy Perseus ``type``. On a mismatch,
         ``restore_channel``'s ``extract_assessment_items`` opens ``{hex}.json``
         and raises ``FileNotFoundError``, and ``generate_assessment_item``
         receives a ``qti`` type it cannot map.
@@ -208,7 +223,9 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
                 new_ids.append(proxy.assessment_id)
                 new_mapping[proxy.assessment_id] = proxy.type
             else:
-                item_id = hex_to_qti_id(assessment_id) if derived else assessment_id
+                item_id = (
+                    hex_to_qti_id(assessment_id) if self.qti_item_ids else assessment_id
+                )
                 new_ids.append(item_id)
                 if assessment_id in original_mapping:
                     new_mapping[item_id] = original_mapping[assessment_id]

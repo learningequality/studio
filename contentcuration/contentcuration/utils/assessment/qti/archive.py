@@ -4,6 +4,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 from typing import Dict
 from typing import List
@@ -66,10 +67,12 @@ class QTIResource:
     file_dependencies: List[str]
 
 
+@lru_cache(maxsize=256)
 def _native_qti_item_identifier(raw_data):
     return parse_qti_xml(raw_data).getroot().get("identifier").strip()
 
 
+@lru_cache(maxsize=256)
 def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
     """
     :returns: the log level and reason a native QTI item is left out of the
@@ -183,6 +186,17 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         )
         return True
 
+    def _skip_unpackageable_id(self, assessment_item) -> bool:
+        if (
+            assessment_item.type == exercises.QTI
+            or qti_package_identifier(assessment_item) is not None
+        ):
+            return False
+        self._log_exclusion(
+            assessment_item, logging.ERROR, "has an id that is not 32 hex digits"
+        )
+        return True
+
     def _skip_answerless_input(self, assessment_item, answers) -> bool:
         # Conversion makes an input question with no accepted answer an
         # answerless float entry.
@@ -276,14 +290,19 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
     def process_assessment_item(self, assessment_item):
         if self._skip_identifier_clash(assessment_item):
             return None
-        if assessment_item.type == exercises.PERSEUS_QUESTION:
-            return self._create_perseus_custom_interaction(assessment_item)
         # Checked before processing, which writes the item's images to the
         # package, and again after, which can blank an image-only answer.
-        if self._skip_answerless_input(
-            assessment_item, json.loads(assessment_item.answers)
+        if (
+            assessment_item.type != exercises.PERSEUS_QUESTION
+            and self._skip_answerless_input(
+                assessment_item, json.loads(assessment_item.answers)
+            )
         ):
             return None
+        if self._skip_unpackageable_id(assessment_item):
+            return None
+        if assessment_item.type == exercises.PERSEUS_QUESTION:
+            return self._create_perseus_custom_interaction(assessment_item)
         return super().process_assessment_item(assessment_item)
 
     def _create_perseus_custom_interaction(self, assessment_item) -> None:

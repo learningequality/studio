@@ -50,9 +50,13 @@ from .utils.restricted_filesystemstorage import RestrictedFileSystemStorage
 from contentcuration import models as cc
 from contentcuration.models import CustomTaskMetadata
 from contentcuration.utils.assessment.qti.archive import hex_to_qti_id
+from contentcuration.utils.assessment.qti.constants import ResourceType
 from contentcuration.utils.assessment.qti.imsmanifest import (
     get_assessment_ids_from_manifest,
 )
+from contentcuration.utils.assessment.qti.imsmanifest import Manifest
+from contentcuration.utils.assessment.qti.imsmanifest import Resource
+from contentcuration.utils.assessment.qti.imsmanifest import Resources
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
 from contentcuration.utils.assessment.qti.validation import validate_qti_item
 from contentcuration.utils.celery.tasks import generate_task_signature
@@ -60,13 +64,11 @@ from contentcuration.utils.publish import ChannelIncompleteError
 from contentcuration.utils.publish import convert_channel_thumbnail
 from contentcuration.utils.publish import create_content_database
 from contentcuration.utils.publish import create_draft_channel_version
-from contentcuration.utils.publish import create_kolibri_assessment_metadata
 from contentcuration.utils.publish import create_slideshow_manifest
 from contentcuration.utils.publish import fill_published_fields
 from contentcuration.utils.publish import map_prerequisites
 from contentcuration.utils.publish import MIN_SCHEMA_VERSION
 from contentcuration.utils.publish import NoneContentNodeTreeError
-from contentcuration.utils.publish import prune_unit_pre_post_test_ids
 from contentcuration.utils.publish import publish_channel
 from contentcuration.utils.publish import set_channel_icon_encoding
 from contentcuration.viewsets.base import create_change_tracker
@@ -120,6 +122,7 @@ CONTROL_CHARACTER_TITLE = "Control\x0b Character"
 # Native float answers Kolibri's Number() does not read.
 UNREADABLE_NATIVE_FLOAT_ANSWERS = ["1_000", "1_0E3", "٥", "５", "1/2", "1,000", "50%"]
 
+
 QTI_EXTRA_FIELDS = {
     "options": {
         "completion_criteria": {
@@ -130,6 +133,7 @@ QTI_EXTRA_FIELDS = {
 }
 
 NATIVE_LEAD = (exercises.QTI, VALID_CHOICE_ITEM)
+PERSEUS_LEAD = (exercises.PERSEUS_QUESTION, "{}")
 READABLE_INPUTS = [
     (exercises.INPUT_QUESTION, answers) for answers, _ in READABLE_PERSEUS_INPUT_ANSWERS
 ]
@@ -258,6 +262,31 @@ class ExportChannelTestBase(StudioTestCase):
         with _open_archive(node, format_presets.QTI_ZIP) as archive:
             return parse_qti_xml(archive.read(f"items/{item_id}.xml")).getroot()
 
+    def _assessment_ids(self, node):
+        return list(
+            node.assessment_items.order_by("order").values_list(
+                "assessment_id", flat=True
+            )
+        )
+
+    def _legacy_qti_ids(self, node):
+        return [
+            hex_to_qti_id(assessment_id) for assessment_id in self._assessment_ids(node)
+        ]
+
+    def _numeric_input_answers(self, node):
+        with _open_archive(node, format_presets.EXERCISE) as archive:
+            for name in archive.namelist():
+                if not name.endswith(".json") or name == "exercise.json":
+                    continue
+                item = json.loads(archive.read(name))
+                widgets = item.get("question", {}).get("widgets", {})
+                for widget in widgets.values():
+                    if widget["type"] == "numeric-input":
+                        yield name, [
+                            answer["value"] for answer in widget["options"]["answers"]
+                        ]
+
     def _published_item_ids(self, title):
         return (
             kolibri_models.ContentNode.objects.get(title=title)
@@ -279,6 +308,42 @@ class ExportChannelTestBase(StudioTestCase):
         self.assertEqual(
             set(exercise_data["assessment_mapping"]), set(assessment_item_ids)
         )
+
+    def _store_archive(self, node, preset, item_ids, item_json="{}"):
+        archive_bytes = io.BytesIO()
+        with zipfile.ZipFile(archive_bytes, "w") as archive:
+            if preset == format_presets.QTI_ZIP:
+                manifest = Manifest(
+                    identifier="pkg",
+                    resources=Resources(
+                        resources=[
+                            Resource(
+                                identifier=item_id,
+                                type_=ResourceType.ASSESSMENT_ITEM.value,
+                            )
+                            for item_id in item_ids
+                        ]
+                    ),
+                )
+                archive.writestr("imsmanifest.xml", manifest.to_xml_string())
+            else:
+                archive.writestr(
+                    "exercise.json", json.dumps({"all_assessment_items": item_ids})
+                )
+                for item_id in item_ids:
+                    archive.writestr(f"{item_id}.json", item_json)
+        node.files.filter(preset_id=preset).delete()
+        db_file = create_studio_file(
+            archive_bytes.getvalue(),
+            preset=preset,
+            ext="zip" if preset == format_presets.QTI_ZIP else "perseus",
+        )["db_file"]
+        db_file.contentnode = node
+        db_file.save()
+
+    def _republish_unchanged(self, node):
+        cc.ContentNode.objects.filter(pk=node.pk).update(changed=False)
+        self._republish(force_exercises=False)
 
     def _republish(self, force_exercises):
         cleanup_content_database_connection(self.tempdb)
@@ -534,7 +599,7 @@ class ExportChannelTestCase(ExportChannelTestBase):
 
         self._create_native_qti_exercise(
             "Native QTI Entity Exercise",
-            [ENTITY_CHOICE_ITEM],
+            [VALID_CHOICE_ITEM, ENTITY_CHOICE_ITEM],
             current_exercise.parent,
         )
 
@@ -560,7 +625,6 @@ class ExportChannelTestCase(ExportChannelTestBase):
             randomize=False,
         )
 
-        # Only legacy structured-field items, no perseus_question -> must now route to QTI (was Perseus)
         legacy_no_perseus_exercise = create_node(
             {
                 "kind_id": "exercise",
@@ -571,19 +635,37 @@ class ExportChannelTestCase(ExportChannelTestBase):
         legacy_no_perseus_exercise.complete = True
         legacy_no_perseus_exercise.parent = current_exercise.parent
         legacy_no_perseus_exercise.save()
-        cc.AssessmentItem.objects.create(
-            contentnode=legacy_no_perseus_exercise,
-            assessment_id=uuid.uuid4().hex,
-            type=exercises.SINGLE_SELECTION,
-            question="What is 2+2?",
-            answers=json.dumps([{"answer": "4", "correct": True, "order": 1}]),
-            hints=json.dumps([]),
-            raw_data="{}",
-            order=1,
-            randomize=False,
-        )
+        legacy_items = [
+            (exercises.SINGLE_SELECTION, [{"answer": "4", "correct": True}]),
+            (
+                exercises.MULTIPLE_SELECTION,
+                [{"answer": "4", "correct": True}, {"answer": "2*2", "correct": True}],
+            ),
+            (
+                "true_false",
+                [{"answer": "True", "correct": True}, {"answer": "False"}],
+            ),
+            (exercises.INPUT_QUESTION, [{"answer": "4", "correct": True}]),
+        ]
+        for item_order, (item_type, answers) in enumerate(legacy_items, start=1):
+            cc.AssessmentItem.objects.create(
+                contentnode=legacy_no_perseus_exercise,
+                assessment_id=uuid.uuid4().hex,
+                type=item_type,
+                question="What is 2+2?",
+                answers=json.dumps(
+                    [
+                        {"correct": False, **answer, "order": order}
+                        for order, answer in enumerate(answers, start=1)
+                    ]
+                ),
+                hints=json.dumps([]),
+                raw_data="{}",
+                order=item_order,
+                randomize=False,
+            )
 
-        # A perseus_question item present -> must still route to Perseus packaging
+        # Only perseus_question items -> Perseus packaging only
         perseus_only_exercise = create_node(
             {
                 "kind_id": "exercise",
@@ -698,9 +780,6 @@ class ExportChannelTestCase(ExportChannelTestBase):
             randomize=False,
         )
 
-        # A node mixing a native QTI item with a raw perseus_question item ->
-        # must route to a single QTI package (Perseus embedded as custom
-        # interactions), not a separate Perseus archive.
         mixed_perseus_qti_exercise = create_node(
             {
                 "kind_id": "exercise",
@@ -838,6 +917,9 @@ class ExportChannelTestCase(ExportChannelTestBase):
         # Add a UNIT topic with directly attached assessment items
         unit_assessment_id_1 = uuid.uuid4().hex
         unit_assessment_id_2 = uuid.uuid4().hex
+        unit_native_id = uuid.uuid4().hex
+        unit_answerless_id = uuid.uuid4().hex
+        unit_lo_id = uuid.uuid4().hex
 
         unit_topic = create_node(
             {"kind_id": "topic", "title": "Test Unit Topic", "children": []},
@@ -854,11 +936,26 @@ class ExportChannelTestCase(ExportChannelTestBase):
                             "assessment_item_ids": [
                                 unit_assessment_id_1,
                                 unit_assessment_id_2,
+                                unit_native_id,
+                                unit_answerless_id,
                             ],
-                            "version_a_item_ids": [unit_assessment_id_1],
-                            "version_b_item_ids": [unit_assessment_id_2],
+                            "version_a_item_ids": [
+                                unit_assessment_id_1,
+                                unit_native_id,
+                            ],
+                            "version_b_item_ids": [
+                                unit_assessment_id_2,
+                                unit_answerless_id,
+                            ],
                         },
                     },
+                },
+                "learning_objectives": [{"id": unit_lo_id, "text": "Add"}],
+                "assessment_objectives": {
+                    unit_assessment_id_1: [unit_lo_id],
+                    unit_assessment_id_2: [unit_lo_id],
+                    unit_native_id: [unit_lo_id],
+                    unit_answerless_id: [unit_lo_id],
                 },
             }
         }
@@ -895,6 +992,30 @@ class ExportChannelTestCase(ExportChannelTestBase):
             hints=json.dumps([]),
             raw_data="{}",
             order=2,
+            randomize=False,
+        )
+
+        cc.AssessmentItem.objects.create(
+            contentnode=unit_topic,
+            assessment_id=unit_native_id,
+            type=exercises.QTI,
+            question="",
+            answers="[]",
+            hints="[]",
+            raw_data=VALID_CHOICE_ITEM,
+            order=3,
+            randomize=False,
+        )
+
+        cc.AssessmentItem.objects.create(
+            contentnode=unit_topic,
+            assessment_id=unit_answerless_id,
+            type=exercises.INPUT_QUESTION,
+            question="What is 4+4?",
+            answers=json.dumps([{"answer": "", "correct": True, "order": 1}]),
+            hints=json.dumps([]),
+            raw_data="{}",
+            order=4,
             randomize=False,
         )
 
@@ -1063,9 +1184,9 @@ class ExportChannelTestCase(ExportChannelTestBase):
 
     def test_file_included_presets_renderable(self):
         # Every non-supplementary (renderable) exported file carries its own
-        # preset bit. A mixed Perseus + native QTI package additionally sets the
-        # exercise bit (see test_mixed_qti_file_included_presets); no other file
-        # is augmented.
+        # preset bit. A QTI package embedding raw Perseus questions additionally
+        # sets the exercise bit (see test_mixed_qti_file_included_presets); no
+        # other file is augmented.
         files = kolibri_models.File.objects.filter(supplementary=False)
         assert files.count() > 0
         exercise_bit = 2 ** RENDERABLE_PRESETS_ORDER.index(format_presets.EXERCISE)
@@ -1311,6 +1432,9 @@ class ExportChannelTestCase(ExportChannelTestBase):
             qti_file.original_filename.endswith(".zip"),
             "QTI file should be a zip archive",
         )
+        self.assertFalse(
+            qti_exercise.files.filter(preset_id=format_presets.EXERCISE).exists()
+        )
 
     def test_native_qti_choice_item_publishes_both_archives(self):
         node = cc.ContentNode.objects.get(title="Native QTI Exercise")
@@ -1370,35 +1494,23 @@ class ExportChannelTestCase(ExportChannelTestBase):
             "Native QTI + Legacy Mixed Exercise", 2
         )
 
-    def test_dual_published_numeric_inputs_have_answers(self):
-        dual_published = cc.ContentNode.objects.filter(
-            files__preset_id=format_presets.QTI_ZIP
-        ).filter(files__preset_id=format_presets.EXERCISE)
+    def test_published_numeric_inputs_have_answers(self):
+        perseus_published = cc.ContentNode.objects.filter(
+            files__preset_id=format_presets.EXERCISE
+        )
         mixed_answers = {}
-        for node in dual_published:
-            exercise_file = node.files.get(preset_id=format_presets.EXERCISE)
-            with exercise_file.file_on_disk.open("rb") as file_handle, zipfile.ZipFile(
-                file_handle
-            ) as archive:
-                for name in archive.namelist():
-                    if not name.endswith(".json") or name == "exercise.json":
-                        continue
-                    widgets = json.loads(archive.read(name))["question"]["widgets"]
-                    for widget in widgets.values():
-                        if widget["type"] != "numeric-input":
-                            continue
-                        answers = [
-                            answer["value"] for answer in widget["options"]["answers"]
-                        ]
-                        with self.subTest(node=node.title, item=name):
-                            self.assertTrue(answers)
-                        mixed_answers.setdefault(node.title, []).append(answers)
+        for node in perseus_published:
+            for name, answers in self._numeric_input_answers(node):
+                with self.subTest(node=node.title, item=name):
+                    self.assertTrue(answers)
+                mixed_answers.setdefault(node.title, []).append(answers)
 
         expected = {
             "Native QTI + Legacy Mixed Exercise": [[4]],
             "Native QTI + Readable Inputs Mixed Exercise": [
                 values for _, values in READABLE_PERSEUS_INPUT_ANSWERS
             ],
+            "Legacy No Perseus Exercise": [[4]],
         }
         for title, answers in expected.items():
             with self.subTest(node=title):
@@ -1433,13 +1545,11 @@ class ExportChannelTestCase(ExportChannelTestBase):
         self.assertTrue(node.files.filter(preset_id=format_presets.QTI_ZIP).exists())
         self.assertFalse(node.files.filter(preset_id=format_presets.EXERCISE).exists())
 
-    def test_native_qti_entity_item_is_excluded_from_qti_only_package(self):
-        node = cc.ContentNode.objects.get(title="Native QTI Entity Exercise")
-        self.assertFalse(node.files.filter(preset_id=format_presets.EXERCISE).exists())
-        qti_file = node.files.get(preset_id=format_presets.QTI_ZIP)
-        with qti_file.file_on_disk.open("rb") as file_handle:
-            names = zipfile.ZipFile(file_handle).namelist()
-        self.assertEqual([name for name in names if name.startswith("items/")], [])
+    def test_native_qti_entity_item_is_left_out_of_both_archives(self):
+        title = "Native QTI Entity Exercise"
+        self._assert_archive_ids_match_assessment_metadata(title, 1)
+        node = cc.ContentNode.objects.get(title=title)
+        self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
 
     def test_native_qti_string_entry_publishes_qti_only(self):
         node = cc.ContentNode.objects.get(title="Native QTI String Entry Exercise")
@@ -1459,10 +1569,10 @@ class ExportChannelTestCase(ExportChannelTestBase):
                     node.files.filter(preset_id=format_presets.EXERCISE).exists()
                 )
 
-    def test_legacy_items_without_perseus_question_route_to_qti_packaging(self):
-        node = cc.ContentNode.objects.get(title="Legacy No Perseus Exercise")
-        self.assertTrue(node.files.filter(preset_id=format_presets.QTI_ZIP).exists())
-        self.assertFalse(node.files.filter(preset_id=format_presets.EXERCISE).exists())
+    def test_legacy_items_without_perseus_question_publish_both_archives(self):
+        self._assert_archive_ids_match_assessment_metadata(
+            "Legacy No Perseus Exercise", 4
+        )
 
     def test_perseus_question_item_routes_to_perseus_packaging(self):
         node = cc.ContentNode.objects.get(title="Perseus Only Exercise")
@@ -1490,36 +1600,26 @@ class ExportChannelTestCase(ExportChannelTestBase):
         # An unchanged node keeps its archive, which may predate the skip.
         title = "Perseus Answerless Input Exercise"
         node = cc.ContentNode.objects.get(title=title)
-        all_ids = list(
-            node.assessment_items.order_by("order").values_list(
-                "assessment_id", flat=True
-            )
-        )
+        all_ids = self._assessment_ids(node)
         perseus_id = node.assessment_items.get(
             type=exercises.PERSEUS_QUESTION
         ).assessment_id
-        stale_archive = io.BytesIO()
-        with zipfile.ZipFile(stale_archive, "w") as archive:
-            archive.writestr(
-                "exercise.json", json.dumps({"all_assessment_items": all_ids})
-            )
-            for assessment_id in all_ids:
-                archive.writestr(f"{assessment_id}.json", "{}")
-        node.files.filter(preset_id=format_presets.EXERCISE).delete()
-        stale_file = create_studio_file(
-            stale_archive.getvalue(), preset=format_presets.EXERCISE, ext="perseus"
-        )["db_file"]
-        stale_file.contentnode = node
-        stale_file.save()
-        published_node = kolibri_models.ContentNode.objects.get(title=title)
-        published_node.assessmentmetadata.all().delete()
+        self._store_archive(node, format_presets.EXERCISE, all_ids)
 
-        create_kolibri_assessment_metadata(node, published_node)
+        self._republish_unchanged(node)
 
-        self.assertEqual(
-            published_node.assessmentmetadata.get().assessment_item_ids,
-            [perseus_id],
-        )
+        self.assertEqual(self._published_item_ids(title), [perseus_id])
+
+    def test_unchanged_republish_rebuilds_hex_id_perseus_archive(self):
+        title = "Legacy No Perseus Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        hex_ids = self._assessment_ids(node)
+        node.files.all().delete()
+        self._store_archive(node, format_presets.EXERCISE, hex_ids)
+
+        self._republish_unchanged(node)
+
+        self._assert_archive_ids_match_assessment_metadata(title, 4)
 
     def test_answerless_input_left_out_of_dual_published_archives(self):
         title = "Native QTI Answerless Input Exercise"
@@ -1539,10 +1639,10 @@ class ExportChannelTestCase(ExportChannelTestBase):
             item_stems,
         )
 
-    def test_mixed_perseus_and_native_qti_routes_to_qti(self):
-        node = cc.ContentNode.objects.get(title="Perseus + Native QTI Mixed Exercise")
-        self.assertTrue(node.files.filter(preset_id=format_presets.QTI_ZIP).exists())
-        self.assertFalse(node.files.filter(preset_id=format_presets.EXERCISE).exists())
+    def test_mixed_perseus_and_native_qti_publishes_both_archives(self):
+        self._assert_archive_ids_match_assessment_metadata(
+            "Perseus + Native QTI Mixed Exercise", 2
+        )
 
     def test_qti_archive_contains_manifest_and_assessment_ids(self):
 
@@ -1568,9 +1668,6 @@ class ExportChannelTestCase(ExportChannelTestBase):
         attached assessment items compiled into a zip file during publishing."""
         unit_topic = cc.ContentNode.objects.get(title="Test Unit Topic")
 
-        # Assert UNIT topic has a QTI archive file in Studio. Its assessment
-        # items are legacy structured-field (SINGLE_SELECTION) with no
-        # perseus_question item, so they route to QTI packaging.
         unit_files = cc.File.objects.filter(
             contentnode=unit_topic,
             preset_id=format_presets.QTI_ZIP,
@@ -1589,6 +1686,36 @@ class ExportChannelTestCase(ExportChannelTestBase):
             "UNIT topic should NOT have assessment metadata",
         )
 
+    def test_unit_pre_post_test_lists_package_ids(self):
+        unit_topic = cc.ContentNode.objects.get(title="Test Unit Topic")
+        first, second = (
+            hex_to_qti_id(item.assessment_id)
+            for item in unit_topic.assessment_items.filter(
+                type=exercises.SINGLE_SELECTION
+            ).order_by("order")
+        )
+        published = kolibri_models.ContentNode.objects.get(title="Test Unit Topic")
+        pre_post_test = published.options["completion_criteria"]["threshold"][
+            "pre_post_test"
+        ]
+        item_stems, _ = _read_perseus_archive(unit_topic)
+        for key, expected in (
+            ("assessment_item_ids", [first, second, "item_1"]),
+            ("version_a_item_ids", [first, "item_1"]),
+            ("version_b_item_ids", [second]),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(pre_post_test[key], expected)
+                self.assertLessEqual(set(expected), item_stems)
+        self.assertEqual(
+            pre_post_test["assessment_item_ids"],
+            self._read_qti_manifest_ids(unit_topic),
+        )
+        self.assertEqual(
+            set(published.options["assessment_objectives"]),
+            set(pre_post_test["assessment_item_ids"]),
+        )
+
 
 class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
     def setUp(self):
@@ -1596,6 +1723,22 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         self.content_channel = channel()
         parent = self.content_channel.main_tree
 
+        for answer in UNREADABLE_PERSEUS_INPUT_ANSWERS:
+            self._create_mixed_exercise(
+                f"Perseus + Input {answer!r} Exercise",
+                PERSEUS_LEAD,
+                [(exercises.INPUT_QUESTION, [answer])],
+                parent,
+            )
+        self._create_mixed_exercise(
+            "Perseus + Readable Inputs Exercise", PERSEUS_LEAD, READABLE_INPUTS, parent
+        )
+        self._create_mixed_exercise(
+            "Perseus + Free Response Exercise",
+            PERSEUS_LEAD,
+            [(exercises.FREE_RESPONSE, ["Paris"])],
+            parent,
+        )
         self._create_native_qti_exercise(
             "Native QTI Unreadable Floats Exercise",
             [
@@ -1608,6 +1751,7 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             ],
             parent,
         )
+
         self._create_mixed_exercise(
             "Native QTI + Unconvertible Items Exercise",
             NATIVE_LEAD,
@@ -1623,10 +1767,32 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             [(exercises.MULTIPLE_SELECTION, [0, 1])],
             parent,
         )
+        exercise = self._create_mixed_exercise(
+            "Perseus + Non Hex Items Exercise",
+            PERSEUS_LEAD,
+            [(exercises.INPUT_QUESTION, ["Sphere"])] * 2,
+            parent,
+        )
+        for order in (1, 2):
+            exercise.assessment_items.filter(order=order).update(
+                assessment_id=f"nonhex-id-{order}"
+            )
+        exercise = self._create_mixed_exercise(
+            "Native QTI + Non Hex Input Exercise",
+            NATIVE_LEAD,
+            [(exercises.INPUT_QUESTION, ["4"])],
+            parent,
+        )
+        exercise.assessment_items.filter(order=2).update(assessment_id="nonhex-id")
         self._create_mixed_exercise(
             CONTROL_CHARACTER_TITLE,
             NATIVE_LEAD,
             [(exercises.INPUT_QUESTION, ["Sphere"])],
+            parent,
+        )
+        self._create_native_qti_exercise(
+            "Native QTI Clashing Unsupported Exercise",
+            [VALID_CHOICE_ITEM, UNSUPPORTED_QTI_ITEM, UNSUPPORTED_QTI_ITEM],
             parent,
         )
 
@@ -1643,6 +1809,21 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
         for item in node.assessment_items.all():
             self.assertTrue(validate_qti_item(item.raw_data).is_valid)
+
+    def test_perseus_with_unreadable_input_publishes_qti_only(self):
+        qti_bit = 2 ** RENDERABLE_PRESETS_ORDER.index(format_presets.QTI_ZIP)
+        exercise_bit = 2 ** RENDERABLE_PRESETS_ORDER.index(format_presets.EXERCISE)
+        for answer in UNREADABLE_PERSEUS_INPUT_ANSWERS:
+            title = f"Perseus + Input {answer!r} Exercise"
+            with self.subTest(answer=answer):
+                node = cc.ContentNode.objects.get(title=title)
+                self._assert_publishes_qti_only(title, self._legacy_qti_ids(node))
+                published_qti_file = kolibri_models.File.objects.get(
+                    contentnode__title=title, preset=format_presets.QTI_ZIP
+                )
+                self.assertEqual(
+                    published_qti_file.included_presets, qti_bit | exercise_bit
+                )
 
     def _assert_publishes_qti_only(self, title, expected_ids):
         node = cc.ContentNode.objects.get(title=title)
@@ -1679,6 +1860,104 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             item = json.loads(archive.read(f"{choice_id}.json"))
         perseus_choices = item["question"]["widgets"]["radio 1"]["options"]["choices"]
         self.assertEqual([choice["content"] for choice in perseus_choices], ["0", "1"])
+
+    def test_non_hex_items_are_left_out_of_qti_package(self):
+        title = "Perseus + Non Hex Items Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        hex_id = node.assessment_items.get(order=3).assessment_id
+        self._assert_publishes_qti_only(title, [hex_to_qti_id(hex_id)])
+
+    def test_non_hex_item_is_left_out_of_dual_published_archives(self):
+        self._assert_archive_ids_match_assessment_metadata(
+            "Native QTI + Non Hex Input Exercise", 1
+        )
+
+    def test_clashing_unsupported_items_do_not_cost_the_perseus_archive(self):
+        self._assert_archive_ids_match_assessment_metadata(
+            "Native QTI Clashing Unsupported Exercise", 1
+        )
+
+    def test_perseus_with_free_response_publishes_qti_only(self):
+        title = "Perseus + Free Response Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        self._assert_publishes_qti_only(title, self._legacy_qti_ids(node))
+
+    def test_unchanged_republish_rebuilds_perseus_archive_when_qti_dropped(self):
+        title = "Perseus + Readable Inputs Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        hex_ids = self._assessment_ids(node)
+        qti_ids = self._legacy_qti_ids(node)
+        self._store_archive(node, format_presets.EXERCISE, qti_ids)
+        self._store_archive(node, format_presets.QTI_ZIP, qti_ids)
+
+        self._republish_unchanged(node)
+
+        self.assertFalse(node.files.filter(preset_id=format_presets.QTI_ZIP).exists())
+        item_stems, exercise_data = _read_perseus_archive(node)
+        self.assertEqual(item_stems, set(hex_ids))
+        self.assertEqual(exercise_data["all_assessment_items"], hex_ids)
+        self.assertEqual(self._published_item_ids(title), hex_ids)
+
+    def test_unchanged_republish_rebuilds_unanswerable_numeric_inputs(self):
+        node = cc.ContentNode.objects.get(title="Perseus + Readable Inputs Exercise")
+        item_ids = self._assessment_ids(node)
+        for case, value in (("no answers", ""), ("overflowing", '{"value": inf}')):
+            with self.subTest(case=case):
+                input_json = (
+                    '{"question": {"widgets": {"numeric-input 1": {"type": '
+                    '"numeric-input", "options": {"answers": [%s]}}}}}' % value
+                )
+                self._store_archive(
+                    node, format_presets.EXERCISE, item_ids, item_json=input_json
+                )
+
+                self._republish_unchanged(node)
+
+                self.assertCountEqual(
+                    [answers for _, answers in self._numeric_input_answers(node)],
+                    [values for _, values in READABLE_PERSEUS_INPUT_ANSWERS],
+                )
+
+    def test_unchanged_republish_keeps_perseus_archive_with_answered_inputs(self):
+        node = cc.ContentNode.objects.get(title="Perseus + Readable Inputs Exercise")
+        file_ids = set(node.files.values_list("id", flat=True))
+
+        self._republish_unchanged(node)
+
+        self.assertEqual(set(node.files.values_list("id", flat=True)), file_ids)
+
+    def test_unchanged_republish_repairs_archives_after_a_failed_publish(self):
+        title = "Native QTI + Non Hex Input Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        node.files.filter(preset_id=format_presets.QTI_ZIP).delete()
+        self._store_archive(node, format_presets.EXERCISE, ["stale"])
+
+        cc.ContentNode.objects.update(changed=False)
+
+        with patch(
+            "contentcuration.utils.publish.PerseusExerciseGenerator"
+            ".create_exercise_archive",
+            side_effect=OSError,
+        ), self.assertRaises(OSError):
+            create_content_database(
+                self.content_channel, True, self.admin_user.id, False
+            )
+        self._republish_unchanged(node)
+
+        self._assert_archive_ids_match_assessment_metadata(title, 1)
+
+    def test_unchanged_republish_rebuilds_archive_holding_skipped_native_items(self):
+        title = "Native QTI Unreadable Floats Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        stored_ids = [
+            parse_qti_xml(item.raw_data).getroot().get("identifier")
+            for item in node.assessment_items.order_by("order")
+        ]
+        self._store_archive(node, format_presets.QTI_ZIP, stored_ids)
+
+        self._republish_unchanged(node)
+
+        self._assert_archive_ids_match_assessment_metadata(title, 1)
 
 
 class IdentifierClashPublishTestCase(ExportChannelTestBase):
@@ -1852,19 +2131,27 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
         for assessment_id in self.skipped_exercise_ids:
             self.assertIn(assessment_id, self.publish_log)
 
-    def _assert_clash_unit_options_pruned(self):
-        ids = self.clash_unit_ids
-        options = kolibri_models.ContentNode.objects.get(
+    def _published_clash_unit_options(self):
+        return kolibri_models.ContentNode.objects.get(
             title="Identifier Clash Unit"
         ).options
+
+    def _assert_clash_unit_options_pruned(self):
+        first, second = (hex_to_qti_id(self.clash_unit_ids[key]) for key in ("A", "B"))
+        options = self._published_clash_unit_options()
         pre_post_test = options["completion_criteria"]["threshold"]["pre_post_test"]
         self.assertEqual(
-            pre_post_test["assessment_item_ids"], [ids["A"], ids["B"], ids["E"]]
+            pre_post_test["assessment_item_ids"], [first, second, "item_2"]
         )
-        self.assertEqual(pre_post_test["version_a_item_ids"], [ids["A"], ids["E"]])
-        self.assertEqual(pre_post_test["version_b_item_ids"], [ids["B"]])
+        self.assertEqual(pre_post_test["version_a_item_ids"], [first, "item_2"])
+        self.assertEqual(pre_post_test["version_b_item_ids"], [second])
         self.assertEqual(
-            set(options["assessment_objectives"]), {ids["A"], ids["B"], ids["E"]}
+            options["assessment_objectives"],
+            {
+                first: ["objective A"],
+                second: ["objective B"],
+                "item_2": ["objective E"],
+            },
         )
 
     def test_unit_options_name_only_packaged_items(self):
@@ -1878,18 +2165,22 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
             self.assertEqual(options[key], value)
 
     def test_unit_pruned_below_pre_post_test_minimum_logs_error(self):
-        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
-        published_unit = kolibri_models.ContentNode.objects.get(pk=unit.node_id)
-        with self.assertNoLogs("contentcuration.utils.publish", level="ERROR"):
-            prune_unit_pre_post_test_ids(unit, published_unit)
+        message = "pre/post test is invalid after pruning"
+        self.assertNotIn(message, self.publish_log)
 
-        ids = self.clash_unit_ids
-        published_unit.options["completion_criteria"]["threshold"]["pre_post_test"][
-            "version_b_item_ids"
-        ] = [ids["C2"], ids["F"]]
-        with self.assertLogs("contentcuration.utils.publish", level="ERROR") as logs:
-            prune_unit_pre_post_test_ids(unit, published_unit)
-        self.assertIn(unit.pk, logs.output[0])
+        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        unit.extra_fields["options"]["completion_criteria"]["threshold"][
+            "pre_post_test"
+        ]["version_b_item_ids"] = [self.clash_unit_ids[key] for key in ("C2", "F")]
+        unit.save()
+        with self.assertLogs(level="ERROR") as logs:
+            self._republish(force_exercises=True)
+
+        self.assertIn(f"UNIT {unit.pk} {message}", "\n".join(logs.output))
+        pre_post_test = self._published_clash_unit_options()["completion_criteria"][
+            "threshold"
+        ]["pre_post_test"]
+        self.assertEqual(pre_post_test["version_b_item_ids"], [])
 
     def test_unit_prune_drops_answerless_input_with_non_hex_id(self):
         unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
@@ -1904,20 +2195,14 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
             order=7,
             randomize=False,
         )
-        published_unit = kolibri_models.ContentNode.objects.get(pk=unit.node_id)
-        published_unit.options["completion_criteria"]["threshold"]["pre_post_test"][
-            "assessment_item_ids"
-        ].append("not-hex-input")
+        unit.extra_fields["options"]["completion_criteria"]["threshold"][
+            "pre_post_test"
+        ]["assessment_item_ids"].append("not-hex-input")
+        unit.save()
 
-        prune_unit_pre_post_test_ids(unit, published_unit)
+        self._republish(force_exercises=True)
 
-        ids = self.clash_unit_ids
-        self.assertEqual(
-            published_unit.options["completion_criteria"]["threshold"]["pre_post_test"][
-                "assessment_item_ids"
-            ],
-            [ids["A"], ids["B"], ids["E"]],
-        )
+        self._assert_clash_unit_options_pruned()
 
     def test_unchanged_unit_republish_names_only_packaged_items(self):
         unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")

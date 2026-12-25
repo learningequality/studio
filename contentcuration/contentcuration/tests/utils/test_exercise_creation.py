@@ -949,10 +949,11 @@ class TestPerseusExerciseCreation(StudioTestCase):
             ],
         )
         self.assertEqual(
-            answerless_input_ids(self.exercise_node), {image_only.assessment_id}
+            answerless_input_ids(self.exercise_node.assessment_items.all()),
+            {image_only.assessment_id},
         )
 
-    def test_unit_keeps_answerless_input_question(self):
+    def test_unit_leaves_out_answerless_input_question(self):
         self.exercise_node.kind_id = content_kinds.TOPIC
         self.exercise_node.save()
         perseus_item, _ = self._create_perseus_item()
@@ -964,10 +965,9 @@ class TestPerseusExerciseCreation(StudioTestCase):
         self._create_perseus_zip(_exercise_data([perseus_item, answerless]))
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.EXERCISE)
         zip_file, exercise_data = self._validate_perseus_zip(exercise_file)
-        self.assertIn(f"{answerless.assessment_id}.json", zip_file.namelist())
+        self.assertNotIn(f"{answerless.assessment_id}.json", zip_file.namelist())
         self.assertEqual(
-            exercise_data["all_assessment_items"],
-            [perseus_item.assessment_id, answerless.assessment_id],
+            exercise_data["all_assessment_items"], [perseus_item.assessment_id]
         )
 
     def test_numeric_input_answers_are_read(self):
@@ -2079,7 +2079,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         )
         return generator.create_exercise_archive()
 
-    def _create_perseus_zip(self, exercise_data):
+    def _create_perseus_zip(self, exercise_data, qti_item_ids=False):
         """Create Perseus exercise zip using the generator"""
         generator = PerseusExerciseGenerator(
             self.exercise_node,
@@ -2087,6 +2087,7 @@ class TestQTIExerciseCreation(StudioTestCase):
             self.channel.id,
             "en-US",
             user_id=self.user.id,
+            qti_item_ids=qti_item_ids,
         )
         return generator.create_exercise_archive()
 
@@ -3218,7 +3219,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         self._assert_native_qti_ships_original(filename, imgs, image_files)
 
     def _perseus_exercise_json(self, items):
-        self._create_perseus_zip(_exercise_data(items))
+        self._create_perseus_zip(_exercise_data(items), qti_item_ids=True)
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.EXERCISE)
         with storage.open(exercise_file.file_on_disk.name, "rb") as f:
             zip_file = zipfile.ZipFile(BytesIO(f.read()))

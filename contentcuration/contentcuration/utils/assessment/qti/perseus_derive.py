@@ -228,11 +228,6 @@ def is_perseus_derivable(raw_data: str) -> bool:
     return _derivable_interaction(root, item_body) is not None
 
 
-def _is_answerless(derivable) -> bool:
-    deriver, _, declaration = derivable
-    return deriver is _derive_text and not _accepted_values(declaration)
-
-
 def is_answerless_numeric_entry(raw_data: str) -> bool:
     """True for a numeric text entry that accepts no answer, so nothing a learner
     enters can score. String entries never match: free response has no answer."""
@@ -240,7 +235,10 @@ def is_answerless_numeric_entry(raw_data: str) -> bool:
     if item_body is None:
         return False
     derivable = _derivable_interaction(root, item_body)
-    return derivable is not None and _is_answerless(derivable)
+    if derivable is None:
+        return False
+    deriver, _, declaration = derivable
+    return deriver is _derive_text and not _accepted_values(declaration)
 
 
 def declares_unreadable_number(raw_data: str) -> bool:
@@ -260,7 +258,7 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
     """Django ``AssessmentItem`` → ``DerivedAssessmentItem`` proxy, or ``None``.
 
     Returns ``None`` (with a warning) when the item is unparseable or its
-    interaction is not Perseus-expressible, or it is an answerless numeric entry.
+    interaction is not Perseus-expressible.
 
     The proxy's ``assessment_id`` is the QTI item's root ``identifier`` — the
     same id the QTI archive records for the item in the manifest, and hence in
@@ -282,14 +280,6 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
     if derivable is None:
         logger.warning(
             "QTI item %s is not Perseus-expressible; skipping derivation",
-            assessment_item.assessment_id,
-        )
-        return None
-
-    # The QTI archive leaves this item out too, so both archives list the same ids.
-    if _is_answerless(derivable):
-        logger.warning(
-            "QTI item %s has no correct answer; skipping derivation",
             assessment_item.assessment_id,
         )
         return None
