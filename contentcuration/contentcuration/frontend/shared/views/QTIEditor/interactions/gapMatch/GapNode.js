@@ -16,6 +16,7 @@ import { gapCaret } from './gapCaret';
 import { CORRECT_ATTR, GAP } from './parse';
 
 const NODE_NAME = 'gap';
+const COPY_ATTR = 'data-studio-gap';
 
 export const GAP_INSERTED = 'gapInserted';
 
@@ -202,11 +203,19 @@ export const GapNode = Node.create({
   },
 
   parseHTML() {
-    return [{ tag: GAP }];
+    return [
+      { tag: GAP },
+      { tag: `[${COPY_ATTR}]`, getAttrs: el => ({ identifier: el.getAttribute(COPY_ATTR) }) },
+    ];
   },
 
   renderHTML({ HTMLAttributes }) {
     return [GAP, mergeAttributes(HTMLAttributes), 0];
+  },
+
+  // Firefox's `clipboard.write` drops custom elements, keeping their text (162 and ESR 140).
+  renderClipboardHTML({ attrs: { identifier, correct } }) {
+    return ['span', { [COPY_ATTR]: identifier, [CORRECT_ATTR]: correct }, 0];
   },
 
   addCommands() {

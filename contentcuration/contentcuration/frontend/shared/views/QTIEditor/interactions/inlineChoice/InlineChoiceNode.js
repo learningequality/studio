@@ -138,10 +138,12 @@ export const InlineChoiceNode = Node.create({
   },
 
   parseHTML() {
-    // A copied chip first, so it is not read as the stored form, which it also matches.
+    // The copied form first: `readStoredChip` accepts a copy too, and keeps only its text.
     return [
-      { tag: COPIED_DROPDOWN, getAttrs: readCopiedDropdown },
-      { tag: DROPDOWN, getAttrs: readStoredChip },
+      {
+        tag: `${COPIED_DROPDOWN}, ${DROPDOWN}`,
+        getAttrs: el => readCopiedDropdown(el) || readStoredChip(el),
+      },
     ];
   },
 

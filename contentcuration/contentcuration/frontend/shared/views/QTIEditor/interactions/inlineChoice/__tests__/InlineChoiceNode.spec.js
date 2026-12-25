@@ -302,7 +302,7 @@ describe('InlineChoiceNode', () => {
       ],
       [
         'a copy whose dropdown cannot be read',
-        '<qti-inline-choice-interaction data-studio-dropdown="{not json">sun</qti-inline-choice-interaction>',
+        '<span data-studio-dropdown="{not json">sun</span>',
         'sun',
       ],
     ])('gives %s one option, holding its text', async (_, html, text) => {
@@ -407,6 +407,12 @@ describe('InlineChoiceNode', () => {
         const { dom } = copyParagraph(editor);
         expect(dom.innerHTML).toContain('<span data-latex="x^2">\\(x^2\\)</span>');
         expect(dom.querySelector('[data-studio-dropdown]')).not.toBeNull();
+      });
+
+      // Firefox's `clipboard.write` drops custom elements, whose names have a hyphen.
+      it('holds no custom element', async () => {
+        const { editor } = await renderPassage({ value: `<p>a ${source} b</p>` });
+        expect(copyParagraph(editor).dom.innerHTML).not.toMatch(/<\w+-/);
       });
     });
 
