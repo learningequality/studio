@@ -313,7 +313,10 @@ def _create_choice_interaction_and_response(
     correct_values = []
     for i, answer in enumerate(answers):
         choice_id = f"choice_{i}"
-        choice_content = _create_html_content_from_text(answer.get("answer", ""))
+        text = answer.get("answer")
+        choice_content = _create_html_content_from_text(
+            "" if text is None else str(text)
+        )
 
         choice = SimpleChoice(
             identifier=choice_id,
