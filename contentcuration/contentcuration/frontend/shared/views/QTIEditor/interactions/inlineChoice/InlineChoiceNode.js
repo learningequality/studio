@@ -1,5 +1,5 @@
 import { isHistoryTransaction } from '@tiptap/pm/history';
-import { DOMSerializer, Fragment, Slice } from '@tiptap/pm/model';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
 import {
   Node,
@@ -138,10 +138,12 @@ export const InlineChoiceNode = Node.create({
   },
 
   parseHTML() {
-    // A copied chip first, so it is not read as the stored form, which it also matches.
+    // The copied form first: `readStoredChip` accepts a copy too, and keeps only its text.
     return [
-      { tag: COPIED_DROPDOWN, getAttrs: readCopiedDropdown },
-      { tag: DROPDOWN, getAttrs: readStoredChip },
+      {
+        tag: `${COPIED_DROPDOWN}, ${DROPDOWN}`,
+        getAttrs: el => readCopiedDropdown(el) || readStoredChip(el),
+      },
     ];
   },
 
@@ -154,6 +156,12 @@ export const InlineChoiceNode = Node.create({
       attrs,
       ...options.map(option => [OPTION, { identifier: option.id }, option.text]),
     ];
+  },
+
+  // Copies write a chip as `copiedDropdown`, which another passage reads back whole and other
+  // editors as its correct answer.
+  renderClipboardHTML(node) {
+    return copiedDropdown(node.attrs);
   },
 
   // No `renderText`: TipTap's typing shortcuts read text through it, so a chip read as its answer
@@ -214,17 +222,9 @@ export const InlineChoiceNode = Node.create({
   },
 
   addProseMirrorPlugins() {
-    const serializer = DOMSerializer.fromSchema(this.editor.schema);
-    // Copies write a chip as `copiedDropdown`, which another passage reads back whole and other
-    // editors as its correct answer.
-    const clipboardSerializer = new DOMSerializer(
-      { ...serializer.nodes, [this.name]: node => copiedDropdown(node.attrs) },
-      serializer.marks,
-    );
     return [
       new Plugin({
         props: {
-          clipboardSerializer,
           handleKeyDown(view, event) {
             return ['Backspace', 'Delete'].includes(event.key) && deleteChip(view, event);
           },

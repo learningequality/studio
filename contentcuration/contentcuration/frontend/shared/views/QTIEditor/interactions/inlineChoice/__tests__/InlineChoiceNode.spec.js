@@ -4,7 +4,7 @@ import VueRouter from 'vue-router';
 import { closeHistory } from '@tiptap/pm/history';
 import { getDropdowns, parseInlineChoiceInteraction } from '../parse';
 import { chip, findChip, renderPassage } from './renderPassage';
-import { stubProseMirrorLayout } from 'shared/utils/testing';
+import { stubClipboard, stubProseMirrorLayout } from 'shared/utils/testing';
 import { getTipTapEditorStrings } from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditorStrings';
 import TipTapEditor from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditor.vue';
 
@@ -302,7 +302,7 @@ describe('InlineChoiceNode', () => {
       ],
       [
         'a copy whose dropdown cannot be read',
-        '<qti-inline-choice-interaction data-studio-dropdown="{not json">sun</qti-inline-choice-interaction>',
+        '<span data-studio-dropdown="{not json">sun</span>',
         'sun',
       ],
     ])('gives %s one option, holding its text', async (_, html, text) => {
@@ -399,55 +399,28 @@ describe('InlineChoiceNode', () => {
         expect(copy.options.map(o => o.text)).toEqual(['x', 'y']);
         expectFreshCopy(copy);
       });
+
+      it('has the copied form of both a formula and a chip beside it', async () => {
+        const { editor } = await renderPassage({
+          value: `<p><span data-latex="x^2"></span>${source}</p>`,
+        });
+        const { dom } = copyParagraph(editor);
+        expect(dom.innerHTML).toContain('<span data-latex="x^2">\\(x^2\\)</span>');
+        expect(dom.querySelector('[data-studio-dropdown]')).not.toBeNull();
+      });
+
+      // Firefox's `clipboard.write` drops custom elements, whose names have a hyphen.
+      it('holds no custom element', async () => {
+        const { editor } = await renderPassage({ value: `<p>a ${source} b</p>` });
+        expect(copyParagraph(editor).dom.innerHTML).not.toMatch(/<\w+-/);
+      });
     });
 
     describe('with the toolbar Copy and Paste buttons', () => {
-      let clipboard;
-
-      // jsdom has none; ProseMirror's `pasteHTML` constructs one.
-      beforeAll(() => {
-        global.ClipboardEvent = class ClipboardEvent extends Event {};
-      });
-
-      afterAll(() => {
-        delete global.ClipboardEvent;
-      });
-
-      beforeEach(() => {
-        clipboard = [];
-        global.ClipboardItem = class {
-          constructor(data) {
-            this.types = Object.keys(data);
-            // jsdom's Blob has no `text()`.
-            this.getType = type =>
-              Promise.resolve({
-                text: () =>
-                  new Promise(resolve => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result);
-                    reader.readAsText(data[type]);
-                  }),
-              });
-          }
-        };
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            write: items => Promise.resolve((clipboard = items)),
-            read: () => Promise.resolve(clipboard),
-          },
-        });
-      });
-
-      afterEach(() => {
-        delete global.ClipboardItem;
-        delete navigator.clipboard;
-      });
+      const clipboard = stubClipboard();
 
       const clickPaste = async (editor, html) => {
-        if (html) {
-          clipboard = [new ClipboardItem({ 'text/html': new Blob([html]) })];
-        }
+        if (html) clipboard.write({ 'text/html': html });
         editor.commands.focus('end');
         await userEvent.click(screen.getByRole('button', { name: paste$() }));
       };
@@ -466,7 +439,7 @@ describe('InlineChoiceNode', () => {
         editor.commands.focus();
         editor.commands.setNodeSelection(findChip(editor, 'r1').pos);
         await userEvent.click(screen.getByRole('button', { name: copy$() }));
-        await waitFor(() => expect(clipboard).toHaveLength(1));
+        await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
 
         await clickPaste(editor);
         await waitFor(() => expect(getDropdowns(editor.getHTML())).toHaveLength(2));
@@ -480,9 +453,9 @@ describe('InlineChoiceNode', () => {
         editor.commands.focus();
         editor.commands.setNodeSelection(findChip(editor, 'r1').pos);
         await userEvent.click(screen.getByRole('button', { name: copy$() }));
-        await waitFor(() => expect(clipboard).toHaveLength(1));
+        await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
 
-        const html = await (await clipboard[0].getType('text/html')).text();
+        const { 'text/html': html } = await clipboard.read();
         const plain = await renderEditorWithoutChips();
         paste(plain, html);
         expect(plain.getText()).toBe('y');
@@ -493,9 +466,9 @@ describe('InlineChoiceNode', () => {
         editor.commands.focus();
         editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
         await userEvent.click(screen.getByRole('button', { name: copy$() }));
-        await waitFor(() => expect(clipboard).toHaveLength(1));
+        await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
 
-        expect(await (await clipboard[0].getType('text/plain')).text()).toBe('a  b');
+        expect((await clipboard.read())['text/plain']).toBe('a  b');
       });
     });
 

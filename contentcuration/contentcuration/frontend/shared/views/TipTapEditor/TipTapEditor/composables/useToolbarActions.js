@@ -118,74 +118,30 @@ export function useToolbarActions(emit) {
   const handleCopy = async () => {
     if (!editor.value) return;
 
-    const { state } = editor.value;
-    const { from, to } = state.selection;
+    const { state, view } = editor.value;
+    const { selection, doc } = state;
 
-    if (from === to) return; // No selection
+    if (selection.empty) return; // No selection
 
     // Get selected text for plain text fallback
-    const selectedText = state.doc.textBetween(from, to, '\n');
+    const text = doc.textBetween(
+      selection.from,
+      selection.to,
+      '\n',
+      node => node.type.spec.toText?.({ node }) ?? '',
+    );
+    const { dom } = view.serializeForClipboard(selection.content());
 
     try {
-      // Get HTML directly from the current selection
-      const selection = window.getSelection();
-      if (selection.rangeCount > 0) {
-        const range = selection.getRangeAt(0);
-        const container = document.createElement('div');
-        container.appendChild(range.cloneContents());
-
-        // Process math elements specifically
-        const mathFields = container.querySelectorAll('math-field');
-        mathFields.forEach(mathField => {
-          const latex = mathField.getAttribute('value') || '';
-          const span = document.createElement('span');
-          span.className = 'math-inline';
-          span.setAttribute('data-latex', latex);
-          span.textContent = `\\(${latex}\\)`;
-          mathField.parentNode.replaceChild(span, mathField);
-        });
-
-        // Remove elements marked with data-copy-ignore
-        const copyIgnoreElements = container.querySelectorAll('[data-copy-ignore]');
-        copyIgnoreElements.forEach(el => el.remove());
-
-        // Remove Vue-specific attributes and wrapper divs
-        const allElements = container.querySelectorAll('*');
-        allElements.forEach(el => {
-          // Remove Vue data attributes
-          Array.from(el.attributes).forEach(attr => {
-            if (
-              attr.name.startsWith('data-v-') ||
-              attr.name === 'data-node-view-wrapper' ||
-              attr.name === 'contenteditable' ||
-              attr.name === 'tabindex' ||
-              attr.name === 'data-copy-ignore'
-            ) {
-              el.removeAttribute(attr.name);
-            }
-          });
-
-          // Remove wrapper divs
-          if (el.classList.contains('math-node-wrapper')) {
-            while (el.firstChild) {
-              el.parentNode.insertBefore(el.firstChild, el);
-            }
-            el.remove();
-          }
-        });
-
-        const cleanHtml = container.innerHTML;
-
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            'text/html': new Blob([cleanHtml], { type: 'text/html' }),
-            'text/plain': new Blob([selectedText], { type: 'text/plain' }),
-          }),
-        ]);
-      }
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([dom.innerHTML], { type: 'text/html' }),
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+        }),
+      ]);
     } catch (err) {
       // Fallback to plain text
-      await navigator.clipboard.writeText(selectedText);
+      await navigator.clipboard.writeText(text);
     }
   };
 
