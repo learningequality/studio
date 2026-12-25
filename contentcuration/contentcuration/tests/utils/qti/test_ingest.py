@@ -82,6 +82,24 @@ class ConvertLegacyQuestionToQTITests(unittest.TestCase):
         result = convert_legacy_question_to_qti(question_data)
         self.assertNotIn("<qti-catalog-info", result.xml)
 
+    def test_convert_legacy_choice_question_reads_json_number_answers(self):
+        result = convert_legacy_question_to_qti(
+            {
+                "type": "single_selection",
+                "question": "Q?",
+                "answers": json.dumps(
+                    [{"answer": 0, "correct": True}, {"answer": 1, "correct": False}]
+                ),
+                "assessment_id": "a" * 32,
+            }
+        )
+        doc = etree.fromstring(result.xml.encode("utf-8"))
+        choices = [
+            "".join(choice.itertext()).strip()
+            for choice in doc.iterfind(".//qti:qti-simple-choice", NS)
+        ]
+        self.assertEqual(choices, ["0", "1"])
+
     def test_convert_legacy_input_question_answers(self):
         def a(answer, correct=True):
             return {"answer": answer, "correct": correct}

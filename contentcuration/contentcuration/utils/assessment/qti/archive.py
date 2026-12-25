@@ -4,6 +4,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 from typing import Dict
 from typing import List
@@ -40,6 +41,9 @@ from contentcuration.utils.assessment.qti.media import rewrite_qti_sized_image_p
 from contentcuration.utils.assessment.qti.media import set_qti_item_language
 from contentcuration.utils.assessment.qti.media import strip_studio_attributes
 from contentcuration.utils.assessment.qti.perseus_derive import (
+    declares_unreadable_number,
+)
+from contentcuration.utils.assessment.qti.perseus_derive import (
     is_answerless_numeric_entry,
 )
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
@@ -50,6 +54,11 @@ _ANSWERLESS_REASON = "has no correct answer"
 
 _HEX_ASSESSMENT_ID = re.compile(r"[0-9a-fA-F]{32}")
 
+# Outside the XML 1.0 Char production: https://www.w3.org/TR/xml/#charsets
+_XML_FORBIDDEN_CHARACTERS = re.compile(
+    r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+)
+
 
 @dataclass
 class QTIResource:
@@ -58,10 +67,12 @@ class QTIResource:
     file_dependencies: List[str]
 
 
+@lru_cache(maxsize=256)
 def _native_qti_item_identifier(raw_data):
     return parse_qti_xml(raw_data).getroot().get("identifier").strip()
 
 
+@lru_cache(maxsize=256)
 def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
     """
     :returns: the log level and reason a native QTI item is left out of the
@@ -73,6 +84,8 @@ def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
             f"line {e.line}, column {e.column}: {e.message}" for e in result.errors
         )
         return logging.ERROR, f"failed schema validation ({error_messages})"
+    if declares_unreadable_number(raw_data):
+        return logging.WARNING, "has a correct response that is not a number"
     if is_answerless_numeric_entry(raw_data):
         return logging.WARNING, _ANSWERLESS_REASON
     return None
@@ -148,7 +161,8 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         )
 
     def _next_item_title(self):
-        return f"{self.ccnode.title} {len(self.qti_resources) + 1}"
+        title = _XML_FORBIDDEN_CHARACTERS.sub("", self.ccnode.title)
+        return f"{title} {len(self.qti_resources) + 1}"
 
     def _log_exclusion(self, assessment_item, level, reason):
         logging.log(
@@ -169,6 +183,17 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             assessment_item,
             logging.ERROR,
             f"shares identifier '{identifier}' with another item",
+        )
+        return True
+
+    def _skip_unpackageable_id(self, assessment_item) -> bool:
+        if (
+            assessment_item.type == exercises.QTI
+            or qti_package_identifier(assessment_item) is not None
+        ):
+            return False
+        self._log_exclusion(
+            assessment_item, logging.ERROR, "has an id that is not 32 hex digits"
         )
         return True
 
@@ -265,14 +290,19 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
     def process_assessment_item(self, assessment_item):
         if self._skip_identifier_clash(assessment_item):
             return None
-        if assessment_item.type == exercises.PERSEUS_QUESTION:
-            return self._create_perseus_custom_interaction(assessment_item)
         # Checked before processing, which writes the item's images to the
         # package, and again after, which can blank an image-only answer.
-        if self._skip_answerless_input(
-            assessment_item, json.loads(assessment_item.answers)
+        if (
+            assessment_item.type != exercises.PERSEUS_QUESTION
+            and self._skip_answerless_input(
+                assessment_item, json.loads(assessment_item.answers)
+            )
         ):
             return None
+        if self._skip_unpackageable_id(assessment_item):
+            return None
+        if assessment_item.type == exercises.PERSEUS_QUESTION:
+            return self._create_perseus_custom_interaction(assessment_item)
         return super().process_assessment_item(assessment_item)
 
     def _create_perseus_custom_interaction(self, assessment_item) -> None:
@@ -355,13 +385,13 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             os.path.basename(image["name"]): image["name"] for image in image_entries
         }
         try:
-            item_xml = rewrite_qti_media_paths(result.xml, path_by_filename)
-        except etree.XMLSyntaxError as e:
-            logging.error(
-                f"QTI item {assessment_item.assessment_id} on node {self.ccnode.pk} "
-                f"is not well-formed XML and will be excluded from the package: {e}"
+            parse_qti_xml(result.xml)
+        except (etree.XMLSyntaxError, UnicodeEncodeError) as e:
+            self._log_exclusion(
+                assessment_item, logging.ERROR, f"is not well-formed XML ({e})"
             )
             return None
+        item_xml = rewrite_qti_media_paths(result.xml, path_by_filename)
         file_dependencies = list(
             dict.fromkeys(path_by_filename.get(d, d) for d in result.file_dependencies)
         )
