@@ -112,6 +112,9 @@ READABLE_PERSEUS_INPUT_ANSWERS = [
     ([ZERO_SIZE_IMAGE, "4"], [4]),
 ]
 
+# Native float answers Kolibri's Number() does not read.
+UNREADABLE_NATIVE_FLOAT_ANSWERS = ["1_000", "1_0E3", "٥", "５", "1/2", "1,000", "50%"]
+
 QTI_EXTRA_FIELDS = {
     "options": {
         "completion_criteria": {
@@ -1570,6 +1573,40 @@ class ExportChannelTestCase(ExportChannelTestBase):
             published_unit.assessmentmetadata.exists(),
             "UNIT topic should NOT have assessment metadata",
         )
+
+
+class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
+    def setUp(self):
+        super().setUp()
+        self.content_channel = channel()
+        parent = self.content_channel.main_tree
+
+        self._create_native_qti_exercise(
+            "Native QTI Unreadable Floats Exercise",
+            [
+                VALID_CHOICE_ITEM,
+                _text_item("single", ["42", "1/2"], identifier="item_text_mixed"),
+            ]
+            + [
+                _text_item("single", [answer], identifier=f"item_text_{index}")
+                for index, answer in enumerate(UNREADABLE_NATIVE_FLOAT_ANSWERS)
+            ],
+            parent,
+        )
+
+        set_channel_icon_encoding(self.content_channel)
+        self.tempdb = create_content_database(
+            self.content_channel, True, self.admin_user.id, True
+        )
+        set_active_content_database(self.tempdb)
+
+    def test_native_unreadable_float_entry_left_out_of_both_archives(self):
+        title = "Native QTI Unreadable Floats Exercise"
+        self._assert_archive_ids_match_assessment_metadata(title, 1)
+        node = cc.ContentNode.objects.get(title=title)
+        self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
+        for item in node.assessment_items.all():
+            self.assertTrue(validate_qti_item(item.raw_data).is_valid)
 
 
 class IdentifierClashPublishTestCase(ExportChannelTestBase):

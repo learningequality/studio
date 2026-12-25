@@ -40,6 +40,9 @@ from contentcuration.utils.assessment.qti.media import rewrite_qti_sized_image_p
 from contentcuration.utils.assessment.qti.media import set_qti_item_language
 from contentcuration.utils.assessment.qti.media import strip_studio_attributes
 from contentcuration.utils.assessment.qti.perseus_derive import (
+    declares_unreadable_number,
+)
+from contentcuration.utils.assessment.qti.perseus_derive import (
     is_answerless_numeric_entry,
 )
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
@@ -73,6 +76,8 @@ def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
             f"line {e.line}, column {e.column}: {e.message}" for e in result.errors
         )
         return logging.ERROR, f"failed schema validation ({error_messages})"
+    if declares_unreadable_number(raw_data):
+        return logging.WARNING, "has a correct response that is not a number"
     if is_answerless_numeric_entry(raw_data):
         return logging.WARNING, _ANSWERLESS_REASON
     return None
