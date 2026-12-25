@@ -108,5 +108,5 @@ export function holdsOnlyHints(catalogInfo) {
  * @returns {boolean}
  */
 export function hintHasContent(hint) {
-  return hasRichTextContent(hint.content);
+  return hasRichTextContent(hint.content, { includeHorizontalRules: true });
 }

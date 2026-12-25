@@ -21,10 +21,14 @@ export function useImageHandling(editor, getModalElement) {
     cleanup,
   } = useModalPositioning(getModalElement);
 
+  const invalidateEditingImage = () => {
+    editingNodePos.value = null;
+  };
+
   const closeModal = () => {
     modalMode.value = null;
     modalInitialData.value = {};
-    editingNodePos.value = null;
+    invalidateEditingImage();
     closeModalBase();
     editor.value?.commands.focus();
   };
@@ -37,6 +41,15 @@ export function useImageHandling(editor, getModalElement) {
     openModal({ targetElement });
   };
 
+  const followEditingImage = ({ transaction }) => {
+    const pos = editingNodePos.value;
+    if (pos === null || !transaction.docChanged) return;
+    const from = transaction.mapping.map(pos, 1);
+    const to = transaction.mapping.map(pos + 1, -1);
+    if (to - from === 1) editingNodePos.value = from;
+    else invalidateEditingImage();
+  };
+
   const openEditModal = ({ pos, attrs }) => {
     editingNodePos.value = pos;
     modalInitialData.value = { ...attrs };
@@ -44,34 +57,65 @@ export function useImageHandling(editor, getModalElement) {
     openModal({ centered: true }); // Edit mode is always centered
   };
 
-  const handleInsert = async data => {
+  const scaledAxis = (length, from, to) => Math.max(1, Math.round((length * to) / from));
+
+  const fittedSize = previewImage => {
+    const { naturalWidth, naturalHeight } = previewImage || {};
+    if (!naturalWidth || !naturalHeight) return {};
+    const width = Math.min(naturalWidth, editor.value.view.dom.clientWidth);
+    return width > 0 ? { width, height: scaledAxis(width, naturalWidth, naturalHeight) } : {};
+  };
+
+  const handleInsert = (data, previewImage) => {
     if (!data.src || !editor?.value) return;
-    editor.value.chain().focus().setImage(data).run();
+    editor.value
+      .chain()
+      .focus()
+      .setImage({ ...data, ...fittedSize(previewImage) })
+      .run();
     closeModal();
   };
 
-  const handleUpdate = newAttrs => {
-    if (editingNodePos.value !== null && editor?.value) {
-      editor.value
-        .chain()
-        .focus()
-        .updateAttributes('image', newAttrs)
-        .setNodeSelection(editingNodePos.value)
-        .run();
+  const getEditingImage = () => {
+    const pos = editingNodePos.value;
+    const doc = editor.value?.state.doc;
+    const image =
+      doc && pos >= 0 && pos !== null && pos < doc.content.size ? doc.nodeAt(pos) : null;
+    return image?.type.name === 'image' &&
+      ['src', 'permanentSrc', 'alt'].every(key => image.attrs[key] === modalInitialData.value[key])
+      ? image
+      : null;
+  };
+
+  const handleUpdate = (newAttrs, previewImage) => {
+    const pos = editingNodePos.value;
+    const image = getEditingImage();
+    if (image) {
+      const { src, width, height } = image.attrs;
+      const { naturalWidth, naturalHeight } = previewImage || {};
+      if (newAttrs.src !== src && naturalWidth && naturalHeight) {
+        if (!width && !height) {
+          newAttrs = { ...newAttrs, ...fittedSize(previewImage) };
+        } else if (Number(width) > 0) {
+          newAttrs = { ...newAttrs, height: scaledAxis(width, naturalWidth, naturalHeight) };
+        } else if (!width && Number.isFinite(Number(height))) {
+          newAttrs = { ...newAttrs, width: scaledAxis(height, naturalHeight, naturalWidth) };
+        }
+      }
+      editor.value.chain().focus().setNodeSelection(pos).updateAttributes('image', newAttrs).run();
     }
     closeModal();
   };
 
   const handleRemove = () => {
-    if (editingNodePos.value !== null && editor?.value) {
-      const node = editor.value.state.doc.nodeAt(editingNodePos.value);
-      if (node) {
-        editor.value
-          .chain()
-          .focus()
-          .deleteRange({ from: editingNodePos.value, to: editingNodePos.value + node.nodeSize })
-          .run();
-      }
+    const pos = editingNodePos.value;
+    const node = getEditingImage();
+    if (node) {
+      editor.value
+        .chain()
+        .focus()
+        .deleteRange({ from: pos, to: pos + node.nodeSize })
+        .run();
     }
     closeModal();
   };
@@ -79,12 +123,14 @@ export function useImageHandling(editor, getModalElement) {
   onMounted(() => {
     if (editor?.value) {
       editor.value.on('open-image-editor', openEditModal);
+      editor.value.on('transaction', followEditingImage);
     }
   });
 
   onUnmounted(() => {
     if (editor?.value) {
       editor.value.off('open-image-editor', openEditModal);
+      editor.value.off('transaction', followEditingImage);
     }
     cleanup();
   });
@@ -97,6 +143,7 @@ export function useImageHandling(editor, getModalElement) {
     isModalOpen,
     openCreateModal,
     closeModal,
+    invalidateEditingImage,
     handleInsert,
     handleUpdate,
     handleRemove,

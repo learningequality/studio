@@ -49,6 +49,14 @@ export class MatchInteractionDescriptor extends InteractionDescriptor {
     };
   }
 
+  richTextFields(state) {
+    return super.richTextFields(state, [
+      ...state.rows,
+      ...state.rows.flatMap(row => row.matches),
+      ...state.distractors,
+    ]);
+  }
+
   /**
    * Parse <qti-match-interaction> body XML + response declarations → MatchState.
    *

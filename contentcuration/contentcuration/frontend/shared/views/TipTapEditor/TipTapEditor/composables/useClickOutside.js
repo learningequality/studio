@@ -31,6 +31,8 @@ export function useClickOutside({
   // A blur caused by a press syncs once the press ends, so the re-render it may cause
   // cannot move the pressed target away before the click.
   let isPressing = false;
+  // The browser sends the click of a press released elsewhere to the nearest common ancestor.
+  let pressStartedInside = false;
   let hasHeldSync = false;
 
   const flushHeldSync = () => {
@@ -48,11 +50,15 @@ export function useClickOutside({
     }
   });
 
-  const handlePointerdown = () => {
+  const handlePointerdown = event => {
     isPressing = true;
+    pressStartedInside = Boolean(container.value?.contains(event.target));
   };
 
   const handlePointerEnd = () => {
+    setTimeout(() => {
+      if (!isPressing) pressStartedInside = false;
+    });
     isPressing = false;
     // Covers a press that ends without a click.
     setTimeout(flushHeldSync);
@@ -62,7 +68,12 @@ export function useClickOutside({
   // still count, and so this runs before the click's own handlers.
   const handleClick = event => {
     const root = container.value;
-    const isOutside = isEditing() && root && !root.contains(event.target) && !hasOpenPopup(root);
+    const isOutside =
+      isEditing() &&
+      root &&
+      !pressStartedInside &&
+      !root.contains(event.target) &&
+      !hasOpenPopup(root);
     if (!isOutside) {
       flushHeldSync();
       return;
@@ -88,6 +99,7 @@ export function useClickOutside({
   const listen = () => {
     if (isListening) return;
     isListening = true;
+    pressStartedInside = false;
     listeners.forEach(([type, handler]) => document.addEventListener(type, handler, true));
   };
 

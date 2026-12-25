@@ -81,6 +81,23 @@ describe('QTIEditor', () => {
       expect(editButton()).toHaveFocus();
     });
 
+    it('enables Edit on the first render of a list of editable rich-text questions', () => {
+      const raw_data = VALID_CHOICE_ITEM_DOCUMENT.replace(
+        'Pick one.',
+        '<strong>Pick one.</strong>',
+      );
+      renderComponent(
+        Array.from({ length: 24 }, (_, index) => ({
+          ...QTI_ITEM,
+          raw_data,
+          assessment_id: `question-${index}`,
+        })),
+      );
+      const editActions = screen.getAllByRole('button', { name: toolbarLabelEdit$() });
+      expect(editActions).toHaveLength(24);
+      editActions.forEach(action => expect(action).toBeEnabled());
+    });
+
     it('offers no Edit action on a question that is already open', async () => {
       renderComponent([QTI_ITEM]);
       await fireEvent.click(editButton());

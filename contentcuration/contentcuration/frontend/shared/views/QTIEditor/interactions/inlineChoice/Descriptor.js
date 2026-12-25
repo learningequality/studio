@@ -7,6 +7,7 @@ import {
   importInlineChoiceContent,
 } from './convert';
 import { validateInlineChoiceInteraction } from './validation';
+import { InlineChoiceNode } from './InlineChoiceNode';
 
 /**
  * Owns all inline-choice-specific interaction logic: schema, parse, buildXML, validate.
@@ -56,6 +57,10 @@ class InlineChoiceInteractionDescriptor extends InteractionDescriptor {
   /** @returns {{ baseType: string, cardinality: string }} */
   getResponseDeclarationSchema() {
     return { baseType: BaseType.IDENTIFIER, cardinality: Cardinality.SINGLE };
+  }
+
+  richTextFields(state) {
+    return [...super.richTextFields(state), { html: state.passage, passageNode: InlineChoiceNode }];
   }
 
   /**

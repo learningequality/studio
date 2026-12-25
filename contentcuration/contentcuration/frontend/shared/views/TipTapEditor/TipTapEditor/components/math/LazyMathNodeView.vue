@@ -4,8 +4,12 @@
     as="span"
     class="math-node-wrapper"
   >
+    <span
+      v-if="!node.attrs.latex"
+      :dir="mathDirection"
+    >{{ mathText }}</span>
     <div
-      v-if="!mathComponentLoaded"
+      v-else-if="!mathComponentLoaded"
       class="math-loading"
       @click="openEditor"
     >
@@ -19,6 +23,8 @@
       :getPos="getPos"
       :updateAttributes="updateAttributes"
       :deleteNode="deleteNode"
+      :fallbackText="mathText || node.attrs.latex"
+      :fallbackDirection="mathDirection"
     />
   </NodeViewWrapper>
 
@@ -27,8 +33,9 @@
 
 <script>
 
-  import { defineComponent, ref, onMounted } from 'vue';
+  import { computed, defineComponent, ref, watch } from 'vue';
   import { NodeViewWrapper } from '@tiptap/vue-2';
+  import { mathMLText, parseMathML } from '../../utils/mathml';
 
   export default defineComponent({
     name: 'LazyMathNodeView',
@@ -38,6 +45,7 @@
     setup(props) {
       const mathComponentLoaded = ref(false);
       const MathNodeViewComponent = ref(null);
+      const math = computed(() => parseMathML(props.node.attrs.mathml));
 
       // Must have all props defined to match the original component
       const openEditor = () => {
@@ -47,7 +55,7 @@
         });
       };
 
-      onMounted(async () => {
+      const loadMathComponent = async () => {
         try {
           // Load the actual MathNodeView component
           const { default: MathNodeView } = await import(
@@ -59,9 +67,20 @@
           // eslint-disable-next-line no-console
           console.error('Failed to load MathLive:', error);
         }
-      });
+      };
+
+      // ProseMirror can reuse this view for another formula.
+      watch(
+        () => Boolean(props.node.attrs.latex),
+        hasLatex => {
+          if (hasLatex && !mathComponentLoaded.value) loadMathComponent();
+        },
+        { immediate: true },
+      );
 
       return {
+        mathText: computed(() => mathMLText(math.value)),
+        mathDirection: computed(() => math.value?.getAttribute('dir') || 'auto'),
         mathComponentLoaded,
         MathNodeViewComponent,
         openEditor,

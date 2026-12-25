@@ -1,3 +1,4 @@
+import uniqBy from 'lodash/uniqBy';
 import { QtiInteraction, QuestionType, BaseType, Cardinality } from '../../constants';
 import { InteractionDescriptor } from '../InteractionDescriptor';
 import { parseAssociateInteraction, buildAssociateInteractionXML } from './parse';
@@ -46,6 +47,11 @@ export class AssociateInteractionDescriptor extends InteractionDescriptor {
       baseType: BaseType.PAIR,
       cardinality: Cardinality.MULTIPLE,
     };
+  }
+
+  richTextFields(state) {
+    const options = [...state.pairs.flat(), ...state.distractors];
+    return super.richTextFields(state, uniqBy(options, 'content'));
   }
 
   /**

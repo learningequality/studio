@@ -348,7 +348,7 @@ describe('TextEntryEditor — emits', () => {
     expect(updates(emitted)).toHaveLength(0);
   });
 
-  it('emits a stored answer that is not canonical once on opening', async () => {
+  it('reports the displayed canonical answer as stored on opening', async () => {
     const { emitted, updateProps } = renderEditor({
       interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', '1.50')),
       questionType: QuestionType.NUMERIC,
@@ -356,8 +356,10 @@ describe('TextEntryEditor — emits', () => {
       mode: 'view',
     });
     await updateProps({ mode: 'edit' });
+    expect(answerInputs()[0]).toHaveValue('1.5');
+    expect(updates(emitted)).toEqual([[expect.any(Object), { stored: true }]]);
+    await updateProps({ mode: 'view' });
     expect(updates(emitted)).toHaveLength(1);
-    expect(updates(emitted)[0][0].responseDeclarations[0]).toContain('<qti-value>1.5</qti-value>');
   });
 
   it('stores a numeric answer typed in the exercise language as xsd:double', async () => {
@@ -400,19 +402,21 @@ describe('TextEntryEditor — emits', () => {
       ].map(([stored, canonical]) => [language, stored, canonical]),
     ),
   )(
-    'stores a stored xsd:double opened in %s (%s) as its canonical form (%s)',
+    'reports a canonical xsd:double in %s (%s → %s) as stored on opening',
     async (language, stored, canonical) => {
       const { emitted, updateProps } = renderEditor({
         interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', stored)),
         questionType: QuestionType.NUMERIC,
         language,
+        mode: 'view',
       });
-      await updateProps({ mode: 'view' });
       await updateProps({ mode: 'edit' });
 
-      for (const [payload] of emitted()['update:interaction']) {
-        expect(payload.responseDeclarations[0]).toContain(`<qti-value>${canonical}</qti-value>`);
-      }
+      expect(updates(emitted)).toEqual([[expect.any(Object), { stored: true }]]);
+      const [payload] = updates(emitted)[0];
+      expect(payload.responseDeclarations[0]).toContain(`<qti-value>${canonical}</qti-value>`);
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
     },
   );
 
@@ -480,16 +484,19 @@ describe('TextEntryEditor — emits', () => {
     ['en', '1,234', '1234'],
     ['de', '1.234,5', '1234.5'],
   ])(
-    'rewrites a stored answer in %s that is not xsd:double (%s) as the number it reads as',
-    (language, stored, expected) => {
-      const { emitted } = renderEditor({
+    'reports a canonical locale-formatted answer in %s (%s) as stored on opening',
+    async (language, stored, expected) => {
+      const { emitted, updateProps } = renderEditor({
         interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', stored)),
         questionType: QuestionType.NUMERIC,
         language,
       });
 
-      const [latest] = emitted()['update:interaction'].at(-1);
-      expect(latest.responseDeclarations[0]).toContain(`<qti-value>${expected}</qti-value>`);
+      expect(updates(emitted)).toEqual([[expect.any(Object), { stored: true }]]);
+      const [payload] = updates(emitted)[0];
+      expect(payload.responseDeclarations[0]).toContain(`<qti-value>${expected}</qti-value>`);
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
     },
   );
 
@@ -548,10 +555,30 @@ describe('TextEntryEditor — emits', () => {
 
       expect(answerInputs()[0]).toHaveValue(shown);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      const [latest] = emitted()['update:interaction'].at(-1);
-      expect(latest.responseDeclarations[0]).toContain(`<qti-value>${saved}</qti-value>`);
+      expect(updates(emitted)).toEqual([[expect.any(Object), { stored: true }]]);
+      const [payload] = updates(emitted)[0];
+      expect(payload.responseDeclarations[0]).toContain(`<qti-value>${saved}</qti-value>`);
+      await updateProps({ mode: 'view' });
+      expect(updates(emitted)).toHaveLength(1);
     },
   );
+
+  it('reports normalization as stored when the language changes as the card opens', async () => {
+    const { emitted, updateProps } = renderEditor({
+      interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, NUMERIC_DECL.replace('42', '1,234.5')),
+      questionType: QuestionType.NUMERIC,
+      language: 'fr',
+      mode: 'view',
+      showAnswers: true,
+    });
+    await updateProps({ mode: 'edit', language: 'en' });
+
+    expect(answerInputs()[0]).toHaveValue('1234.5');
+    expect(updates(emitted)).toEqual([[expect.any(Object), { stored: true }]]);
+    expect(updates(emitted)[0][0].responseDeclarations[0]).toContain(
+      '<qti-value>1234.5</qti-value>',
+    );
+  });
 
   it.each([
     ['fr', '1E3', '1000'],

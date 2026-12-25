@@ -118,6 +118,19 @@ describe('useClickOutside', () => {
       expect(close).not.toHaveBeenCalled();
     });
 
+    it('stays open when a press that starts inside is released outside', async () => {
+      const user = userEvent.setup();
+      const { close } = renderHarness();
+
+      await user.pointer({ keys: '[MouseLeft>]', target: button('Inside') });
+      await user.pointer({ keys: '[/MouseLeft]', target: button('Outside') });
+      expect(close).not.toHaveBeenCalled();
+
+      button('Outside').focus();
+      await user.keyboard('{Enter}');
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
     it('stays open on a click outside while one of its menus is open', async () => {
       const user = userEvent.setup();
       const { close, updateProps } = renderHarness();

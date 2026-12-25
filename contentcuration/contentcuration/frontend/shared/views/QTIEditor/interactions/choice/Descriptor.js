@@ -65,6 +65,11 @@ export class ChoiceInteractionDescriptor extends InteractionDescriptor {
         questionType === QuestionType.SINGLE_SELECT ? Cardinality.SINGLE : Cardinality.MULTIPLE,
     };
   }
+
+  richTextFields(state) {
+    return super.richTextFields(state, state.choices);
+  }
+
   /**
    * Parse <qti-choice-interaction> body XML + response declarations → ChoiceState.
    *

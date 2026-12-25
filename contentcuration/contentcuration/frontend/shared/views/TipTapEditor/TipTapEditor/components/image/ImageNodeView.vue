@@ -53,8 +53,8 @@
         tabindex="0"
         role="slider"
         aria-label="Resize image"
-        aria-valuemin="50"
-        :aria-valuenow="width"
+        :aria-valuemin="resizeMinWidth"
+        :aria-valuenow="resizeWidth"
         data-copy-ignore
         @mousedown.prevent="onResizeStart"
         @keydown.prevent="onResizeKeyDown"
@@ -67,7 +67,7 @@
 
 <script>
 
-  import { defineComponent, ref, computed, onUnmounted, onMounted, watch } from 'vue';
+  import { defineComponent, ref, computed, nextTick, onUnmounted, onMounted, watch } from 'vue';
   import { NodeViewWrapper } from '@tiptap/vue-2';
   import debounce from 'lodash/debounce';
 
@@ -83,10 +83,14 @@
       const imageRef = ref(null);
       const containerRef = ref(null);
       const resizeHandleRef = ref(null);
+      const naturalWidth = ref(0);
       const naturalAspectRatio = ref(null);
       const minWidth = 50;
       const compactThreshold = 200;
       let resizeListeners = null;
+      let awaitingResizeHeight = false;
+      const resizeWidthFloor = ref(minWidth);
+      const renderedWidth = ref(0);
 
       // Compute wrapper style based on textAlign attribute
       const wrapperStyle = computed(() => {
@@ -104,91 +108,124 @@
       });
 
       // Create debounced version of saveSize function
-      const debouncedSaveSize = debounce(() => {
-        props.updateAttributes({
-          width: width.value,
-          height: height.value,
-        });
-      }, 500);
+      const debouncedSaveSize = debounce(saveSize, 500);
+
+      const stopDragging = () => {
+        if (!resizeListeners) return;
+        document.removeEventListener('mousemove', resizeListeners.move);
+        document.removeEventListener('mouseup', resizeListeners.up);
+        resizeListeners = null;
+      };
+
+      const cancelResize = () => {
+        // Cancel any pending debounced calls
+        debouncedSaveSize.cancel();
+        // Clean up any remaining resize listeners
+        stopDragging();
+        awaitingResizeHeight = false;
+      };
 
       // (to work with undo/redo) Watch for external changes to the node's width and height
-      watch(
-        () => props.node.attrs.width,
-        newWidth => {
-          width.value = newWidth;
-        },
-      );
-
-      watch(
-        () => props.node.attrs.height,
-        newHeight => {
-          height.value = newHeight;
-        },
-      );
-
       // Watch for src changes to recalculate aspect ratio
       watch(
-        () => props.node.attrs.src,
-        () => {
-          // Reset aspect ratio when src changes
-          naturalAspectRatio.value = null;
-          // Force image to reload and recalculate dimensions
-          if (imageRef.value) {
-            imageRef.value.onload = onImageLoad;
+        [() => props.node.attrs.width, () => props.node.attrs.height, () => props.node.attrs.src],
+        ([storedWidth, storedHeight, src], [, , previousSrc]) => {
+          if (storedWidth !== width.value || storedHeight !== height.value) cancelResize();
+          width.value = storedWidth;
+          height.value = storedHeight;
+          if (src === previousSrc) {
+            onImageLoad();
+            return;
           }
+          // Reset aspect ratio when src changes
+          naturalWidth.value = 0;
+          naturalAspectRatio.value = null;
+          renderedWidth.value = 0;
+          resizeWidthFloor.value = minWidth;
+          measureNonPixelWidth();
         },
       );
 
+      const completeResizeHeight = () => {
+        if (
+          !awaitingResizeHeight ||
+          !height.value ||
+          width.value !== props.node.attrs.width ||
+          !props.editor.isEditable
+        )
+          return;
+        awaitingResizeHeight = false;
+        const { state, view } = props.editor;
+        view.dispatch(
+          state.tr
+            .setNodeAttribute(props.getPos(), 'height', height.value)
+            .setMeta('addToHistory', false),
+        );
+      };
+
       const onImageLoad = () => {
-        if (imageRef.value && imageRef.value.naturalWidth && imageRef.value.naturalHeight) {
-          naturalAspectRatio.value = imageRef.value.naturalWidth / imageRef.value.naturalHeight;
+        const image = imageRef.value;
+        if (!image?.naturalWidth || !image.naturalHeight) return;
+        naturalWidth.value = image.naturalWidth;
+        naturalAspectRatio.value = image.naturalWidth / image.naturalHeight;
 
+        if (!width.value && !height.value) {
           // If no dimensions are set, use natural dimensions but constrain to editor width
-          if (!width.value && !height.value) {
-            // Get the editor's actual container width
-            const editorContainer = props.editor.view.dom.closest('.editor-container');
-            const editorWidth = editorContainer
-              ? editorContainer.offsetWidth
-              : window.innerWidth * 0.4; // fallback: 40% of viewport width
-
-            const maxWidth = Math.min(imageRef.value.naturalWidth, editorWidth);
-
-            width.value = maxWidth;
-            height.value = Math.round(maxWidth / naturalAspectRatio.value);
-
-            saveSize();
-          } else if (width.value && !height.value) {
-            // If we have width but no height, calculate height
-            height.value = calculateProportionalHeight(width.value);
-            saveSize();
-          } else if (!width.value && height.value) {
-            // If we have height but no width, calculate width
-            width.value = Math.round(height.value * naturalAspectRatio.value);
-            saveSize();
-          }
+          renderedWidth.value = fittedWidth();
+        } else if (Number(width.value) > 0 && !height.value) {
+          // If we have width but no height, calculate height
+          height.value = calculateProportionalHeight(width.value);
+          if (!resizeListeners) completeResizeHeight();
+        } else if (!width.value && Number(height.value) > 0) {
+          // If we have height but no width, calculate width
+          width.value = Math.max(1, Math.round(height.value * naturalAspectRatio.value));
         }
       };
 
-      const styleWidth = computed(() => (width.value ? `${width.value}px` : 'auto'));
-      const isCompact = computed(() => width.value < compactThreshold);
-
-      const saveSize = () => {
-        props.updateAttributes({
-          width: width.value,
-          height: height.value,
-        });
+      const styleWidth = computed(() => {
+        const displayWidth = width.value || naturalWidth.value;
+        return displayWidth ? (Number(displayWidth) ? `${displayWidth}px` : displayWidth) : 'auto';
+      });
+      const resizeWidth = computed(() => Number(width.value) || renderedWidth.value || minWidth);
+      const isCompact = computed(() => resizeWidth.value < compactThreshold);
+      const resizeMinWidth = computed(() => Math.min(resizeWidthFloor.value, resizeWidth.value));
+      const fittedWidth = () =>
+        Math.min(naturalWidth.value, props.editor.view.dom.clientWidth || naturalWidth.value);
+      const measureWidth = () => {
+        renderedWidth.value = containerRef.value?.offsetWidth || fittedWidth();
       };
+      // TipTap mounts node views detached, where every offsetWidth is 0.
+      const measureNonPixelWidth = () => {
+        if (width.value && !Number(width.value)) nextTick(measureWidth);
+      };
+      const prepareResize = () => {
+        if (!Number(width.value)) measureWidth();
+        resizeWidthFloor.value = resizeMinWidth.value;
+        return resizeWidth.value;
+      };
+      const clampWidth = candidate =>
+        Math.max(1, Math.round(Math.max(resizeMinWidth.value, candidate)));
+
+      function saveSize() {
+        if (width.value && height.value === null) {
+          height.value = calculateProportionalHeight(width.value);
+        }
+        const size = { width: width.value, height: height.value };
+        if (size.width === props.node.attrs.width && size.height === props.node.attrs.height)
+          return;
+        awaitingResizeHeight = size.height === null;
+        props.updateAttributes(size);
+      }
 
       const calculateProportionalHeight = newWidth => {
-        if (naturalAspectRatio.value) {
-          return Math.round(newWidth / naturalAspectRatio.value);
-        }
-        // Fallback: try to get aspect ratio directly from the image element
-        if (imageRef.value && imageRef.value.naturalWidth && imageRef.value.naturalHeight) {
-          const ratio = imageRef.value.naturalWidth / imageRef.value.naturalHeight;
-          return Math.round(newWidth / ratio);
-        }
-        return null;
+        const image = imageRef.value;
+        const ratio =
+          naturalAspectRatio.value ||
+          // Fallback: try to get aspect ratio directly from the image element
+          (image?.naturalWidth && image.naturalHeight
+            ? image.naturalWidth / image.naturalHeight
+            : null);
+        return ratio ? Math.max(1, Math.round(newWidth / ratio)) : null;
       };
 
       const isEndAligned = computed(() => props.node.attrs.textAlign === 'right');
@@ -200,29 +237,23 @@
         const growthPerPixel =
           (isHandleOnLeft() ? -1 : 1) * (props.node.attrs.textAlign === 'center' ? 2 : 1);
         const startX = startEvent.clientX;
-        const startWidth = width.value || containerRef.value.offsetWidth;
+        debouncedSaveSize.flush();
+        const startWidth = prepareResize();
+        stopDragging();
 
         const onMouseMove = moveEvent => {
           const deltaX = moveEvent.clientX - startX;
           const newWidth = startWidth + growthPerPixel * deltaX;
 
-          const clampedWidth = Math.max(minWidth, newWidth);
-
-          // Batch DOM updates
-          requestAnimationFrame(() => {
-            width.value = clampedWidth;
-            height.value = calculateProportionalHeight(clampedWidth);
-          });
+          width.value = clampWidth(newWidth);
+          height.value = calculateProportionalHeight(width.value);
         };
 
         const onMouseUp = () => {
           // Clean up listeners
-          if (resizeListeners) {
-            document.removeEventListener('mousemove', resizeListeners.move);
-            document.removeEventListener('mouseup', resizeListeners.up);
-            resizeListeners = null;
-          }
-          saveSize();
+          stopDragging();
+          if (resizeWidth.value !== startWidth) saveSize();
+          else completeResizeHeight();
         };
 
         // Store listeners for proper cleanup
@@ -237,36 +268,22 @@
       };
 
       const onResizeKeyDown = event => {
-        const step = 10;
-        // Use ref instead of DOM query
-        const currentWidth = width.value || containerRef.value.offsetWidth;
-        let newWidth = currentWidth;
-
-        const handleOnLeft = isHandleOnLeft();
-        const growKey = handleOnLeft ? 'ArrowLeft' : 'ArrowRight';
-        const shrinkKey = handleOnLeft ? 'ArrowRight' : 'ArrowLeft';
-
-        if (event.key === growKey) {
-          newWidth = currentWidth + step;
-        } else if (event.key === shrinkKey) {
-          newWidth = currentWidth - step;
-        } else if (event.key === 'Escape' || event.key === 'Enter') {
+        if (event.key === 'Escape' || event.key === 'Enter') {
           // Use ref instead of DOM query
           resizeHandleRef.value?.blur();
           const endPosition = props.getPos() + props.node.nodeSize;
           props.editor.chain().focus().insertContentAt(endPosition, { type: 'paragraph' }).run();
           return;
-        } else {
-          return;
         }
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
 
-        const clampedWidth = Math.max(minWidth, newWidth);
+        const startWidth = prepareResize();
+        const grows = (event.key === 'ArrowLeft') === isHandleOnLeft();
+        const clampedWidth = clampWidth(startWidth + (grows ? 10 : -10));
+        if (clampedWidth === startWidth) return;
 
-        // Batch DOM updates
-        requestAnimationFrame(() => {
-          width.value = clampedWidth;
-          height.value = calculateProportionalHeight(clampedWidth);
-        });
+        width.value = clampedWidth;
+        height.value = calculateProportionalHeight(clampedWidth);
 
         debouncedSaveSize();
       };
@@ -287,25 +304,17 @@
       };
 
       onMounted(() => {
+        measureNonPixelWidth();
         if (imageRef.value && imageRef.value.complete) {
           onImageLoad();
         }
       });
 
-      onUnmounted(() => {
-        // Cancel any pending debounced calls
-        debouncedSaveSize.cancel();
-
-        // Clean up any remaining resize listeners
-        if (resizeListeners) {
-          document.removeEventListener('mousemove', resizeListeners.move);
-          document.removeEventListener('mouseup', resizeListeners.up);
-          resizeListeners = null;
-        }
-      });
+      onUnmounted(cancelResize);
 
       return {
-        width,
+        resizeWidth,
+        resizeMinWidth,
         imageRef,
         containerRef,
         resizeHandleRef,
