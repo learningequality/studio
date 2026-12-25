@@ -1,5 +1,7 @@
+import html
 import unittest
 
+from contentcuration.utils.assessment.markdown import latex_to_mathml
 from contentcuration.utils.assessment.markdown import MathConversionError
 from contentcuration.utils.assessment.markdown import render_markdown
 from contentcuration.utils.assessment.qti import ElementTreeBase
@@ -20,7 +22,7 @@ class TexMathTestMixin:
         )
         expected = (
             "<p>What is the answer to this <em>question</em>? "
-            '<math display="inline">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">'
             "<semantics><mrow><mi>x</mi><mo>·</mo><mi>y</mi><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow>"
             '<annotation encoding="application/x-tex">x\cdot y=z^2</annotation></semantics>'  # noqa W605
             "</math></p>\n"
@@ -36,7 +38,7 @@ class TexMathTestMixin:
         )
         expected = (
             "<p>Here's an equation:</p>\n"
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow>"
             '<annotation encoding="application/x-tex">E = mc^2</annotation></semantics>'
             "</math>"
@@ -60,7 +62,7 @@ class TexMathTestMixin:
             "$$"
         )
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mi>a</mi><mo>=</mo><mi>b</mi><mo>+</mo><mi>c</mi>"
             '<mspace linebreak="newline" /><mi>$</mi><mn>5</mn><mo>=</mo><mi>d</mi><mo>+</mo><mi>e</mi></mrow></mrow>'
             '<annotation encoding="application/x-tex">\n\\begin{aligned}\na = b + c \\\\\n$5 = d + e\n\\end{aligned}\n</annotation></semantics>'
@@ -78,10 +80,25 @@ class TexMathTestMixin:
         markdown_text = "Test this $$\\text{Cost = 1.00 $USD$}$$"
         expected = (
             "<p>Test this "
-            '<math display="inline">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">'
             "<semantics><mrow><mtext>Cost = 1.00 $USD$</mtext></mrow>"
             '<annotation encoding="application/x-tex">\\text{Cost = 1.00 $USD$}</annotation></semantics>'
             "</math></p>\n"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_text_with_markup_characters(self):
+        markdown_text = "$$\\text{a<b}+\\text{c&d}+\\text{e &lt; f}$$"
+        expected = (
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
+            "<semantics><mrow><mtext>a&lt;b</mtext><mo>+</mo>"
+            "<mtext>c&amp;d</mtext><mo>+</mo>"
+            "<mtext>e &amp;lt; f</mtext></mrow>"
+            '<annotation encoding="application/x-tex">'
+            "\\text{a&lt;b}+\\text{c&amp;d}+\\text{e &amp;lt; f}"
+            "</annotation></semantics>"
+            "</math>"
         )
 
         self._assert_conversion(markdown_text, expected)
@@ -92,13 +109,13 @@ class TexMathTestMixin:
         markdown_text = "First: $$a + b$$, then $$c \\times d$$, finally $$e^f$$."
         expected = (
             "<p>First: "
-            '<math display="inline"><semantics><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>'
             '<annotation encoding="application/x-tex">a + b</annotation></semantics></math>'
             ", then "
-            '<math display="inline"><semantics><mrow><mi>c</mi><mo>×</mo><mi>d</mi></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>c</mi><mo>×</mo><mi>d</mi></mrow>'
             '<annotation encoding="application/x-tex">c \\times d</annotation></semantics></math>'
             ", finally "
-            '<math display="inline"><semantics><mrow><msup><mi>e</mi><mi>f</mi></msup></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><msup><mi>e</mi><mi>f</mi></msup></mrow>'
             '<annotation encoding="application/x-tex">e^f</annotation></semantics></math>'
             ".</p>\n"
         )
@@ -116,17 +133,17 @@ class TexMathTestMixin:
         )
         expected = (
             "<p>This is inline math: "
-            '<math display="inline"><semantics><mrow><mi>a</mi><mo>=</mo><mi>b</mi></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>a</mi><mo>=</mo><mi>b</mi></mrow>'
             '<annotation encoding="application/x-tex">a = b</annotation></semantics></math>'
             "</p>\n"
             "<p>And this is block math:</p>\n"
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow>"
             "<mi>n</mi></mrow></munderover><msub><mi>x</mi><mi>i</mi></msub><mo>=</mo><mi>y</mi></mrow>"
             '<annotation encoding="application/x-tex">\sum_{i=1}^{n} x_i = y</annotation></semantics>'  # noqa W605
             "</math>"
             "<p>Back to text with more inline: "
-            '<math display="inline"><semantics><mrow><msup><mi>z</mi><mn>2</mn></msup></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><msup><mi>z</mi><mn>2</mn></msup></mrow>'
             '<annotation encoding="application/x-tex">z^2</annotation></semantics></math>'
             "</p>\n"
         )
@@ -138,7 +155,7 @@ class TexMathTestMixin:
 
         markdown_text = "$$\\sum_{i=1}^{n} x_i$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow>"
             "<mi>n</mi></mrow></munderover><msub><mi>x</mi><mi>i</mi></msub></mrow>"
             '<annotation encoding="application/x-tex">\\sum_{i=1}^{n} x_i</annotation></semantics>'
@@ -153,7 +170,8 @@ class TexMathTestMixin:
         markdown_text = "The sum $$\\sum_{i=1}^{n} x_i$$ is finite."
         expected = (
             "<p>The sum "
-            '<math display="inline"><semantics><mrow><msubsup><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">'
+            "<semantics><mrow><msubsup><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mrow>"
             "<mi>n</mi></mrow></msubsup><msub><mi>x</mi><mi>i</mi></msub></mrow>"
             '<annotation encoding="application/x-tex">\\sum_{i=1}^{n} x_i</annotation></semantics></math>'
             " is finite.</p>\n"
@@ -166,7 +184,7 @@ class TexMathTestMixin:
 
         markdown_text = "$$\\prod_{k=0}^{n} a_k$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><munderover><mo>∏</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mrow>"
             "<mi>n</mi></mrow></munderover><msub><mi>a</mi><mi>k</mi></msub></mrow>"
             '<annotation encoding="application/x-tex">\\prod_{k=0}^{n} a_k</annotation></semantics>'
@@ -180,7 +198,7 @@ class TexMathTestMixin:
 
         markdown_text = "$$\\int_{a}^{b} f(x) dx$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><msubsup><mo>∫</mo><mrow><mi>a</mi></mrow><mrow>"
             '<mi>b</mi></mrow></msubsup><mi>f</mi><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo><mi>d</mi><mi>x</mi></mrow>'
             '<annotation encoding="application/x-tex">\\int_{a}^{b} f(x) dx</annotation></semantics>'
@@ -203,7 +221,7 @@ class TexMathTestMixin:
         markdown_text = "The variable $$x$$ is unknown."
         expected = (
             "<p>The variable "
-            '<math display="inline"><semantics><mrow><mi>x</mi></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>x</mi></mrow>'
             '<annotation encoding="application/x-tex">x</annotation></semantics></math>'
             " is unknown.</p>\n"
         )
@@ -215,10 +233,24 @@ class TexMathTestMixin:
 
         markdown_text = "$$y = mx + b$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>y</mi><mo>=</mo><mi>m</mi><mi>x</mi><mo>+</mo><mi>b</mi></mrow>"
             '<annotation encoding="application/x-tex">y = mx + b</annotation></semantics>'
             "</math>"
+        )
+
+        self._assert_conversion(markdown_text, expected)
+
+    def test_line_starting_and_ending_with_math_is_inline(self):
+        markdown_text = "$$a$$ and $$b$$"
+        expected = (
+            "<p>"
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>a</mi></mrow>'
+            '<annotation encoding="application/x-tex">a</annotation></semantics></math>'
+            " and "
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>b</mi></mrow>'
+            '<annotation encoding="application/x-tex">b</annotation></semantics></math>'
+            "</p>\n"
         )
 
         self._assert_conversion(markdown_text, expected)
@@ -228,7 +260,7 @@ class TexMathTestMixin:
 
         markdown_text = "$$a_b+\\overrightarrow{abc}+\\overleftarrow{abc}\\div\\surd\\overline{abc}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><msub><mi>a</mi><mi>b</mi></msub><mo>+</mo><mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>→</mo></mover><mo>+</mo>"
             '<mover><mrow><mi>a</mi><mi>b</mi><mi>c</mi></mrow><mo>←</mo></mover><mo>÷</mo><mo stretchy="false">√</mo><mover><mrow><mi>a</mi><mi>b</mi>'
             '<mi>c</mi></mrow><mo accent="true">―</mo></mover></mrow>'
@@ -241,7 +273,7 @@ class TexMathTestMixin:
     def test_menclose_becomes_mrow(self):
         markdown_text = "$$\\boxed{3}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mrow><mn>3</mn></mrow></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\boxed{3}</annotation></semantics>'
             "</math>"
@@ -252,7 +284,7 @@ class TexMathTestMixin:
     def test_strike_menclose_becomes_line_through_mrow(self):
         markdown_text = "$$\\frac{6}{\\cancel{3}}\\sout{x}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mfrac><mrow><mn>6</mn></mrow>"
             '<mrow><mrow style="text-decoration: line-through;"><mrow><mn>3</mn></mrow></mrow></mrow></mfrac>'
             '<mrow style="text-decoration: line-through;"><mrow><mi>x</mi></mrow></mrow></mrow>'
@@ -265,7 +297,7 @@ class TexMathTestMixin:
     def test_mathvariant_becomes_math_alphanumeric_symbol(self):
         markdown_text = "$$\\bm{x}\\mathit{y}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mi>𝒙</mi></mrow><mi>𝑦</mi></mrow>"
             '<annotation encoding="application/x-tex">\\bm{x}\\mathit{y}</annotation></semantics>'
             "</math>"
@@ -276,7 +308,7 @@ class TexMathTestMixin:
     def test_mathvariant_styles_greek_symbol_variants(self):
         markdown_text = "$$\\bm{\\phi}\\mathbf{\\vartheta}\\boldsymbol{\\epsilon}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mi>𝝓</mi></mrow><mrow><mi>𝛝</mi></mrow>"
             "<mrow><mi>𝝐</mi></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\bm{\\phi}\\mathbf{\\vartheta}\\boldsymbol{\\epsilon}</annotation></semantics>'
@@ -288,7 +320,7 @@ class TexMathTestMixin:
     def test_sans_serif_greek_does_not_become_bold(self):
         markdown_text = "$$\\mathsf{\\alpha}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mi>α</mi></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\mathsf{\\alpha}</annotation></semantics>'
             "</math>"
@@ -299,7 +331,7 @@ class TexMathTestMixin:
     def test_href_keeps_its_text(self):
         markdown_text = "$$\\href{https://example.com}{x}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mrow><mi>x</mi></mrow></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\href{https://example.com}{x}</annotation></semantics>'
             "</math>"
@@ -310,7 +342,7 @@ class TexMathTestMixin:
     def test_macro_repeating_its_argument_is_expanded(self):
         markdown_text = "$$\\newcommand{\\s}[1]{#1#1}\\s{\\s{x}}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>x</mi><mi>x</mi><mi>x</mi><mi>x</mi></mrow>"
             '<annotation encoding="application/x-tex">\\newcommand{\\s}[1]{#1#1}\\s{\\s{x}}</annotation></semantics>'
             "</math>"
@@ -321,7 +353,7 @@ class TexMathTestMixin:
     def test_mathvariant_becomes_letterlike_symbol(self):
         markdown_text = "$$\\Bbb{R}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mi>ℝ</mi></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\Bbb{R}</annotation></semantics>'
             "</math>"
@@ -332,7 +364,7 @@ class TexMathTestMixin:
     def test_token_wrapping_mrow_becomes_mrow(self):
         markdown_text = "$$x \\mathord{\\times} y$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>x</mi><mrow><mrow>"
             '<mo lspace="0em" rspace="0em">×</mo>'
             "</mrow></mrow><mi>y</mi></mrow>"
@@ -345,7 +377,7 @@ class TexMathTestMixin:
     def test_tex_class_spacing_moves_to_inner_operator(self):
         markdown_text = "$$a\\mathbin{-}b$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>a</mi><mrow><mrow>"
             '<mo lspace="0.22em" rspace="0.22em">−</mo>'
             "</mrow></mrow><mi>b</mi></mrow>"
@@ -358,7 +390,7 @@ class TexMathTestMixin:
     def test_tex_class_spacing_becomes_mspace_without_inner_operator(self):
         markdown_text = "$$a\\mathbin{x}b$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             '<semantics><mrow><mi>a</mi><mrow><mspace width="0.22em" />'
             '<mrow><mi>x</mi></mrow><mspace width="0.22em" /></mrow><mi>b</mi></mrow>'
             '<annotation encoding="application/x-tex">a\\mathbin{x}b</annotation></semantics>'
@@ -370,7 +402,7 @@ class TexMathTestMixin:
     def test_mathvariant_normal_is_kept_on_mi(self):
         markdown_text = "$$\\mathrm{kg}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             '<semantics><mrow><mrow><mi mathvariant="normal">k</mi>'
             '<mi mathvariant="normal">g</mi></mrow></mrow>'
             '<annotation encoding="application/x-tex">\\mathrm{kg}</annotation></semantics>'
@@ -382,7 +414,7 @@ class TexMathTestMixin:
     def test_italic_small_h_becomes_planck_constant(self):
         markdown_text = "$$\\mathit{h}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mrow><mi>ℎ</mi></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\mathit{h}</annotation></semantics>'
             "</math>"
@@ -393,7 +425,7 @@ class TexMathTestMixin:
     def test_styled_text_keeps_its_letters(self):
         markdown_text = "$$\\textbf{bold}\\emph{word}\\mathbf{\\text{ab}}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mtext>bold</mtext><mtext>word</mtext>"
             "<mrow><mtext>ab</mtext></mrow></mrow>"
             '<annotation encoding="application/x-tex">\\textbf{bold}\\emph{word}\\mathbf{\\text{ab}}</annotation></semantics>'
@@ -405,7 +437,7 @@ class TexMathTestMixin:
     def test_mathnormal_becomes_italic(self):
         markdown_text = "$$\\mathnormal{a}+\\mathnormal b\\\\\\mathnormal{c}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>𝑎</mi><mo>+</mo><mi>𝑏</mi>"
             '<mspace linebreak="newline" /><mi>𝑐</mi></mrow>'
             '<annotation encoding="application/x-tex">\\mathnormal{a}+\\mathnormal b\\\\\\mathnormal{c}</annotation></semantics>'
@@ -417,7 +449,7 @@ class TexMathTestMixin:
     def test_escaped_backslash_before_mathnormal_is_not_a_command(self):
         markdown_text = "$$\\\\mathnormal$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             '<semantics><mrow><mspace linebreak="newline" />'
             + "".join(f"<mi>{letter}</mi>" for letter in "mathnormal")
             + '</mrow><annotation encoding="application/x-tex">\\\\mathnormal</annotation></semantics>'
@@ -429,8 +461,8 @@ class TexMathTestMixin:
     def test_border_color_is_dropped(self):
         markdown_text = "$$\\fcolorbox{red}{white}{3}$$"
         expected = (
-            '<math display="block">'
-            '<semantics><mrow><mpadded mathbackground="white"><mtext>3</mtext></mpadded></mrow>'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
+            '<semantics><mrow><mpadded mathbackground="#ffffff"><mtext>3</mtext></mpadded></mrow>'
             '<annotation encoding="application/x-tex">\\fcolorbox{red}{white}{3}</annotation></semantics>'
             "</math>"
         )
@@ -440,7 +472,7 @@ class TexMathTestMixin:
     def test_hex_prefixed_unicode_becomes_character(self):
         markdown_text = "$$\\unicode{0x221E}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>∞</mi></mrow>"
             '<annotation encoding="application/x-tex">\\unicode{0x221E}</annotation></semantics>'
             "</math>"
@@ -451,7 +483,7 @@ class TexMathTestMixin:
     def test_decimal_unicode_becomes_character(self):
         markdown_text = "$$\\unicode{8734}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             "<semantics><mrow><mi>∞</mi></mrow>"
             '<annotation encoding="application/x-tex">\\unicode{8734}</annotation></semantics>'
             "</math>"
@@ -462,7 +494,7 @@ class TexMathTestMixin:
     def test_named_math_space_becomes_em_length(self):
         markdown_text = "$$a\\thickspace b\\!c$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             '<semantics><mrow><mi>a</mi><mspace width="0.278em" /><mi>b</mi>'
             '<mspace width="-0.167em" /><mi>c</mi></mrow>'
             '<annotation encoding="application/x-tex">a\\thickspace b\\!c</annotation></semantics>'
@@ -474,7 +506,7 @@ class TexMathTestMixin:
     def test_pseudo_unit_length_is_dropped(self):
         markdown_text = "$$\\llap{a}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             '<semantics><mrow><mpadded width="0px"><mtext>a</mtext></mpadded></mrow>'
             '<annotation encoding="application/x-tex">\\llap{a}</annotation></semantics>'
             "</math>"
@@ -485,7 +517,7 @@ class TexMathTestMixin:
     def test_align_rows_become_mtable_without_table_attributes(self):
         markdown_text = "$$\\begin{align}a&=b\\\\c&=d\\end{align}$$"
         expected = (
-            '<math display="block">'
+            '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">'
             '<semantics><mrow><mtable displaystyle="true">'
             '<mtr><mtd style="text-align: right;"><mi>a</mi></mtd>'
             '<mtd style="text-align: left;"><mi /><mo>=</mo><mi>b</mi></mtd><mtd><mtext>(1)</mtext></mtd></mtr>'
@@ -566,6 +598,124 @@ class MathConversionErrorTests(unittest.TestCase):
             with self.subTest(latex=latex):
                 with self.assertRaisesRegex(MathConversionError, "too much LaTeX"):
                     render_markdown(f"$${latex}$$")
+
+
+class UnconvertibleMathTests(unittest.TestCase):
+    def test_math_without_an_equivalent_renders_as_its_source(self):
+        for latex in (
+            r"\foo{a<b}",
+            r"\left\foo x\right)",
+            r"\frac{x}",
+        ):
+            with self.subTest(latex=latex):
+                with self.assertLogs(
+                    "contentcuration.utils.assessment.markdown", "WARNING"
+                ):
+                    rendered = render_markdown(f"It is $${latex}$$ here.")
+                self.assertEqual(
+                    rendered, f"<p>It is $${html.escape(latex)}$$ here.</p>\n"
+                )
+
+    def test_ampersands_latex2mathml_reads_still_convert(self):
+        cell = '<mtd style="text-align: left;"><mi>{}</mi></mtd>'
+        for latex, expected in (
+            (r"a \& b", "<mi>a</mi><mi>&amp;</mi><mi>b</mi>"),
+            (
+                r"\begin{cases}a&b\\c&d\end{cases}",
+                f"<mtable><mtr>{cell.format('a')}{cell.format('b')}</mtr>"
+                f"<mtr>{cell.format('c')}{cell.format('d')}</mtr></mtable>",
+            ),
+        ):
+            with self.subTest(latex=latex):
+                self.assertIn(expected, latex_to_mathml(latex))
+
+    def test_colors_and_lengths_outside_the_mathml_schema_convert(self):
+        for latex, expected in (
+            (r"\color{orange}{x}", '<mstyle mathcolor="#ffa500"><mrow><mi>x</mi>'),
+            (r"\color{BurntOrange}{x}", "<mstyle><mrow><mi>x</mi>"),
+            (
+                r"\textcolor{red}{x}+y",
+                '<mstyle mathcolor="#ff0000"><mrow><mi>x</mi></mrow></mstyle></mrow>'
+                "<mo>+</mo><mi>y</mi>",
+            ),
+            (
+                r"\textcolor{dark-grey}{x}",
+                '<mstyle mathcolor="#696969"><mrow><mi>x</mi>',
+            ),
+            (
+                r"\color{light-grey}{x}",
+                '<mstyle mathcolor="#d3d3d3"><mrow><mi>x</mi>',
+            ),
+            (
+                r"\colorbox{orange}{\textcolor{red}{$ x $}\textcolor{red}{ a\&b }}",
+                '<mstyle mathcolor="#ff0000"><mrow><mtext>\xa0a&amp;b\xa0</mtext></mrow>',
+            ),
+            (
+                r"\colorbox{red}{a \colorbox{blue}{b} c}",
+                '<mrow><mtext>a\xa0</mtext><mpadded mathbackground="#0000ff">'
+                "<mtext>b</mtext></mpadded><mtext>\xa0c</mtext></mrow>",
+            ),
+            (
+                r"\colorbox{yellow}{x}",
+                '<mpadded mathbackground="#ffff00"><mtext>x</mtext></mpadded>',
+            ),
+            (r"\colorbox{yellow}{x^2'}", "<mtext>x^2'</mtext>"),
+            (r"\colorbox{yellow}{50%}", "<mtext>50%</mtext>"),
+            (
+                r"\newcommand{\hl}[1]{\colorbox{yellow}{a #1}}\hl{x}+y",
+                "<mrow><mtext>a\xa0</mtext><mi>x</mi></mrow><mo>+</mo><mi>y</mi>",
+            ),
+            (
+                r"\colorbox{red}{$a\colorbox{blue}{$b$}$}",
+                "<mrow><mi>a</mi><mrow><mi>b</mi></mrow></mrow>",
+            ),
+            (
+                r"\colorbox{red}{\text{a {b}}}",
+                "<mrow><mtext>a\xa0</mtext><mrow><mtext>b</mtext></mrow></mrow>",
+            ),
+            (
+                r"\text{a\textcolor{red}{b}c}",
+                '<mtext>a</mtext><mrow><mstyle mathcolor="#ff0000"><mrow><mtext>b</mtext>'
+                "</mrow></mstyle></mrow><mtext>c</mtext>",
+            ),
+            (
+                r"\bbox[5px,border: 2px solid red]{x+1}",
+                "<mrow><mrow><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></mrow></mrow>",
+            ),
+            (r"a\mkern 3mu b", '<mi>a</mi><mspace width="0.167em" /><mi>b</mi>'),
+            (r"a \above 2bp b", '<mfrac linethickness="2.000pt"><mi>a</mi>'),
+        ):
+            with self.subTest(latex=latex):
+                self.assertIn(expected, latex_to_mathml(latex))
+
+    def test_characters_the_editor_escapes_in_text_show_as_typed(self):
+        for latex, text in (
+            (r"\text{50\% off}", "50%\xa0off"),
+            (r"\text{a\textbraceleft b\textbraceright c}", "a{b}c"),
+            (r"\text{Yes\!\lbrack5\euro\rbrack}", "Yes![5€]"),
+        ):
+            with self.subTest(latex=latex):
+                self.assertIn(
+                    f"<mtext>{text}</mtext>",
+                    render_markdown(f"It is $${latex}$$ here."),
+                )
+
+    def test_math_opened_in_a_blockquote_and_closed_after_it_is_text(self):
+        self.assertEqual(
+            render_markdown("> $$5\n\nThe cost is 5$$"),
+            "<blockquote>\n<p>$$5</p>\n</blockquote>\n<p>The cost is 5$$</p>\n",
+        )
+
+    def test_editor_color_name_in_text_is_kept(self):
+        self.assertIn(
+            "<mtext>dark-grey</mtext>",
+            render_markdown(r"It is $$\text{dark-grey}$$ here."),
+        )
+
+    def test_backslash_in_text_is_kept(self):
+        self.assertIn(
+            r"<mtext>a\b</mtext>", render_markdown(r"It is $$\text{a\b}$$ here.")
+        )
 
 
 class SizedImageTests(unittest.TestCase):

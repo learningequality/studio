@@ -1,3 +1,4 @@
+import logging
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -8,17 +9,22 @@ from itertools import pairwise
 
 from latex2mathml.converter import Converter
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import escapeHtml
 from markdown_it.renderer import RendererProtocol
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 from markdown_it.utils import EnvType
 from markdown_it.utils import OptionsDict
+from PIL import ImageColor
 
 from contentcuration.utils.assessment.qti.base import ElementTreeBase
 from contentcuration.utils.assessment.qti.mathml.core import Annotation
 from contentcuration.utils.assessment.qti.mathml.core import Semantics
+from contentcuration.utils.assessment.qti.validation import is_valid_presentation_mathml
 
+
+logger = logging.getLogger(__name__)
 
 # The QTI 3.0 HTML profile has no <s> or <u>, so a decoration is carried as a style
 # on a <span>. Shared with the reverse conversion in qti/html_to_markdown.py and with
@@ -26,9 +32,12 @@ from contentcuration.utils.assessment.qti.mathml.core import Semantics
 STRIKETHROUGH_DECORATION = "line-through"
 UNDERLINE_DECORATION = "underline"
 
+# Set by the QTI editor's TipTapEditor/extensions/Math.js.
+LATEX_ATTRIBUTE = "data-latex"
+
 # Regex patterns for $$ delimited math
 INLINE_PATTERN = re.compile(r"^\$\$([\s\S]+?)\$\$")
-BLOCK_PATTERN = re.compile(r"^\$\$([\s\S]+?)\$\$", re.M)
+BLOCK_PATTERN = re.compile(r"^\$\$((?:(?!\$\$)[\s\S])+)\$\$[ \t]*$", re.M)
 
 # Perseus extends the CommonMark image with a trailing size and alignment:
 #   ![alt](<checksum>.<ext> =550x364 align=center)
@@ -104,7 +113,8 @@ def math_block_func(
     if not state.src.startswith("$$", begin):
         return False
 
-    match = BLOCK_PATTERN.match(state.src[begin:])
+    source = state.getLines(begLine, endLine, state.blkIndent, False)
+    match = BLOCK_PATTERN.match(source.lstrip())
     if not match:
         return False
 
@@ -115,13 +125,7 @@ def math_block_func(
         token.markup = "$$"
 
     # Advance to next line after the math block
-    endpos = begin + match.end() - 1
-    line = begLine
-    while line < endLine:
-        if endpos >= state.bMarks[line] and endpos <= state.eMarks[line]:
-            state.line = line + 1
-            break
-        line += 1
+    state.line = begLine + match[0].count("\n") + 1
 
     return True
 
@@ -178,8 +182,6 @@ STYLED_CHARACTERS = _index_styled_characters()
 MATHNORMAL = re.compile(r"(?<!\\)((?:\\\\)*)\\mathnormal(?![a-zA-Z])")
 # MathJax reads a digits-only \unicode argument as decimal; latex2mathml reads it as hex.
 DECIMAL_UNICODE = re.compile(r"\\unicode\s*\{\s*([0-9]+)\s*\}")
-# latex2mathml writes \unicode{0x221E} as "&#x0x221E;", which is not well-formed XML.
-PREFIXED_HEX_REFERENCE = re.compile(r"&#x0[xX]")
 
 
 def _decimal_unicode_to_hex(match):
@@ -246,6 +248,10 @@ class MathConversionError(ValueError):
     pass
 
 
+class UnsupportedMathError(MathConversionError):
+    pass
+
+
 MAX_EXPANDED_LENGTH = 20_000
 
 
@@ -274,33 +280,238 @@ class _BoundedMacros(UserDict):
         return macro
 
 
-def _latex_to_element(latex, inline):
-    latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
-    latex = MATHNORMAL.sub(r"\1\\mathit", latex)
-    converter = Converter(display="inline" if inline else "block")
-    converter.macros = _BoundedMacros(latex)
-    # Remove the namespace declaration for cleaner output
-    markup = converter.convert(latex).replace(
-        ' xmlns="http://www.w3.org/1998/Math/MathML"', ""
+# latex2mathml writes \unicode{0x221E} as "&#x0x221E;".
+CHARACTER_REFERENCE_PATTERN = re.compile(r"&#x(?:0[xX])?([^;]*);")
+
+
+def _decode_references(math_element):
+    """latex2mathml 3.81.1 puts symbols in the element text as literal references such as
+    "&#x0222B;", which its convert() decodes by unescaping the whole serialized formula,
+    the author's own < and & included."""
+    for element in math_element.iter():
+        element.text = CHARACTER_REFERENCE_PATTERN.sub(
+            lambda match: ET.fromstring(f"<mi>&#x{match[1]};</mi>").text,
+            element.text or "",
+        )
+
+
+# Commands the formula editor writes that latex2mathml 3.81.1 or MathJax 3.2.2 does not know: MathLive
+# 0.110.0's default inline shortcuts, empty boxes, and Bold and Accent menu items.
+EDITOR_COMMANDS = {
+    "arg": r"\operatorname{arg}",
+    "bm": r"\boldsymbol ",
+    "degree": "°",
+    "differentialD": r"\mathrm{d}",
+    "doubleprime": "″",
+    "exponentialE": r"\mathrm{e}",
+    "imaginaryI": r"\mathrm{i}",
+    "imaginaryJ": r"\mathrm{j}",
+    "overgroup": r"\overbrace ",
+    "placeholder": "",
+    "undergroup": r"\underbrace ",
+}
+# TeX ignores whitespace after a command named in letters.
+COMMAND_PATTERN = re.compile(r"\\(?:([A-Za-z]+)\s*|(.))", re.S)
+# MathLive 0.110.0's Decoration menu writes these; MathJax's bbox extension defines them.
+BBOX_PATTERN = re.compile(r"(\\\\)|\\bbox\s*\[[^\]]*\]")
+# The two names in MathLive 0.110.0's colour menus that CSS lacks, with the nearest it has.
+GREY_PATTERN = re.compile(r"(\\(?:color|textcolor|colorbox)\s*)\{(dark|light)-grey\}")
+CSS_GREYS = {"dark": "{dimgrey}", "light": "{lightgrey}"}
+
+# How MathLive 0.110.0 writes characters typed in its text mode.
+TEXT_SYMBOLS = {
+    "euro": "€",
+    "textasciicircum": "^",
+    "textasciitilde": "~",
+    "textasteriskcentered": "*",
+    "textbackslash": "\\",
+    "textbraceleft": "{",
+    "textbraceright": "}",
+    "textbullet": "•",
+    "textdagger": "†",
+    "textdaggerdbl": "‡",
+    "textsterling": "£",
+}
+TEXT_CHARACTERS = {
+    **TEXT_SYMBOLS,
+    **{character: character for character in "!#$%&_{}"},
+    "lbrack": "[",
+    "ldots": "…",
+    "rbrack": "]",
+}
+UNREAD_COMMAND_PATTERN = re.compile(r"\\[A-Za-z]")
+
+FIXED_CHILD_COUNTS = {
+    "mfrac": 2,
+    "mroot": 2,
+    "msub": 2,
+    "msup": 2,
+    "munder": 2,
+    "mover": 2,
+    "msubsup": 3,
+    "munderover": 3,
+}
+
+
+def replace_commands(latex, replacements):
+    return COMMAND_PATTERN.sub(
+        lambda match: replacements.get(match[1] or match[2], match[0]), latex
     )
-    markup = PREFIXED_HEX_REFERENCE.sub("&#x", markup)
-    # By default latex2mathml encodes operators that don't need to be encoded
-    # so we parse it with ElementTree, which decodes them.
-    return ET.fromstring(markup)
 
 
-def _convert(latex, inline=True):
+def replace_editor_latex(latex):
+    latex = BBOX_PATTERN.sub(lambda match: match[1] or r"\boxed", latex)
+    latex = GREY_PATTERN.sub(lambda match: match[1] + CSS_GREYS[match[2]], latex)
+    return replace_commands(latex, EDITOR_COMMANDS)
+
+
+COLOR_COMMAND = r"\\(?:textcolor|colorbox)\s*\{[^{}]*\}"
+GROUP_COMMAND = rf"(?:\\text|{COLOR_COMMAND})\s*\{{"
+COLOR_SWITCH = r"\\color\{[^{}]*\}"
+MACRO_ARGUMENT = r"#[1-9]"
+TOKEN_PATTERN = re.compile(
+    rf"(?P<command>{GROUP_COMMAND})"
+    rf"|{COLOR_SWITCH}"
+    rf"|{MACRO_ARGUMENT}"
+    rf"|(?P<text>(?:(?!{GROUP_COMMAND}|{COLOR_SWITCH}|{MACRO_ARGUMENT})(?:\\.|[^{{}}$\\]))+)"
+    r"|.",
+    re.S,
+)
+# latex2mathml 3.81.1 reads a \colorbox itself only when its content has no special character.
+PLAIN_COLORBOX = re.compile(r"\\colorbox\s*\{[^{}]*\}\s*\{[^\\${}\s^_'%]*")
+DELIMITER_PATTERN = re.compile(r"\\.|[{}$]", re.S)
+
+
+def find_closing(latex, start, delimiter):
+    depth = 0
+    for match in DELIMITER_PATTERN.finditer(latex, start):
+        if depth == 0 and match[0] == delimiter:
+            return match.start()
+        depth += {"{": 1, "}": -1}.get(match[0], 0)
+    return None
+
+
+def _replace_group(command, content, in_text):
+    if command.startswith(r"\textcolor"):
+        color = command[len(r"\textcolor") : -1].strip()
+        return rf"{{\color{color}{{{_replace_color_commands(content, in_text)}}}}}"
+    is_uncolored_text = command.startswith(r"\text") and not re.search(
+        COLOR_COMMAND, content
+    )
+    is_plain_colorbox = PLAIN_COLORBOX.fullmatch(command + content)
+    if is_plain_colorbox or (is_uncolored_text and not in_text):
+        return f"{command}{content}}}"
+    return f"{{{_replace_color_commands(content, in_text=True)}}}"
+
+
+def _replace_color_commands(latex, in_text=False):
+    """latex2mathml 3.81.1 reads neither ``\\textcolor`` in text nor math or commands in a
+    ``\\colorbox``, whose contents are in text mode. MathLive's colour menus write both.
+    Its ``\\color`` colours everything up to the end of the group."""
+    parts = []
+    position = 0
+    while position < len(latex):
+        token = TOKEN_PATTERN.match(latex, position)
+        position = token.end()
+        command = token["command"]
+        end = None
+        if command:
+            end = find_closing(latex, position, "}")
+        elif in_text and token[0] == "$":
+            end = find_closing(latex, position, "$")
+
+        if end is None:
+            is_text = in_text and token["text"]
+            parts.append(rf"\text{{{token[0]}}}" if is_text else token[0])
+            continue
+        content = latex[position:end]
+        position = end + 1
+        parts.append(
+            _replace_group(command, content, in_text)
+            if command
+            else _replace_color_commands(content)
+        )
+    return "".join(parts)
+
+
+def _unescape_text(math_element):
+    """latex2mathml 3.81.1 copies the contents of ``\\text`` as they are written."""
+    for element in math_element.iter("mtext"):
+        element.text = replace_commands(element.text, TEXT_CHARACTERS)
+
+
+def _is_fence_body(element):
+    return element.tag == "mtable" or element.get("linethickness") == "0"
+
+
+def _group_fences(math_element):
+    """latex2mathml 3.81.1 writes the fences of a matrix or binomial as siblings of it,
+    even where MathML takes a fixed number of children, as in ``\\binom{n}{k}^2``."""
+    for parent in math_element.iter():
+        count = FIXED_CHILD_COUNTS.get(parent.tag)
+        if count is None or len(parent) == count:
+            continue
+        for body in [child for child in parent if _is_fence_body(child)]:
+            start = list(parent).index(body) - 1
+            fenced = parent[start : start + 3]
+            if [child.tag for child in fenced] != ["mo", body.tag, "mo"]:
+                continue
+            row = ET.Element("mrow")
+            row.extend(fenced)
+            parent[start : start + 3] = [row]
+
+
+def _shows_unread_command(math_element):
+    """latex2mathml 3.81.1 writes a command it does not know as an ``<mi>`` holding its
+    name, or an ``<mo>`` after ``\\left``, and the author's own text as an ``<mtext>``."""
+    return any(
+        UNREAD_COMMAND_PATTERN.search(element.text or "")
+        for element in math_element.iter()
+        if element.tag != "mtext"
+    )
+
+
+# A CSS pt is TeX's bp, 1/72 inch.
+TEX_UNITS = {
+    "mu": (1 / 18, "em"),
+    "bp": (1, "pt"),
+    "dd": (1.066, "pt"),
+    "cc": (12.792, "pt"),
+    "sp": (0.0000152, "pt"),
+}
+TEX_LENGTH_PATTERN = re.compile(rf"(-?[0-9]+(?:\.[0-9]+)?)({'|'.join(TEX_UNITS)})")
+
+
+def _schema_length(match):
+    scale, unit = TEX_UNITS[match[2]]
+    return f"{float(match[1]) * scale:.3f}{unit}"
+
+
+def _hex_color(color):
     try:
-        math_element = _latex_to_element(latex, inline)
-    # latex2mathml's exceptions share no base class, and it also leaks StopIteration,
-    # ValueError and RecursionError on malformed input.
-    except Exception as e:
-        raise MathConversionError(
-            f"cannot convert LaTeX {latex} to MathML ({type(e).__name__}: {e})"
-        ) from e
-    _conform_to_mathml_core(math_element)
+        red, green, blue = ImageColor.getrgb(color.strip())[:3]
+    except ValueError:
+        return None
+    return f"#{red:02x}{green:02x}{blue:02x}"
 
-    # Create LaTeX annotation
+
+def _use_schema_units(math_element):
+    """latex2mathml 3.81.1 copies colours and lengths from the LaTeX, but the MathML 3
+    schema takes only 16 colour names and not every TeX unit. Browsers ignore an unknown
+    colour."""
+    for element in math_element.iter():
+        for name in ("mathcolor", "mathbackground"):
+            if name in element.attrib:
+                color = _hex_color(element.attrib.pop(name))
+                if color:
+                    element.set(name, color)
+        for name in ("width", "linethickness"):
+            length = TEX_LENGTH_PATTERN.fullmatch(element.get(name, ""))
+            if length:
+                element.set(name, _schema_length(length))
+
+
+def _annotate(math_element, latex):
     latex_annotation_element = Annotation(
         encoding="application/x-tex", children=[latex]
     ).to_element()
@@ -312,7 +523,54 @@ def _convert(latex, inline=True):
     semantics_element.append(latex_annotation_element)
     math_element.append(semantics_element)
 
-    return ET.tostring(math_element, encoding="unicode")
+
+def _latex_to_element(latex, inline):
+    latex = _replace_color_commands(replace_editor_latex(latex))
+    latex = DECIMAL_UNICODE.sub(_decimal_unicode_to_hex, latex)
+    latex = MATHNORMAL.sub(r"\1\\mathit", latex)
+    converter = Converter(display="inline" if inline else "block")
+    converter.macros = _BoundedMacros(latex)
+    math_element = converter.convert_to_element(latex)
+    # latex2mathml writes "\&" as a reference, and an alignment "&" it does not read, as
+    # in aligned, as it is.
+    if any(element.text == "&" for element in math_element.iter("mi")):
+        raise ValueError("unread alignment")
+    _decode_references(math_element)
+    return math_element
+
+
+def latex_to_mathml(latex, inline=True):
+    try:
+        math_element = _latex_to_element(latex, inline)
+    # latex2mathml's exceptions share no base class, and it also leaks StopIteration,
+    # ValueError and RecursionError on malformed input.
+    except Exception as e:
+        raise MathConversionError(
+            f"cannot convert LaTeX {latex} to MathML ({type(e).__name__}: {e})"
+        ) from e
+    if _shows_unread_command(math_element):
+        raise UnsupportedMathError(f"LaTeX {latex} has a command with no MathML")
+    _unescape_text(math_element)
+    _group_fences(math_element)
+    _use_schema_units(math_element)
+    _conform_to_mathml_core(math_element)
+    _annotate(math_element, latex)
+    mathml = ET.tostring(math_element, encoding="unicode")
+    if not is_valid_presentation_mathml(mathml):
+        raise UnsupportedMathError(f"LaTeX {latex} has no valid MathML")
+    return mathml
+
+
+def latex_source(latex):
+    return f"$${latex}$$"
+
+
+def _render_latex(latex, inline=True):
+    try:
+        return latex_to_mathml(latex, inline)
+    except UnsupportedMathError as e:
+        logger.warning("Showing a formula as its source: %s", e)
+        return None
 
 
 def render_math_inline(
@@ -323,7 +581,16 @@ def render_math_inline(
     env: EnvType,
 ) -> str:
     """Render inline math to MathML"""
-    return _convert(tokens[idx].content)
+    latex = tokens[idx].content
+    return _render_latex(latex) or escapeHtml(latex_source(latex))
+
+
+def _is_in_blockquote(tokens, idx):
+    container = next(
+        (token for token in reversed(tokens[:idx]) if token.level < tokens[idx].level),
+        None,
+    )
+    return container is not None and container.type == "blockquote_open"
 
 
 def render_math_block(
@@ -334,7 +601,12 @@ def render_math_block(
     env: EnvType,
 ) -> str:
     """Render block math to MathML"""
-    return _convert(tokens[idx].content, inline=False)
+    latex = tokens[idx].content
+    mathml = _render_latex(latex, inline=False)
+    # The QTI 3.0 schema allows only block elements directly in a <blockquote>.
+    if mathml and not _is_in_blockquote(tokens, idx):
+        return mathml
+    return f"<p>{mathml or escapeHtml(latex_source(latex))}</p>\n"
 
 
 def texmath_to_mathml_plugin(md: MarkdownIt) -> None:

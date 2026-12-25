@@ -1,3 +1,4 @@
+import pytest
 from le_utils.constants import exercises
 
 from contentcuration.utils.assessment.markdown import render_markdown
@@ -97,6 +98,37 @@ def test_underlined_span_becomes_a_perseus_underline():
     )
 
 
+@pytest.mark.parametrize(
+    "latex, perseus_latex",
+    [
+        (r"3\differentialD x", r"3\mathrm{d}x"),
+        (
+            r"a\slash b\Colon c\questeq d\twoheadrightarrowtail e",
+            "a/b∷c≟d⤖e",
+        ),
+        (r"\bbox[5px,border: 2px solid red]{x}", r"\boxed{x}"),
+        (r"\textcolor{light-grey}{x}", r"\textcolor{lightgrey}{x}"),
+        (r"\text{50\% \textbraceleft a\!}\!b", r"\text{50\% \{a!}\!b"),
+        (
+            r"\colorbox{yellow}{and {so}\ldots $a\!b$ Stop\!}\!c",
+            r"\colorbox{yellow}{and {so}…$a\!b$ Stop!}\!c",
+        ),
+        (r"\textbf{Stop\!}\textstyle{a\!b}", r"\textbf{Stop!}\textstyle{a\!b}"),
+    ],
+)
+def test_editor_commands_in_a_formula_become_perseus_latex(latex, perseus_latex):
+    span = f'<span data-latex="{latex}"></span>'
+    math = (
+        '<math display="inline"><semantics><mi>x</mi>'
+        f'<annotation encoding="application/x-tex">{latex}</annotation>'
+        "</semantics></math>"
+    )
+    assert (
+        _markdown_from_html(f"<p>{span} or {math}</p>")
+        == f"$${perseus_latex}$$ or $${perseus_latex}$$"
+    )
+
+
 def test_span_carrying_both_decorations_keeps_both():
     assert (
         _markdown_from_html(
@@ -149,6 +181,27 @@ def test_ordered_list():
     assert _markdown_from_html(html) == "1. first\n2. second"
 
 
+def test_source_whitespace_does_not_make_a_code_block():
+    html = (
+        "<ul>\n    <li>\n        <p>a</p>\n        <p>Solve</p>\n    </li>\n</ul>"
+        "<div>    <p>one</p>     <p>two\n      three</p></div>"
+    )
+    markdown = _markdown_from_html(html)
+    assert "Solve" in markdown and "two\nthree" in markdown
+    assert "<code>" not in render_markdown(markdown)
+
+
+def test_later_paragraphs_stay_in_their_list_item():
+    html = (
+        '<ul><li><p><span data-latex="d=4"/></p><p><span data-latex="e=5"/></p>'
+        "<ul><li>nested</li></ul></li><li><p>two</p></li></ul>"
+        "<ol><li><p>first</p><p>more</p></li></ol>"
+    )
+    assert _markdown_from_html(html) == (
+        "- $$d=4$$\n\n  $$e=5$$\n  - nested\n- two\n\n1. first\n\n   more"
+    )
+
+
 def test_blockquote():
     assert _markdown_from_html("<blockquote><p>quoted</p></blockquote>") == "> quoted"
 
@@ -156,6 +209,45 @@ def test_blockquote():
 def test_fenced_code_block_with_language():
     html = '<pre><code class="language-python">x = 1\n</code></pre>'
     assert _markdown_from_html(html) == "```python\nx = 1\n```"
+
+
+def test_preformatted_text_without_a_code_element():
+    assert _markdown_from_html("<pre>a\n  b</pre>") == "```\na\n  b\n```"
+
+
+FORMULA = '<span data-latex="x^2"></span>'
+
+
+@pytest.mark.parametrize(
+    "html,expected",
+    [
+        (f"<p>k <code>a {FORMULA} b</code></p>", "k a $$x^2$$ b"),
+        (f"<pre><code>a {FORMULA} b</code></pre>", "a $$x^2$$ b"),
+        (f"<pre>a {FORMULA} b</pre>", "a $$x^2$$ b"),
+        (
+            f"<table><caption>a {FORMULA} b</caption>"
+            f"<tr><td>{FORMULA}</td></tr></table>",
+            "a $$x^2$$ b\n\n| $$x^2$$ |\n| --- |",
+        ),
+    ],
+)
+def test_formula_in_code_or_a_table_is_kept(html, expected):
+    assert _markdown_from_html(html) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("A pen costs $5. Solve ", r"A pen costs \$5. Solve "),
+        ("US$", r"US\$"),
+        ("a \\", r"a \\"),
+        ("a ` b", r"a \` b"),
+        (r"$$\cancel{x}$$ or $5, ", r"$$\cancel{x}$$ or \$5, "),
+    ],
+)
+def test_text_before_a_formula_does_not_break_it(text, expected):
+    html = f"<p>{text}{FORMULA}</p>"
+    assert _markdown_from_html(html) == f"{expected}$$x^2$$"
 
 
 def test_horizontal_rule():
@@ -196,6 +288,7 @@ CANONICAL_MARKDOWN = "\n\n".join(
         "First line  \nsecond line after a hard break.",
         "---",
         "$$a^2 + b^2 = c^2$$",
+        r"$$x+1\ $$",
     ]
 )
 

@@ -54,6 +54,6 @@ export function editorExtensions({ inlineOnly = false } = {}) {
     StyledUnderline,
     Superscript,
     Subscript,
-    Math,
+    Math.configure({ schemaHasParagraphs: !inlineOnly }),
   ];
 }

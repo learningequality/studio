@@ -1,5 +1,12 @@
+import pytest
+from lxml import etree
+
+from contentcuration.tests.utils.qti.test_validation import SINGLE_HINT_CATALOG
 from contentcuration.tests.utils.qti.test_validation import VALID_CHOICE_ITEM
+from contentcuration.utils.assessment.markdown import latex_to_mathml
+from contentcuration.utils.assessment.qti.constants import MATHML_NAMESPACE
 from contentcuration.utils.assessment.qti.media import get_qti_media_references
+from contentcuration.utils.assessment.qti.media import render_qti_latex_spans
 from contentcuration.utils.assessment.qti.media import rewrite_qti_media_paths
 from contentcuration.utils.assessment.qti.media import rewrite_qti_sized_image_paths
 from contentcuration.utils.assessment.qti.media import set_qti_item_language
@@ -289,3 +296,84 @@ def test_strip_studio_attributes_ignores_lookalikes_in_values_and_text():
         "data-other": "1",
     }
     assert paragraph.text == 'data-studio-prompt=""'
+
+
+def _with_latex_spans(prompt, hint):
+    return VALID_CHOICE_ITEM.replace(
+        "<qti-prompt>Select the correct answer.</qti-prompt>",
+        f"<qti-prompt>{prompt}</qti-prompt>",
+    ).replace(
+        "<qti-response-processing",
+        SINGLE_HINT_CATALOG.format(hint=hint) + "<qti-response-processing",
+    )
+
+
+def _canonical(xml):
+    return etree.tostring(_root(xml), method="c14n")
+
+
+def test_render_latex_spans_puts_mathml_in_the_prompt_and_a_hint():
+    span = '<span data-latex="x^2"></span>'
+    result = render_qti_latex_spans(
+        _with_latex_spans(f"Solve {span} now.", f"Try {span} again.")
+    )
+    mathml = latex_to_mathml("x^2")
+    assert _canonical(result) == _canonical(
+        _with_latex_spans(f"Solve {mathml} now.", f"Try {mathml} again.")
+    )
+    validation = validate_qti_item(result)
+    assert validation.is_valid, validation.errors
+
+
+def _published_formula(latex):
+    result = render_qti_latex_spans(
+        _with_latex_spans(f'<span data-latex="{latex}"></span>', "Hint.")
+    )
+    validation = validate_qti_item(result)
+    assert validation.is_valid, validation.errors
+    semantics = _root(result).find(f".//{{{MATHML_NAMESPACE}}}semantics")
+    assert semantics.find("{*}annotation").text == latex
+    return semantics.find("{*}mrow")
+
+
+@pytest.mark.parametrize(
+    "latex,scripted",
+    [
+        (r"\binom{n}{k}_1^2", ["mrow", "mn", "mn"]),
+        (r"\begin{pmatrix}a\\b\end{pmatrix}^T", ["mrow", "mi"]),
+        (r"x^\binom{n}{k}", ["mi", "mrow"]),
+    ],
+)
+def test_render_latex_spans_keeps_fences_with_what_they_enclose(latex, scripted):
+    (script,) = _published_formula(latex)
+    assert [etree.QName(child).localname for child in script] == scripted
+    fenced = script[scripted.index("mrow")]
+    assert (fenced[0].text, fenced[-1].text) == ("(", ")")
+
+
+@pytest.mark.parametrize(
+    "latex,text",
+    [
+        (r"\int x\differentialD x", "∫xdx"),
+        (r"\exponentialE^{\imaginaryI}+\imaginaryJ", "ei+j"),
+        (r"f^{\doubleprime}", "f″"),
+        (r"\arg z", "argz"),
+        (r"\begin{matrix}a\\arg\end{matrix}", "aarg"),
+        (r"\bm{x+1}", "𝒙+𝟏"),
+        (r"\overgroup{x}+\undergroup{y}", "x⏞+y⏟"),
+        (r"\int_{\placeholder{}}^{\placeholder{}}x^2dx", "∫x2dx"),
+    ],
+)
+def test_render_latex_spans_converts_the_editors_own_commands(latex, text):
+    assert "".join(_published_formula(latex).itertext()) == text
+
+
+@pytest.mark.parametrize("latex", ["x_", r"\foo x"])
+def test_render_latex_spans_leaves_unconvertible_latex_as_its_source_text(latex):
+    result = render_qti_latex_spans(
+        _with_latex_spans(f'Solve <span data-latex="{latex}"></span> now.', "Hint.")
+    )
+    prompt = _root(result).find(".//{*}qti-prompt")
+    assert "".join(prompt.itertext()) == f"Solve $${latex}$$ now."
+    validation = validate_qti_item(result)
+    assert validation.is_valid, validation.errors
