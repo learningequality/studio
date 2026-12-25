@@ -222,10 +222,9 @@ def test_readable_declarations_ship_in_package(raw_data):
     assert qti_package_identifier(_Item(raw_data)) is not None
 
 
-def test_answerless_float_entry_is_skipped_but_node_stays_derivable(caplog):
+def test_answerless_float_entry_is_left_out_but_node_stays_derivable():
     raw_data = _text_item("single", [])
-    assert derive_perseus_item(_Item(raw_data)) is None
-    assert "no correct answer" in caplog.text
+    assert qti_package_identifier(_Item(raw_data)) is None
     assert is_perseus_derivable(raw_data) is True
 
 

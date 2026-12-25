@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import uuid
+import zipfile
 from copy import deepcopy
 from itertools import chain
 
@@ -53,6 +54,7 @@ from contentcuration.decorators import delay_user_storage_calculation
 from contentcuration.utils.assessment.perseus import answerless_input_ids
 from contentcuration.utils.assessment.perseus import is_perseus_readable_input_item
 from contentcuration.utils.assessment.perseus import PerseusExerciseGenerator
+from contentcuration.utils.assessment.qti.archive import identifier_clashes
 from contentcuration.utils.assessment.qti.archive import qti_package_identifier
 from contentcuration.utils.assessment.qti.archive import QTIExerciseGenerator
 from contentcuration.utils.assessment.qti.imsmanifest import (
@@ -260,30 +262,12 @@ inheritable_simple_value_fields = [
 ]
 
 
-# Legacy structured-field item types Perseus can render, sourced from the
-# generator's own template map so the two never drift. ``perseus_question`` is
-# excluded: it takes the dedicated Perseus branch, never the derivation gate.
-PERSEUS_EXPRESSIBLE_LEGACY_TYPES = frozenset(PerseusExerciseGenerator.TEMPLATE_MAP) - {
-    exercises.PERSEUS_QUESTION
-}
-
-
-def _node_is_perseus_derivable(node):
-    """True iff the node has >=1 native QTI item and every item is Perseus-expressible."""
-    has_native_qti = False
-    for item in node.assessment_items.all():
-        if item.type == exercises.QTI:
-            has_native_qti = True
-            if not is_perseus_derivable(item.raw_data):
-                return False
-        elif item.type not in PERSEUS_EXPRESSIBLE_LEGACY_TYPES:
-            return False
-        elif (
-            item.type == exercises.INPUT_QUESTION
-            and not is_perseus_readable_input_item(item)
-        ):
-            return False
-    return has_native_qti
+def _has_perseus_equivalent(item):
+    if item.type == exercises.QTI:
+        return is_perseus_derivable(item.raw_data)
+    if item.type == exercises.INPUT_QUESTION:
+        return is_perseus_readable_input_item(item)
+    return item.type in PerseusExerciseGenerator.TEMPLATE_MAP
 
 
 def has_assessments(node):
@@ -398,7 +382,7 @@ class TreeMapper:
                 metadata,
             )
 
-            # A mixed node's QTI package embeds its raw Perseus questions as
+            # A QTI package embeds its raw Perseus questions as
             # custom interactions, so that file also needs the Perseus/exercise
             # renderer. Discovered here alongside generator selection and carried
             # to create_associated_file_objects, so the included_presets bit is
@@ -407,57 +391,73 @@ class TreeMapper:
 
             if has_assessments(node):
                 exercise_data = process_assessment_metadata(node)
-                mapping_values = exercise_data["assessment_mapping"].values()
-                any_perseus_question = any(
-                    t == exercises.PERSEUS_QUESTION for t in mapping_values
+                items = node.assessment_items.order_by("order")
+                item_types = {item.type for item in items}
+                any_perseus_question = exercises.PERSEUS_QUESTION in item_types
+                any_native_qti = exercises.QTI in item_types
+                qti = (
+                    any_native_qti
+                    or not any_perseus_question
+                    or not all(_has_perseus_equivalent(item) for item in items)
                 )
-                any_native_qti = any(t == exercises.QTI for t in mapping_values)
-                qti_embeds_perseus = any_perseus_question and any_native_qti
-                if qti_embeds_perseus:
-                    # Mixed node: one QTI package, raw Perseus embedded as
-                    # custom interactions.
-                    generator_classes = [QTIExerciseGenerator]
-                elif any_perseus_question:
-                    generator_classes = [PerseusExerciseGenerator]
-                else:
-                    generator_classes = [QTIExerciseGenerator]
-                    # Also emit a Perseus archive when every item is a native QTI
-                    # interaction Perseus can express, so older Kolibri renders it.
-                    if _node_is_perseus_derivable(node):
-                        generator_classes.append(PerseusExerciseGenerator)
+                qti_embeds_perseus = qti and any_perseus_question
+                shipped_ids = _shipped_item_ids(items, qti_item_ids=qti)
+                perseus = all(
+                    _has_perseus_equivalent(item)
+                    for item in items
+                    if item.assessment_id in shipped_ids
+                )
+                generator_options = {}
+                if qti:
+                    generator_options[QTIExerciseGenerator] = {}
+                if perseus:
+                    generator_options[PerseusExerciseGenerator] = {"qti_item_ids": qti}
 
-                # If this exercise previously had files generated by generators no
-                # longer in use, make sure we clean them up here.
-                target_presets = {g.preset for g in generator_classes}
-                stale_presets = {
-                    PerseusExerciseGenerator.preset,
-                    QTIExerciseGenerator.preset,
-                } - target_presets
-                node.files.filter(preset_id__in=stale_presets).delete()
-
-                for generator_class in generator_classes:
-                    if (
-                        self.force_exercises
-                        or node.changed
-                        or not node.files.filter(
-                            preset_id=generator_class.preset
-                        ).exists()
-                    ):
+                archive_files = node.files.filter(
+                    preset_id__in=[
+                        PerseusExerciseGenerator.preset,
+                        QTIExerciseGenerator.preset,
+                    ]
+                )
+                rebuild = (
+                    self.force_exercises
+                    or node.changed
+                    or set(archive_files.values_list("preset_id", flat=True))
+                    != {g.preset for g in generator_options}
+                )
+                manifest_ids = None if rebuild else _stored_manifest_ids(node)
+                if (
+                    rebuild
+                    or not set(shipped_ids.values()).issuperset(manifest_ids or ())
+                    or (
+                        perseus
+                        and _stored_perseus_has_unanswerable_input(
+                            node, items, qti_item_ids=qti
+                        )
+                    )
+                ):
+                    # If this exercise previously had files generated by generators no
+                    # longer in use, make sure we clean them up here.
+                    archive_files.delete()
+                    for generator_class, options in generator_options.items():
                         generator = generator_class(
                             node,
                             exercise_data,
                             self.channel_id,
                             self.default_language.lang_code,
                             user_id=self.user_id,
+                            **options,
                         )
                         generator.create_exercise_archive()
+                    manifest_ids = _stored_manifest_ids(node)
+                package_ids = _published_package_ids(shipped_ids, manifest_ids)
 
                 # Only create assessment metadata for exercises, not UNIT topics
                 # UNIT topics store their assessment config in options/completion_criteria
                 if node.kind_id == content_kinds.EXERCISE:
-                    create_kolibri_assessment_metadata(node, kolibrinode)
+                    create_kolibri_assessment_metadata(node, kolibrinode, package_ids)
                 else:
-                    prune_unit_pre_post_test_ids(node, kolibrinode)
+                    map_unit_pre_post_test_ids(node, kolibrinode, package_ids)
             elif node.kind_id == content_kinds.SLIDESHOW:
                 create_slideshow_manifest(node, user_id=self.user_id)
 
@@ -847,19 +847,11 @@ def process_assessment_metadata(ccnode):
     return exercise_data
 
 
-def create_kolibri_assessment_metadata(ccnode, kolibrinode):
-    assessment_items = ccnode.assessment_items.all().order_by("order")
+def create_kolibri_assessment_metadata(ccnode, kolibrinode, package_ids):
     randomize, _, mastery_model = _get_exercise_data_from_ccnode(
-        ccnode, len(assessment_items)
+        ccnode, ccnode.assessment_items.count()
     )
-    assessment_item_ids = _stored_manifest_ids(ccnode)
-    if assessment_item_ids is None:
-        answerless_ids = answerless_input_ids(ccnode)
-        assessment_item_ids = [
-            a.assessment_id
-            for a in assessment_items
-            if a.assessment_id not in answerless_ids
-        ]
+    assessment_item_ids = list(package_ids.values())
 
     kolibrimodels.AssessmentMetaData.objects.create(
         id=uuid.uuid4(),
@@ -880,32 +872,69 @@ def _stored_manifest_ids(ccnode):
         return get_assessment_ids_from_manifest(file_handle)
 
 
-def prune_unit_pre_post_test_ids(ccnode, kolibrinode):
-    if not kolibrinode.options["completion_criteria"]["threshold"].get("pre_post_test"):
-        return
-    manifest_ids = _stored_manifest_ids(ccnode)
-    if manifest_ids is None:
-        return
-    manifest_ids = set(manifest_ids)
-    options = deepcopy(kolibrinode.options)
-    pre_post_test = options["completion_criteria"]["threshold"]["pre_post_test"]
-    packaged_ids = {
-        item.assessment_id
-        for item in ccnode.assessment_items.all()
-        if qti_package_identifier(item) in manifest_ids
+def _stored_perseus_has_unanswerable_input(ccnode, items, qti_item_ids):
+    item_paths = {
+        f"{qti_package_identifier(item) if qti_item_ids else item.assessment_id}.json"
+        for item in items
+        if item.type == exercises.INPUT_QUESTION
     }
-    for key in ("assessment_item_ids", "version_a_item_ids", "version_b_item_ids"):
+    if not item_paths:
+        return False
+    perseus_file = ccnode.files.filter(preset_id=format_presets.EXERCISE).first()
+    with perseus_file.file_on_disk.open("rb") as file_handle, zipfile.ZipFile(
+        file_handle
+    ) as archive:
+        for path in item_paths.intersection(archive.namelist()):
+            try:
+                item = json.loads(archive.read(path))
+            except ValueError:
+                # Studio v2026.12.17 and earlier wrote an overflowing answer as `inf`.
+                return True
+            widgets = item.get("question", {}).get("widgets", {})
+            if any(
+                widget["type"] == "numeric-input" and not widget["options"]["answers"]
+                for widget in widgets.values()
+            ):
+                return True
+    return False
+
+
+def _shipped_item_ids(items, qti_item_ids):
+    excluded_ids = answerless_input_ids(items) | identifier_clashes(items).keys()
+    shipped_ids = {}
+    for item in items:
+        package_id = (
+            qti_package_identifier(item) if qti_item_ids else item.assessment_id
+        )
+        if item.assessment_id not in excluded_ids and package_id is not None:
+            shipped_ids[item.assessment_id] = package_id
+    return shipped_ids
+
+
+def _published_package_ids(shipped_ids, manifest_ids):
+    if manifest_ids is None:
+        return shipped_ids
+    manifest_ids = set(manifest_ids)
+    return {
+        assessment_id: package_id
+        for assessment_id, package_id in shipped_ids.items()
+        if package_id in manifest_ids
+    }
+
+
+def map_unit_pre_post_test_ids(ccnode, kolibrinode, package_ids):
+    options = deepcopy(kolibrinode.options)
+    pre_post_test = options["completion_criteria"]["threshold"].get("pre_post_test")
+    if not pre_post_test:
+        return
+    id_lists = ("assessment_item_ids", "version_a_item_ids", "version_b_item_ids")
+    for key in id_lists:
         pre_post_test[key] = [
             assessment_id
             for assessment_id in pre_post_test[key]
-            if assessment_id in packaged_ids
+            if assessment_id in package_ids
         ]
-    if "assessment_objectives" in options:
-        options["assessment_objectives"] = {
-            assessment_id: objectives
-            for assessment_id, objectives in options["assessment_objectives"].items()
-            if assessment_id in packaged_ids
-        }
+    # le-utils' completion criteria schema only accepts 32-hex item ids.
     try:
         validate_completion_criteria(
             options["completion_criteria"],
@@ -916,6 +945,16 @@ def prune_unit_pre_post_test_ids(ccnode, kolibrinode):
         logging.error(
             f"UNIT {ccnode.pk} pre/post test is invalid after pruning to its packaged items: {e}"
         )
+    for key in id_lists:
+        pre_post_test[key] = [
+            package_ids[assessment_id] for assessment_id in pre_post_test[key]
+        ]
+    if "assessment_objectives" in options:
+        options["assessment_objectives"] = {
+            package_ids[assessment_id]: objectives
+            for assessment_id, objectives in options["assessment_objectives"].items()
+            if assessment_id in package_ids
+        }
     kolibrinode.options = options
     kolibrinode.save(update_fields=["options"])
 
