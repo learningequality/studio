@@ -243,6 +243,19 @@ def is_answerless_numeric_entry(raw_data: str) -> bool:
     return derivable is not None and _is_answerless(derivable)
 
 
+def declares_unreadable_number(raw_data: str) -> bool:
+    """Kolibri's QTI viewer throws on a numeric correct response ``Number()``
+    rejects or reads as non-finite."""
+    root, _ = _parse(raw_data)
+    return root is not None and any(
+        value and not is_finite_double(value)
+        for declaration in root.iter()
+        if _local(declaration) == "qti-response-declaration"
+        and declaration.get("base-type") in _NUMERIC_BASE_TYPES
+        for value in _correct_values(declaration)
+    )
+
+
 def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
     """Django ``AssessmentItem`` → ``DerivedAssessmentItem`` proxy, or ``None``.
 
