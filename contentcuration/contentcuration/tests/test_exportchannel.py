@@ -6,6 +6,7 @@ import string
 import tempfile
 import uuid
 import zipfile
+from contextlib import contextmanager
 from copy import deepcopy
 from unittest import mock
 
@@ -149,11 +150,17 @@ INVALID_ITEM_2_CHOICE_ITEM = ITEM_2_CHOICE_ITEM.replace(
 )
 
 
-def _read_perseus_archive(node):
-    exercise_file = node.files.get(preset_id=format_presets.EXERCISE)
-    with exercise_file.file_on_disk.open("rb") as file_handle, zipfile.ZipFile(
+@contextmanager
+def _open_archive(node, preset):
+    archive_file = node.files.get(preset_id=preset)
+    with archive_file.file_on_disk.open("rb") as file_handle, zipfile.ZipFile(
         file_handle
     ) as archive:
+        yield archive
+
+
+def _read_perseus_archive(node):
+    with _open_archive(node, format_presets.EXERCISE) as archive:
         item_stems = {
             name[: -len(".json")]
             for name in archive.namelist()
@@ -242,6 +249,10 @@ class ExportChannelTestBase(StudioTestCase):
         qti_file = node.files.get(preset_id=format_presets.QTI_ZIP)
         with qti_file.file_on_disk.open("rb") as file_handle:
             return get_assessment_ids_from_manifest(file_handle)
+
+    def _read_qti_item(self, node, item_id):
+        with _open_archive(node, format_presets.QTI_ZIP) as archive:
+            return parse_qti_xml(archive.read(f"items/{item_id}.xml")).getroot()
 
     def _published_item_ids(self, title):
         return (
@@ -1593,6 +1604,12 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             ],
             parent,
         )
+        self._create_mixed_exercise(
+            "Native QTI + JSON Number Choice Exercise",
+            NATIVE_LEAD,
+            [(exercises.MULTIPLE_SELECTION, [0, 1])],
+            parent,
+        )
 
         set_channel_icon_encoding(self.content_channel)
         self.tempdb = create_content_database(
@@ -1607,6 +1624,23 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
         for item in node.assessment_items.all():
             self.assertTrue(validate_qti_item(item.raw_data).is_valid)
+
+    def test_json_number_choices_ship_in_both_archives(self):
+        node = cc.ContentNode.objects.get(
+            title="Native QTI + JSON Number Choice Exercise"
+        )
+        choice_id = hex_to_qti_id(node.assessment_items.get(order=2).assessment_id)
+        choices = [
+            "".join(choice.itertext()).strip()
+            for choice in self._read_qti_item(node, choice_id).iter(
+                "{*}qti-simple-choice"
+            )
+        ]
+        self.assertEqual(choices, ["0", "1"])
+        with _open_archive(node, format_presets.EXERCISE) as archive:
+            item = json.loads(archive.read(f"{choice_id}.json"))
+        perseus_choices = item["question"]["widgets"]["radio 1"]["options"]["choices"]
+        self.assertEqual([choice["content"] for choice in perseus_choices], ["0", "1"])
 
 
 class IdentifierClashPublishTestCase(ExportChannelTestBase):
