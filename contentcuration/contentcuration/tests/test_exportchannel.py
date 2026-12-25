@@ -113,6 +113,8 @@ READABLE_PERSEUS_INPUT_ANSWERS = [
     ([ZERO_SIZE_IMAGE, "4"], [4]),
 ]
 
+CONTROL_CHARACTER_TITLE = "Control\x0b Character"
+
 # Native float answers Kolibri's Number() does not read.
 UNREADABLE_NATIVE_FLOAT_ANSWERS = ["1_000", "1_0E3", "٥", "５", "1/2", "1,000", "50%"]
 
@@ -1610,6 +1612,12 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             [(exercises.MULTIPLE_SELECTION, [0, 1])],
             parent,
         )
+        self._create_mixed_exercise(
+            CONTROL_CHARACTER_TITLE,
+            NATIVE_LEAD,
+            [(exercises.INPUT_QUESTION, ["Sphere"])],
+            parent,
+        )
 
         set_channel_icon_encoding(self.content_channel)
         self.tempdb = create_content_database(
@@ -1624,6 +1632,20 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
         for item in node.assessment_items.all():
             self.assertTrue(validate_qti_item(item.raw_data).is_valid)
+
+    def _assert_publishes_qti_only(self, title, expected_ids):
+        node = cc.ContentNode.objects.get(title=title)
+        self.assertFalse(node.files.filter(preset_id=format_presets.EXERCISE).exists())
+        self.assertEqual(self._read_qti_manifest_ids(node), expected_ids)
+        self.assertEqual(self._published_item_ids(title), expected_ids)
+
+    def test_control_character_in_title_keeps_legacy_item(self):
+        node = cc.ContentNode.objects.get(title=CONTROL_CHARACTER_TITLE)
+        item_id = hex_to_qti_id(node.assessment_items.get(order=2).assessment_id)
+        self._assert_publishes_qti_only(CONTROL_CHARACTER_TITLE, ["item_1", item_id])
+        self.assertEqual(
+            self._read_qti_item(node, item_id).get("title"), "Control Character 2"
+        )
 
     def test_json_number_choices_ship_in_both_archives(self):
         node = cc.ContentNode.objects.get(
