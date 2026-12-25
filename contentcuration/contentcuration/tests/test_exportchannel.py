@@ -113,6 +113,8 @@ READABLE_PERSEUS_INPUT_ANSWERS = [
     ([ZERO_SIZE_IMAGE, "4"], [4]),
 ]
 
+UNCONVERTIBLE_INPUT_ANSWERS = ["Sph\x0bere", "a\ud800"]
+
 CONTROL_CHARACTER_TITLE = "Control\x0b Character"
 
 # Native float answers Kolibri's Number() does not read.
@@ -1607,6 +1609,15 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             parent,
         )
         self._create_mixed_exercise(
+            "Native QTI + Unconvertible Items Exercise",
+            NATIVE_LEAD,
+            [
+                (exercises.INPUT_QUESTION, [answer])
+                for answer in UNCONVERTIBLE_INPUT_ANSWERS
+            ],
+            parent,
+        )
+        self._create_mixed_exercise(
             "Native QTI + JSON Number Choice Exercise",
             NATIVE_LEAD,
             [(exercises.MULTIPLE_SELECTION, [0, 1])],
@@ -1638,6 +1649,11 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         self.assertFalse(node.files.filter(preset_id=format_presets.EXERCISE).exists())
         self.assertEqual(self._read_qti_manifest_ids(node), expected_ids)
         self.assertEqual(self._published_item_ids(title), expected_ids)
+
+    def test_unconvertible_items_are_left_out_of_qti_package(self):
+        self._assert_publishes_qti_only(
+            "Native QTI + Unconvertible Items Exercise", ["item_1"]
+        )
 
     def test_control_character_in_title_keeps_legacy_item(self):
         node = cc.ContentNode.objects.get(title=CONTROL_CHARACTER_TITLE)
