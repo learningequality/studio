@@ -53,6 +53,11 @@ _ANSWERLESS_REASON = "has no correct answer"
 
 _HEX_ASSESSMENT_ID = re.compile(r"[0-9a-fA-F]{32}")
 
+# Outside the XML 1.0 Char production: https://www.w3.org/TR/xml/#charsets
+_XML_FORBIDDEN_CHARACTERS = re.compile(
+    r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+)
+
 
 @dataclass
 class QTIResource:
@@ -153,7 +158,8 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         )
 
     def _next_item_title(self):
-        return f"{self.ccnode.title} {len(self.qti_resources) + 1}"
+        title = _XML_FORBIDDEN_CHARACTERS.sub("", self.ccnode.title)
+        return f"{title} {len(self.qti_resources) + 1}"
 
     def _log_exclusion(self, assessment_item, level, reason):
         logging.log(
