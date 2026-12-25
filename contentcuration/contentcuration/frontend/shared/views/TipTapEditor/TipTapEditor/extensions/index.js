@@ -8,6 +8,7 @@ import { Image } from './Image';
 import { CodeBlockSyntaxHighlight } from './CodeBlockSyntaxHighlight';
 import { Math } from './Math';
 import { InlineDocument } from './InlineDocument';
+import { ClipboardSerializer } from './ClipboardSerializer';
 
 // Inline-only fields leave every block node and the line break out of the schema,
 // so no command, shortcut or input rule has one to create.
@@ -55,5 +56,6 @@ export function editorExtensions({ inlineOnly = false } = {}) {
     Superscript,
     Subscript,
     Math,
+    ClipboardSerializer,
   ];
 }

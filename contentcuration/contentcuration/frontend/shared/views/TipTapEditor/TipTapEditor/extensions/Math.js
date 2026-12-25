@@ -30,6 +30,11 @@ export const Math = Node.create({
     return ['span', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes)];
   },
 
+  // Safari's `clipboard.write` drops the space after an empty inline element.
+  renderClipboardHTML({ attrs: { latex } }, stored) {
+    return latex ? [...stored, `\\(${latex}\\)`] : stored;
+  },
+
   addNodeView() {
     return VueNodeViewRenderer(LazyMathNodeView);
   },

@@ -1,5 +1,5 @@
 import { isHistoryTransaction } from '@tiptap/pm/history';
-import { DOMSerializer, Fragment, Slice } from '@tiptap/pm/model';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
 import {
   Node,
@@ -156,6 +156,12 @@ export const InlineChoiceNode = Node.create({
     ];
   },
 
+  // Copies write a chip as `copiedDropdown`, which another passage reads back whole and other
+  // editors as its correct answer.
+  renderClipboardHTML(node) {
+    return copiedDropdown(node.attrs);
+  },
+
   // No `renderText`: TipTap's typing shortcuts read text through it, so a chip read as its answer
   // could start one (a `-` answer at the start of a paragraph and a space make a list), and be
   // deleted as the characters typed for it. Plain text leaves a chip out; copied HTML has it.
@@ -214,17 +220,9 @@ export const InlineChoiceNode = Node.create({
   },
 
   addProseMirrorPlugins() {
-    const serializer = DOMSerializer.fromSchema(this.editor.schema);
-    // Copies write a chip as `copiedDropdown`, which another passage reads back whole and other
-    // editors as its correct answer.
-    const clipboardSerializer = new DOMSerializer(
-      { ...serializer.nodes, [this.name]: node => copiedDropdown(node.attrs) },
-      serializer.marks,
-    );
     return [
       new Plugin({
         props: {
-          clipboardSerializer,
           handleKeyDown(view, event) {
             return ['Backspace', 'Delete'].includes(event.key) && deleteChip(view, event);
           },

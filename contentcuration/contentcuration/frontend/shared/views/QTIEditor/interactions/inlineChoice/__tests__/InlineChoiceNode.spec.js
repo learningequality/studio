@@ -399,6 +399,15 @@ describe('InlineChoiceNode', () => {
         expect(copy.options.map(o => o.text)).toEqual(['x', 'y']);
         expectFreshCopy(copy);
       });
+
+      it('has the copied form of both a formula and a chip beside it', async () => {
+        const { editor } = await renderPassage({
+          value: `<p><span data-latex="x^2"></span>${source}</p>`,
+        });
+        const { dom } = copyParagraph(editor);
+        expect(dom.innerHTML).toContain('<span data-latex="x^2">\\(x^2\\)</span>');
+        expect(dom.querySelector('[data-studio-dropdown]')).not.toBeNull();
+      });
     });
 
     describe('with the toolbar Copy and Paste buttons', () => {
