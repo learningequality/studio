@@ -4,7 +4,7 @@ import VueRouter from 'vue-router';
 import { closeHistory } from '@tiptap/pm/history';
 import { getDropdowns, parseInlineChoiceInteraction } from '../parse';
 import { chip, findChip, renderPassage } from './renderPassage';
-import { stubProseMirrorLayout } from 'shared/utils/testing';
+import { stubClipboard, stubProseMirrorLayout } from 'shared/utils/testing';
 import { getTipTapEditorStrings } from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditorStrings';
 import TipTapEditor from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditor.vue';
 
@@ -411,52 +411,10 @@ describe('InlineChoiceNode', () => {
     });
 
     describe('with the toolbar Copy and Paste buttons', () => {
-      let clipboard;
-
-      // jsdom has none; ProseMirror's `pasteHTML` constructs one.
-      beforeAll(() => {
-        global.ClipboardEvent = class ClipboardEvent extends Event {};
-      });
-
-      afterAll(() => {
-        delete global.ClipboardEvent;
-      });
-
-      beforeEach(() => {
-        clipboard = [];
-        global.ClipboardItem = class {
-          constructor(data) {
-            this.types = Object.keys(data);
-            // jsdom's Blob has no `text()`.
-            this.getType = type =>
-              Promise.resolve({
-                text: () =>
-                  new Promise(resolve => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result);
-                    reader.readAsText(data[type]);
-                  }),
-              });
-          }
-        };
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            write: items => Promise.resolve((clipboard = items)),
-            read: () => Promise.resolve(clipboard),
-          },
-        });
-      });
-
-      afterEach(() => {
-        delete global.ClipboardItem;
-        delete navigator.clipboard;
-      });
+      const clipboard = stubClipboard();
 
       const clickPaste = async (editor, html) => {
-        if (html) {
-          clipboard = [new ClipboardItem({ 'text/html': new Blob([html]) })];
-        }
+        if (html) clipboard.write({ 'text/html': html });
         editor.commands.focus('end');
         await userEvent.click(screen.getByRole('button', { name: paste$() }));
       };
@@ -475,7 +433,7 @@ describe('InlineChoiceNode', () => {
         editor.commands.focus();
         editor.commands.setNodeSelection(findChip(editor, 'r1').pos);
         await userEvent.click(screen.getByRole('button', { name: copy$() }));
-        await waitFor(() => expect(clipboard).toHaveLength(1));
+        await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
 
         await clickPaste(editor);
         await waitFor(() => expect(getDropdowns(editor.getHTML())).toHaveLength(2));
@@ -489,9 +447,9 @@ describe('InlineChoiceNode', () => {
         editor.commands.focus();
         editor.commands.setNodeSelection(findChip(editor, 'r1').pos);
         await userEvent.click(screen.getByRole('button', { name: copy$() }));
-        await waitFor(() => expect(clipboard).toHaveLength(1));
+        await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
 
-        const html = await (await clipboard[0].getType('text/html')).text();
+        const { 'text/html': html } = await clipboard.read();
         const plain = await renderEditorWithoutChips();
         paste(plain, html);
         expect(plain.getText()).toBe('y');
@@ -502,9 +460,9 @@ describe('InlineChoiceNode', () => {
         editor.commands.focus();
         editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
         await userEvent.click(screen.getByRole('button', { name: copy$() }));
-        await waitFor(() => expect(clipboard).toHaveLength(1));
+        await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
 
-        expect(await (await clipboard[0].getType('text/plain')).text()).toBe('a  b');
+        expect((await clipboard.read())['text/plain']).toBe('a  b');
       });
     });
 
