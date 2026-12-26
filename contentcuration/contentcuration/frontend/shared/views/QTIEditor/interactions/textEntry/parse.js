@@ -33,6 +33,7 @@ const serializer = new XMLSerializer();
  * @property {TextEntryAnswer[]} answers        - Acceptable correct answers.
  *                                                Empty ([]) for freeResponse.
  * @property {number}            expectedLength - Value of the `expected-length` attribute.
+ * @property {string|null}       [placeholderText] - Value of the `placeholder-text` attribute.
  */
 
 /**
@@ -282,7 +283,9 @@ export function parseTextEntryInteraction(bodyXml, responseDeclarations) {
   const prompt = extractPromptHTML(bodyEl);
   const answers = _extractAnswers(responseDeclarations);
 
-  return { prompt, answers, expectedLength };
+  const placeholderText = interactionEl.getAttribute('placeholder-text');
+
+  return { prompt, answers, expectedLength, placeholderText };
 }
 
 // Numeric text that can't be read is kept, for validation to flag.
@@ -306,11 +309,12 @@ export function buildTextEntryInteractionXML(
   declarationSchema,
   { language } = {},
 ) {
-  const { prompt, answers, expectedLength } = state;
+  const { prompt, answers, expectedLength, placeholderText } = state;
   const { baseType, cardinality } = declarationSchema;
 
   const interactionAttrs = {
     'response-identifier': RESPONSE_IDENTIFIER,
+    'placeholder-text': placeholderText,
   };
 
   const effectiveExpectedLength = expectedLength || DEFAULT_EXPECTED_LENGTH;

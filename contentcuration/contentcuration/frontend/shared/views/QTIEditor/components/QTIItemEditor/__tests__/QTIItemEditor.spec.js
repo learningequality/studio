@@ -51,6 +51,7 @@ const {
   hintsLabel$,
   associateLabel$,
   matchLabel$,
+  singleSelectLabel$,
   inlineChoiceLabel$,
   passageEditorLabel$,
   questionNumberAndTypeLabel$,
@@ -376,6 +377,38 @@ describe('QTIItemEditor', () => {
       });
       expect(screen.getByTestId('unsupportedMessage')).toHaveTextContent(unsupportedItemMessage$());
       expect(screen.queryByText(deleteUnsupportedItemMessage$())).not.toBeInTheDocument();
+    });
+
+    describe.each([
+      ['no tool-name', ''],
+      ['another tool-name', 'tool-name="other"'],
+    ])('a question with %s', (_, toolName) => {
+      const item = {
+        assessment_id: 'item-id',
+        type: AssessmentItemTypes.QTI,
+        raw_data: VALID_CHOICE_ITEM_DOCUMENT.replace('tool-name="kolibri"', toolName),
+      };
+
+      it('is read-only where cards can be opened', async () => {
+        const { emitted } = renderComponent({ item });
+        await fireEvent.click(screen.getByText(unsupportedItemMessage$()));
+        expect(emitted().open).toBeUndefined();
+      });
+
+      it('shows its content and type where cards cannot be opened', async () => {
+        renderComponent({ item }, {}, {});
+        expect(await screen.findByText('Pick one.')).toBeInTheDocument();
+        expect(
+          screen.getByRole('heading', {
+            name: questionNumberAndTypeLabel$({
+              number: 1,
+              total: 5,
+              type: singleSelectLabel$(),
+            }),
+          }),
+        ).toBeInTheDocument();
+        expect(screen.queryByTestId('unsupportedMessage')).not.toBeInTheDocument();
+      });
     });
 
     describe('items the editor cannot rebuild', () => {

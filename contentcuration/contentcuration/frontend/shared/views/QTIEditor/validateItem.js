@@ -1,4 +1,4 @@
-import { QuestionType, ValidationError } from './constants';
+import { QuestionType, STUDIO_TOOL_NAME, ValidationError } from './constants';
 import { holdsOnlyHints } from './serialization/hints';
 import { parseItem } from './serialization/parseItem';
 import {
@@ -114,16 +114,23 @@ function keepsItemContent(rawData) {
   );
 }
 
+export function isDisplayableItem({ interactions, itemBodyXml }, rawData) {
+  return isSupportedItem(interactions, itemBodyXml) && keepsItemContent(rawData);
+}
+
 /**
- * Whether the editor can edit this parsed, non-blank item faithfully; it shows any other
- * item read-only.
+ * Whether the editor can edit this parsed, non-blank item faithfully: it is displayable, and
+ * Studio wrote or converted it. Any other item is read-only.
  *
  * @param {{ interactions: Array, itemBodyXml: string }} item - The parsed item
  * @param {string} rawData - The item's XML
  * @returns {boolean}
  */
-export function isEditableItem({ interactions, itemBodyXml }, rawData) {
-  return isSupportedItem(interactions, itemBodyXml) && keepsItemContent(rawData);
+export function isEditableItem(item, rawData) {
+  return (
+    isDisplayableItem(item, rawData) &&
+    parseXML(rawData).documentElement.getAttribute('tool-name') === STUDIO_TOOL_NAME
+  );
 }
 
 /**

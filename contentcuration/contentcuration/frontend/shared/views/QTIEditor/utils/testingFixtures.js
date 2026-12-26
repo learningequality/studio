@@ -122,6 +122,7 @@ export const VALID_CHOICE_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"?
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -150,6 +151,7 @@ export const CHOICE_ITEM_DOCUMENT_NO_PROMPT = `<?xml version="1.0" encoding="UTF
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -177,6 +179,7 @@ export const CHOICE_ITEM_DOCUMENT_NO_CORRECT_ANSWER = `<?xml version="1.0" encod
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -205,6 +208,7 @@ export const ORDERING_ITEM_DOCUMENT_NO_PROMPT = `<?xml version="1.0" encoding="U
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESPONSE" cardinality="ordered" base-type="identifier">
     <qti-correct-response>
@@ -233,6 +237,7 @@ export const FREE_RESPONSE_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="string" />
 
@@ -276,6 +281,7 @@ export const NUMERIC_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="float">
     <qti-correct-response><qti-value>1234.5</qti-value></qti-correct-response>
@@ -295,6 +301,7 @@ export const NO_INTERACTION_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-8
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-item-body>
     <p>Just some text.</p>
@@ -313,6 +320,7 @@ export const CHOICE_ITEM_DOCUMENT_WITH_HINTS = `<?xml version="1.0" encoding="UT
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="identifier">
     <qti-correct-response>
@@ -409,6 +417,7 @@ export const VALID_ASSOCIATE_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   ${ASSOCIATE_DECL_XML}
 
@@ -425,6 +434,7 @@ export const VALID_MATCH_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   ${MATCH_DECL_XML}
 
@@ -441,6 +451,7 @@ export const TWO_INTERACTIONS_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="fr"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESP1" cardinality="single" base-type="identifier" />
   <qti-response-declaration identifier="RESP2" cardinality="single" base-type="string" />
@@ -464,6 +475,7 @@ export const MULTI_INTERACTION_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UT
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESP1" cardinality="single" base-type="identifier">
     <qti-correct-response><qti-value>A</qti-value></qti-correct-response>
@@ -507,6 +519,7 @@ export const UNRECOGNIZED_INTERACTION_ITEM_DOCUMENT = `<?xml version="1.0" encod
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="string" />
 
@@ -529,6 +542,7 @@ export const INLINE_CHOICE_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="RESPONSE_1" cardinality="single" base-type="identifier">
     <qti-correct-response>
@@ -553,6 +567,7 @@ export const MULTI_TEXT_ENTRY_ITEM_DOCUMENT = `<?xml version="1.0" encoding="UTF
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration identifier="response_pw4rzk8d" cardinality="single" base-type="string">
     <qti-correct-response>

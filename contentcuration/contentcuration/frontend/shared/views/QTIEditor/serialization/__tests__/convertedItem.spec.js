@@ -50,6 +50,23 @@ describe('converted items the editor opens', () => {
   });
 });
 
+describe('a converted item with markup the converter writes', () => {
+  const original = read('single_selection_with_hints');
+
+  it.each([
+    ['img', '<img src="images/abc.png" alt="diagram" />'],
+    ['b', '<b>bold</b>'],
+    ['i', '<i>italic</i>'],
+  ])('opens with <%s> in its question, answers and hints', (tag, markup) => {
+    const xml = original.replace(/<p>/g, `<p>${markup}`);
+    const doc = new DOMParser().parseFromString(xml, 'text/xml');
+    for (const parent of ['qti-prompt', 'qti-simple-choice', 'qti-html-content']) {
+      expect(doc.querySelector(`${parent} ${tag}`)).not.toBeNull();
+    }
+    expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+  });
+});
+
 // Keyed by namespace, since jsdom writes `xsi:` back under another prefix.
 const rootAttributes = xml =>
   [...new DOMParser().parseFromString(xml, 'text/xml').documentElement.attributes]
@@ -141,6 +158,11 @@ describe('a converted question with nothing to answer', () => {
 });
 
 describe('an item this editor wrote', () => {
+  it('can be opened again', () => {
+    const xml = rebuild(read('single_selection'));
+    expect(isEditableItem(parseItem(xml), xml)).toBe(true);
+  });
+
   it('keeps xml:lang, the spelling this editor uses', () => {
     const xml = assembleItemXml({
       identifier: 'i',

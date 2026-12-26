@@ -117,7 +117,12 @@
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { AssessmentItemTypes, QuestionType } from '../../constants';
   import useQtiItem from '../../composables/useQtiItem';
-  import { isEditableItem, validateItemShape, validateQtiItem } from '../../validateItem';
+  import {
+    isDisplayableItem,
+    isEditableItem,
+    validateItemShape,
+    validateQtiItem,
+  } from '../../validateItem';
   import InteractionSection from '../InteractionSection/index.vue';
   import HintsSection from '../HintsSection/index.vue';
 
@@ -158,16 +163,16 @@
       const isQti = computed(() => props.item.type === AssessmentItemTypes.QTI);
 
       /**
-       * Whether this editor can edit the item's XML faithfully: it is readable, and it is
-       * either blank or holds exactly one interaction this editor knows, in the body shape its
-       * builder writes, and nothing outside the body that an edit would drop.
+       * Whether the item's XML is readable, and either blank or one this card can edit
+       * faithfully. A card that can't be opened only has to display it in full.
        */
       const sourceXml = props.item.raw_data;
-      const isEditableQti = computed(
+      const isSupportedItemXml = listeners.open ? isEditableItem : isDisplayableItem;
+      const isSupportedQti = computed(
         () =>
           !parseError.value &&
           (!sourceXml ||
-            isEditableItem(
+            isSupportedItemXml(
               { interactions: interactions.value, itemBodyXml: itemBodyXml.value },
               sourceXml,
             )),
@@ -177,7 +182,7 @@
        * Items authored outside this editor (e.g. Perseus questions) and QTI it cannot edit
        * faithfully are shown as read-only cards.
        */
-      const isUnsupported = computed(() => !isQti.value || !isEditableQti.value);
+      const isUnsupported = computed(() => !isQti.value || !isSupportedQti.value);
 
       /*
        * Seed the editor refs from the parsed item's first block, which for an inline

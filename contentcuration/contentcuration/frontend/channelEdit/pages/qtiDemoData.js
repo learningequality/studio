@@ -13,6 +13,7 @@ export const CHOICE_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -49,6 +50,7 @@ export const MULTI_CHOICE_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -88,6 +90,7 @@ export const NUMERIC_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -119,6 +122,7 @@ export const TEXT_ENTRY_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -159,6 +163,7 @@ export const FREE_RESPONSE_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -186,6 +191,7 @@ export const ORDERING_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -227,6 +233,7 @@ export const ASSOCIATE_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
@@ -273,6 +280,7 @@ export const MATCH_ITEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
   adaptive="false"
   time-dependent="false"
   xml:lang="en"
+  tool-name="kolibri"
 >
   <qti-response-declaration
     identifier="RESPONSE"
