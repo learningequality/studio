@@ -348,6 +348,43 @@ describe('GapNode', () => {
       expect(findGap(editor, 'gap_a').node.attrs.correct).toBe('choice_a');
     });
 
+    describe('a copy', () => {
+      const copyAll = editor => {
+        editor.commands.selectAll();
+        return editor.view.serializeForClipboard(editor.state.selection.content()).dom.innerHTML;
+      };
+
+      // Firefox's `clipboard.write` drops custom elements, whose names have a hyphen.
+      it('holds no custom element', async () => {
+        const { editor } = await renderPassage({ value: PASSAGE });
+
+        expect(copyAll(editor)).not.toMatch(/<\w+-/);
+      });
+
+      it('pastes as a second gap with the same answer', async () => {
+        const { editor } = await renderPassage({ value: PASSAGE });
+        const copied = copyAll(editor);
+        editor.commands.setTextSelection(1);
+
+        paste(editor, copied);
+
+        const [copy, original] = gapIdentifiers(editor);
+        expect(original).toBe('gap_a');
+        expect(copy).not.toBe('gap_a');
+        expect(answerOf(editor, copy)).toBe('xy');
+      });
+
+      it('restores a gap deleted since, with its identifiers', async () => {
+        const { editor } = await renderPassage({ value: PASSAGE });
+        const copied = copyAll(editor);
+        editor.commands.deleteSelection();
+
+        paste(editor, copied);
+
+        expect(editor.getHTML()).toBe(PASSAGE);
+      });
+    });
+
     it('pastes paragraphs into a gap as one line of its answer', async () => {
       const editor = await renderAt(5);
 

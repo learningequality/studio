@@ -7,7 +7,7 @@ import useKResponsiveWindow from 'kolibri-design-system/lib/composables/useKResp
 import EditorToolbar from '../TipTapEditor/components/EditorToolbar.vue';
 import { getTipTapEditorStrings } from '../TipTapEditor/TipTapEditorStrings';
 import { useEditor } from '../TipTapEditor/composables/useEditor';
-import { stubProseMirrorLayout, tabIn } from 'shared/utils/testing';
+import { stubClipboard, stubProseMirrorLayout, tabIn } from 'shared/utils/testing';
 
 jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
   const windowIsSmall = require('vue').ref(false);
@@ -33,6 +33,7 @@ const {
   numberedList$,
   insertImage$,
   codeBlock$,
+  copy$,
   paste$,
   pasteOptionsMenu$,
   pasteWithoutFormatting$,
@@ -389,15 +390,7 @@ describe('EditorToolbar in an inline-only editor', () => {
 
 describe('EditorToolbar paste', () => {
   stubProseMirrorLayout();
-
-  // jsdom has none; ProseMirror's `pasteHTML` and `pasteText` construct one.
-  beforeAll(() => {
-    global.ClipboardEvent = class ClipboardEvent extends Event {};
-  });
-
-  afterAll(() => {
-    delete global.ClipboardEvent;
-  });
+  stubClipboard();
 
   // After `userEvent.setup()`, which installs its own clipboard; jsdom's Blob has no `text()`.
   const setClipboard = (type, data) => {
@@ -485,6 +478,55 @@ describe('EditorToolbar paste', () => {
     const editor = await pasteWithoutFormattingFromToolbar('a\r\nb');
 
     await waitFor(() => expect(editor.getHTML()).toBe('a b'));
+  });
+});
+
+describe('EditorToolbar copy', () => {
+  stubProseMirrorLayout();
+  const clipboard = stubClipboard();
+  const formula = '<span data-latex="x^2"></span>';
+
+  let editor;
+  let teardown;
+  const renderAndCopy = async (content, select) => {
+    ({ editor, teardown } = renderWithEditor(content));
+    select(editor.commands);
+    await userEvent.click(await screen.findByRole('button', { name: copy$() }));
+  };
+
+  afterEach(() => teardown());
+
+  it('puts the HTML on the clipboard that Ctrl+C does', async () => {
+    await renderAndCopy(`<p>a ${formula} b</p><p>second</p>`, commands => commands.selectAll());
+    await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
+    const { 'text/html': html } = await clipboard.read();
+
+    // user-event copies from the focused element, and a detached one takes no focus.
+    document.body.appendChild(editor.view.dom);
+    editor.view.focus();
+    const keyboardCopy = await userEvent.copy();
+    expect(html).toBe(keyboardCopy.getData('text/html'));
+  });
+
+  it('puts each block and line break of the selection on its own line of plain text', async () => {
+    await renderAndCopy(
+      '<ul><li><p>one</p></li><li><p>two</p></li></ul><p>three<br>four</p>',
+      commands => commands.selectAll(),
+    );
+
+    await waitFor(async () =>
+      expect((await clipboard.read())?.['text/plain']).toBe('one\ntwo\nthree\nfour'),
+    );
+  });
+
+  it('copies a formula that pastes as a formula', async () => {
+    await renderAndCopy(`<p>a ${formula} b</p>`, commands =>
+      commands.setTextSelection({ from: 3, to: 4 }),
+    );
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    await userEvent.click(screen.getByRole('button', { name: paste$() }));
+
+    await waitFor(() => expect(editor.getHTML()).toBe(`<p>a ${formula} b${formula}</p>`));
   });
 });
 
