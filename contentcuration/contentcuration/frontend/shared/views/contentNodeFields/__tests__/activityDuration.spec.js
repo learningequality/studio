@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/vue';
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import VueRouter from 'vue-router';
 import ActivityDuration from '../CompletionOptions/ActivityDuration';
 import { CompletionDropdownMap, DurationDropdownMap } from 'shared/constants';
 import { createTranslator } from 'shared/i18n';
+import translator from 'shared/translator';
 
 const { minutesRequired$, optionalLabel$, notOptionalLabel$ } = createTranslator(
   'ActivityDuration',
@@ -45,6 +46,25 @@ describe('ActivityDuration', () => {
 
     expect(emitted().input.slice(-1)[0]).toEqual([2400]);
   });
+
+  it.each([
+    [SHORT_ACTIVITY, 4, 'shortActivityGteFive'],
+    [LONG_ACTIVITY, 35, 'longActivityGteForty'],
+  ])(
+    'shows the minimum error after leaving a stored %s duration',
+    async (selectedDuration, minutes, message) => {
+      const user = userEvent.setup();
+      renderComponent({ selectedDuration, value: minutes * 60 });
+      const dropdown = screen.getByRole('combobox', { name: minutesRequired$() });
+
+      dropdown.focus();
+      expect(dropdown).toBeValid();
+      await user.tab();
+
+      await waitFor(() => expect(dropdown).toBeInvalid());
+      expect(screen.getByText(translator.$tr(message))).toBeInTheDocument();
+    },
+  );
 
   it('resets validation when the activity type changes', async () => {
     const user = userEvent.setup();

@@ -82,9 +82,9 @@
     },
     watch: {
       completionObject() {
-        if (this.hasError) {
-          this.$nextTick(this.validate);
-        }
+        this.$nextTick(() => {
+          this.validate();
+        });
       },
     },
     mounted() {

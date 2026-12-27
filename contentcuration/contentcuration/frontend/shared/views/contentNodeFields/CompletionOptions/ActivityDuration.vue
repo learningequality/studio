@@ -27,6 +27,7 @@
           :messages="messages"
           :appearanceOverrides="{ width: '100%' }"
           @input="validate"
+          @blur="validate"
         />
       </VFlex>
       <VFlex
