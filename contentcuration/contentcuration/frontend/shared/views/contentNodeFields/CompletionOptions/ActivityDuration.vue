@@ -63,10 +63,16 @@
       row
       wrap
     >
-      <VFlex v-if="showRequiredLabel">
+      <VFlex
+        v-if="showRequiredLabel"
+        data-testid="duration-hint"
+      >
         {{ $tr('notOptionalLabel') }}
       </VFlex>
-      <VFlex v-else-if="showOptionalLabel">
+      <VFlex
+        v-else-if="showOptionalLabel"
+        data-testid="duration-hint"
+      >
         {{ $tr('optionalLabel') }}
       </VFlex>
     </VLayout>

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/vue';
+import { fireEvent, render, screen } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import VueRouter from 'vue-router';
 import ActivityDuration from '../CompletionOptions/ActivityDuration';
@@ -46,10 +46,44 @@ describe('ActivityDuration', () => {
     expect(emitted().input.slice(-1)[0]).toEqual([2400]);
   });
 
+  it('resets validation when the activity type changes', async () => {
+    const user = userEvent.setup();
+    const { updateProps } = renderComponent({ selectedDuration: SHORT_ACTIVITY, value: 600 });
+    const dropdown = screen.getByRole('combobox');
+    await user.click(dropdown);
+    await user.click(screen.getByRole('option', { name: '15' }));
+    await updateProps({ value: 15 * 60 });
+    await updateProps({ selectedDuration: LONG_ACTIVITY });
+
+    expect(dropdown).toBeValid();
+  });
+
   describe.each([
     [SHORT_ACTIVITY, 5, 30, 5],
     [LONG_ACTIVITY, 40, 120, 10],
   ])('%s minutes', (selectedDuration, min, max, step) => {
+    it('keeps the dropdown and slider in sync and emits seconds', async () => {
+      const user = userEvent.setup();
+      const { emitted, updateProps } = renderComponent({
+        selectedDuration,
+        value: max * 60,
+        showSlider: true,
+      });
+      const dropdown = screen.getByRole('combobox', { name: minutesRequired$() });
+      const slider = screen.getByRole('slider');
+
+      await user.click(dropdown);
+      await user.click(screen.getByRole('option', { name: String(min) }));
+      expect(emitted().input).toEqual([[min * 60]]);
+      await updateProps({ value: min * 60 });
+      expect(slider).toHaveValue(String(min));
+
+      await fireEvent.input(slider, { target: { value: String(max) } });
+      expect(emitted().input[1]).toEqual([max * 60]);
+      await updateProps({ value: max * 60 });
+      expect(dropdown).toHaveValue(String(max));
+    });
+
     it('uses the activity increment', async () => {
       const options = await getMinuteOptions(selectedDuration);
       const increments = options.slice(1).map((value, index) => value - options[index]);
@@ -75,15 +109,14 @@ describe('ActivityDuration', () => {
       selectedDuration => {
         renderComponent({ audioVideoUpload: true, selectedDuration });
 
-        expect(screen.getByText(optionalLabel$())).toBeInTheDocument();
+        expect(screen.getByTestId('duration-hint')).toHaveTextContent(optionalLabel$());
       },
     );
 
     it('hides hints for exact time on audio/video', () => {
       renderComponent({ selectedDuration: EXACT_TIME, audioVideoUpload: true });
 
-      expect(screen.queryByText(optionalLabel$())).not.toBeInTheDocument();
-      expect(screen.queryByText(notOptionalLabel$())).not.toBeInTheDocument();
+      expect(screen.queryByTestId('duration-hint')).not.toBeInTheDocument();
     });
 
     it('shows the optional hint for short activity with all content viewed', () => {
@@ -92,7 +125,7 @@ describe('ActivityDuration', () => {
         selectedCompletion: CompletionDropdownMap.allContent,
       });
 
-      expect(screen.getByText(optionalLabel$())).toBeInTheDocument();
+      expect(screen.getByTestId('duration-hint')).toHaveTextContent(optionalLabel$());
     });
 
     it('shows the required hint for short activity with complete duration', () => {
@@ -101,15 +134,14 @@ describe('ActivityDuration', () => {
         selectedCompletion: CompletionDropdownMap.completeDuration,
       });
 
-      expect(screen.getByText(notOptionalLabel$())).toBeInTheDocument();
-      expect(screen.queryByText(optionalLabel$())).not.toBeInTheDocument();
+      expect(screen.getByTestId('duration-hint')).toHaveTextContent(notOptionalLabel$());
+      expect(screen.getByTestId('duration-hint')).not.toHaveTextContent(optionalLabel$());
     });
 
     it('hides hints for exact time on other resources', () => {
       renderComponent({ selectedDuration: EXACT_TIME });
 
-      expect(screen.queryByText(optionalLabel$())).not.toBeInTheDocument();
-      expect(screen.queryByText(notOptionalLabel$())).not.toBeInTheDocument();
+      expect(screen.queryByTestId('duration-hint')).not.toBeInTheDocument();
     });
   });
 });

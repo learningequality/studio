@@ -20,8 +20,9 @@ const MESSAGES = {
   durationRequired: 'Duration is required',
   activityDurationRequired: 'This field is required',
   activityDurationGteOne: 'Value must be equal to or greater than 1',
+  shortActivityGteFive: 'Value must be equal to or greater than 5',
   shortActivityLteThirty: 'Value must be equal or less than 30',
-  longActivityGtThirty: 'Value must be greater than 30',
+  longActivityGteForty: 'Value must be equal to or greater than 40',
   longActivityLteOneTwenty: 'Value must be equal or less than 120',
   activityDurationTooLongWarning:
     'This value is very high. Please make sure this is how long learners should work on the resource for, in order to complete it.',

@@ -151,11 +151,11 @@ function _getErrorMsg(error) {
     [ValidationErrors.COMPLETION_REQUIRED]: translator.$tr('fieldRequired'),
     [ValidationErrors.ACTIVITY_DURATION_REQUIRED]: translator.$tr('fieldRequired'),
     [ValidationErrors.ACTIVITY_DURATION_MIN_FOR_SHORT_ACTIVITY]:
-      translator.$tr('activityDurationGteOne'),
+      translator.$tr('shortActivityGteFive'),
     [ValidationErrors.ACTIVITY_DURATION_MAX_FOR_SHORT_ACTIVITY]:
       translator.$tr('shortActivityLteThirty'),
     [ValidationErrors.ACTIVITY_DURATION_MIN_FOR_LONG_ACTIVITY]:
-      translator.$tr('longActivityGtThirty'),
+      translator.$tr('longActivityGteForty'),
     [ValidationErrors.ACTIVITY_DURATION_MAX_FOR_LONG_ACTIVITY]: translator.$tr(
       'longActivityLteOneTwenty',
     ),
@@ -235,7 +235,7 @@ export function getShortActivityDurationValidators() {
 export function getLongActivityDurationValidators() {
   return [
     v => v !== '' || ValidationErrors.ACTIVITY_DURATION_REQUIRED,
-    v => v > 40 || ValidationErrors.ACTIVITY_DURATION_MIN_FOR_LONG_ACTIVITY,
+    v => v >= 40 || ValidationErrors.ACTIVITY_DURATION_MIN_FOR_LONG_ACTIVITY,
     v => v <= 120 || ValidationErrors.ACTIVITY_DURATION_MAX_FOR_LONG_ACTIVITY,
   ];
 }
