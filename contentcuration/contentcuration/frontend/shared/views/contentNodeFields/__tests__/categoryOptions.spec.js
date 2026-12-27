@@ -65,6 +65,12 @@ describe('CategoryOptions', () => {
       expect(chipsArea.queryByText(MUSIC_LABEL)).not.toBeInTheDocument();
     });
 
+    it('shows the full category path in the chip tooltip', async () => {
+      renderComponent({ value: { [DANCE]: [NODE_1] } });
+
+      expect(await screen.findByText(DANCE_PATH)).toBeInTheDocument();
+    });
+
     it('renders parent categories as named groups in the dropdown', async () => {
       renderComponent();
 
