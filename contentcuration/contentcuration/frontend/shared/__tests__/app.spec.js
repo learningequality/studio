@@ -5,9 +5,11 @@ import startApp from '../app';
 import { CURRENT_USER } from 'shared/data/constants';
 import { Session } from 'shared/data/resources';
 import { resetDB } from 'shared/data';
+import { syncStrandedChanges } from 'shared/data/serverSync';
 import storeFactory from 'shared/vuex/baseStore';
 
 jest.mock('shared/data');
+jest.mock('shared/data/serverSync');
 jest.mock('workbox-window');
 
 const router = new VueRouter();
@@ -62,6 +64,11 @@ describe('startApp', () => {
         cleanup = await startApp({ router, store });
         expect(resetDB).toHaveBeenCalledTimes(1);
       });
+
+      it("shouldn't sync stranded changes", async () => {
+        cleanup = await startApp({ router, store });
+        expect(syncStrandedChanges).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -94,6 +101,11 @@ describe('startApp', () => {
         cleanup = await startApp({ router, store });
         expect(resetDB).not.toHaveBeenCalled();
       });
+
+      it('should sync stranded changes', async () => {
+        cleanup = await startApp({ router, store });
+        expect(syncStrandedChanges).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe('if there is a different current user saved in a session', () => {
@@ -107,6 +119,13 @@ describe('startApp', () => {
       it('the client database should be reset', async () => {
         cleanup = await startApp({ router, store });
         expect(resetDB).toHaveBeenCalledTimes(1);
+      });
+
+      it('should sync stranded changes only after the reset', async () => {
+        cleanup = await startApp({ router, store });
+        expect(resetDB.mock.invocationCallOrder[0]).toBeLessThan(
+          syncStrandedChanges.mock.invocationCallOrder[0],
+        );
       });
     });
   });

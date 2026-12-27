@@ -1,0 +1,20 @@
+name: Publish agent-containers targets
+
+on:
+  push:
+    branches: ["unstable"]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    strategy:
+      matrix:
+        target: [studio-app]
+    uses: learningequality/agent-containers/.github/workflows/publish.yml@main
+    with:
+      target: ${{ matrix.target }}
+      paths: "requirements.txt requirements-dev.txt package.json pnpm-lock.yaml pnpm-workspace.yaml .pre-commit-config.yaml docker/studio-dev/*"
+      tool-ref: main
+    permissions:
+      contents: read
+      packages: write

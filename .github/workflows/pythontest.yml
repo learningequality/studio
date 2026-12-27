@@ -33,6 +33,7 @@ jobs:
               - 'requirements.txt'
               - 'requirements-dev.txt'
               - '.github/workflows/pythontest.yml'
+              - 'docker-compose.yml'
               - 'webpack.config.js'
               - 'webpackDevServerAddress.js'
 
@@ -83,13 +84,10 @@ jobs:
       uses: actions/setup-node@v7
       with:
         node-version: '20.x'
-    - name: Set up minio
+    - name: Set up GCS emulator
       run: |
-        docker run -d -p 9000:9000 --name minio \
-                    -e "MINIO_ROOT_USER=development" \
-                    -e "MINIO_ROOT_PASSWORD=development" \
-                    -e "MINIO_DEFAULT_BUCKETS=content:public" \
-                    bitnamilegacy/minio:2024.5.28
+        GCS_PUBLIC_HOST=localhost:4443 docker compose up --detach gcs
+        timeout 60 sh -c 'until curl -sf http://localhost:4443/_internal/healthcheck; do sleep 1; done'
     - name: Install uv
       uses: astral-sh/setup-uv@v7
       with:

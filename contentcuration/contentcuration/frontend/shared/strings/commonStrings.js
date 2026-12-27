@@ -44,7 +44,7 @@ export const commonStrings = createTranslator('CommonStrings', {
   },
   optionsLabel: {
     message: 'Options',
-    context: 'Tooltip for the generic options menu icon',
+    context: 'Generic label for an options menu: icon tooltip, button text, or table column header',
   },
   openMenuAction: {
     message: 'Open menu',

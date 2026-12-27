@@ -29,7 +29,7 @@
           />
           <KButton
             primary
-            :text="strings.createOrganization$()"
+            :text="createAction$()"
             @click="newOrganization"
           />
         </div>
@@ -112,6 +112,7 @@
   import ChannelStar from '../ChannelStar';
   import DeleteChannelModal from '../DeleteChannelModal';
   import { studioMyChannelsStrings as strings } from 'shared/strings/studioMyChannelsStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import ChannelTokenModal from 'shared/views/channel/ChannelTokenModal';
   import { ChannelListTypes } from 'shared/constants';
   import { redirectBrowser } from 'shared/utils/navigation';
@@ -143,10 +144,12 @@
         retryOrganizations$,
         loadOrganizations,
       } = useChannelOrganizationFilter(channels);
+      const { createAction$ } = organizationsStrings;
 
       return {
         windowIsSmall,
         strings,
+        createAction$,
         loading,
         editableChannels: filteredChannels,
         organizationLoadError,

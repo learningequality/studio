@@ -164,6 +164,7 @@
   import Banner from 'shared/views/Banner';
   import Tabs from 'shared/views/Tabs';
   import ToolBar from 'shared/views/ToolBar';
+  import commonStrings from 'shared/translator';
 
   export default {
     name: 'ChannelModal',
@@ -370,7 +371,8 @@
               window.location.replace(window.Urls.channel(newChannelId));
             } else {
               this.createSnackbar({
-                text: this.$tr('changesSaved'),
+                /* eslint-disable-next-line kolibri/vue-no-undefined-string-uses */
+                text: commonStrings.$tr('changesSaved'),
                 announce: true,
               });
               this.header = this.channel.name;
@@ -482,7 +484,6 @@
       APIText: 'Channels generated automatically are not editable.',
       saveChangesButton: 'Save changes',
       createButton: 'Create',
-      changesSaved: 'Changes saved',
       unsavedChangesHeader: 'Unsaved changes',
       unsavedChangesText: 'You will lose any unsaved changes. Are you sure you want to exit?',
       keepEditingButton: 'Keep editing',

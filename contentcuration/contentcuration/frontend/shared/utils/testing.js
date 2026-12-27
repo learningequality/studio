@@ -1,4 +1,4 @@
-/* global beforeAll, afterAll */
+/* global beforeAll, afterAll, beforeEach, afterEach */
 import { Session } from 'shared/data/resources';
 
 export function resetJestGlobal() {
@@ -71,4 +71,64 @@ export function stubProseMirrorLayout() {
       }
     });
   });
+}
+
+/**
+ * `userEvent.setup()` installs its own clipboard over this one.
+ *
+ * @returns {{ read: Function, write: Function }} The clipboard's content, as an object of
+ *   text by MIME type; `read` resolves `null` while nothing is copied.
+ */
+export function stubClipboard() {
+  let items;
+
+  // jsdom's Blob has no `text()`.
+  const readBlob = blob =>
+    new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsText(blob);
+    });
+
+  beforeEach(() => {
+    items = [];
+    // ProseMirror's `pasteHTML` and `pasteText` construct one.
+    global.ClipboardEvent = class ClipboardEvent extends Event {};
+    global.ClipboardItem = class ClipboardItem {
+      constructor(data) {
+        this.types = Object.keys(data);
+        this.getType = async type => ({ text: () => readBlob(data[type]) });
+      }
+    };
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async written => {
+          items = written;
+        },
+        read: async () => items,
+      },
+    });
+  });
+
+  afterEach(() => {
+    delete global.ClipboardEvent;
+    delete global.ClipboardItem;
+    delete navigator.clipboard;
+  });
+
+  return {
+    async read() {
+      if (!items.length) return null;
+      const [item] = items;
+      const texts = await Promise.all(
+        item.types.map(async type => [type, await (await item.getType(type)).text()]),
+      );
+      return Object.fromEntries(texts);
+    },
+    write(content) {
+      const blobs = Object.entries(content).map(([type, text]) => [type, new Blob([text])]);
+      items = [new ClipboardItem(Object.fromEntries(blobs))];
+    },
+  };
 }

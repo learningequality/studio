@@ -68,7 +68,7 @@ def create_channel(
     node_id = uuid.uuid5(domain, name)
 
     channel, _new = Channel.objects.get_or_create(
-        actor_id=editors[0].id, pk=node_id.hex
+        actor_id=editors[0].id, pk=node_id.hex, defaults={"name": name}
     )
 
     channel.name = name

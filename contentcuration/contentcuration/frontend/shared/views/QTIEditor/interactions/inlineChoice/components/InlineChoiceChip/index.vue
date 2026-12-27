@@ -20,7 +20,6 @@
         },
         $computedClass({ ':focus': $coreOutline }),
       ]"
-      data-copy-ignore
       @click="isEditable && open()"
       @keydown="isEditable && onKeydown($event)"
     >
@@ -50,11 +49,6 @@
         {{ label }}
       </span>
     </component>
-    <!-- The toolbar Copy button copies the node view's DOM, minus `data-copy-ignore`. -->
-    <span
-      ref="copySource"
-      hidden
-    ></span>
   </NodeViewWrapper>
 
 </template>
@@ -62,11 +56,9 @@
 
 <script>
 
-  import { computed, ref, watchEffect } from 'vue';
-  import { DOMSerializer } from '@tiptap/pm/model';
+  import { computed } from 'vue';
   import { NodeViewWrapper } from '@tiptap/vue-2';
   import { describeChip, injectPassageChips } from '../../passageChips';
-  import { copiedDropdown } from '../../parse';
   import { historyShortcut } from '../../historyShortcut';
 
   export default {
@@ -110,16 +102,6 @@
           : { role: 'img' },
       );
 
-      const copySource = ref(null);
-      watchEffect(
-        () => {
-          if (!copySource.value) return;
-          const { dom } = DOMSerializer.renderSpec(document, copiedDropdown(props.node.attrs));
-          copySource.value.replaceChildren(dom);
-        },
-        { flush: 'post' },
-      );
-
       /**
        * Left and Right on the focused chip put the caret back in the passage beside it, as they
        * move past the chip there. They go by the text's direction, so in right-to-left text
@@ -158,7 +140,6 @@
 
       return {
         onKeydown,
-        copySource,
         open: () => openDropdown(responseIdentifier.value),
         optionCount,
         hasAnswer,

@@ -12,7 +12,7 @@
         :members="members"
         :invitations="invitations"
         :loading="membersLoading || invitationsLoading"
-        :changeRole="changeRole"
+        :changeRole="changeMemberRole"
         :closeMemberRole="closeMemberRole"
         :resendInvitation="resendInvitation"
         :revokeInvitation="revokeInvitation"
@@ -21,9 +21,11 @@
 
     <p
       v-else
+      ref="notAdminMessage"
       class="not-admin"
+      tabindex="-1"
     >
-      {{ organizationStrings.notAdmin$() }}
+      {{ organizationsStrings.notAdmin$() }}
     </p>
   </div>
 
@@ -32,11 +34,13 @@
 
 <script>
 
+  import { nextTick, ref, watch } from 'vue';
   import { useOrganizationMembers } from '../../composables/useOrganizationMembers';
   import { useOrganizationInvitations } from '../../composables/useOrganizationInvitations';
   import InviteOrganizationUserForm from './InviteOrganizationUserForm.vue';
   import OrganizationUsersTable from './OrganizationUsersTable.vue';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
+  import useStore from 'shared/composables/useStore';
   import { Invitation } from 'shared/data/resources';
 
   export default {
@@ -45,7 +49,9 @@
       InviteOrganizationUserForm,
       OrganizationUsersTable,
     },
-    setup(props) {
+    setup(props, { emit }) {
+      const store = useStore();
+      const notAdminMessage = ref(null);
       const {
         loading: membersLoading,
         members,
@@ -65,6 +71,24 @@
         );
       }
 
+      function changeMemberRole(roleId, role) {
+        return changeRole(roleId, role).then(updated => {
+          if (updated.user === store.getters.currentUserId) {
+            emit('ownRoleChanged');
+          }
+          return updated;
+        });
+      }
+
+      watch(
+        () => props.isAdmin,
+        isAdmin => {
+          if (!isAdmin) {
+            nextTick(() => notAdminMessage.value.focus());
+          }
+        },
+      );
+
       function resendInvitation(invitationId) {
         const invitation = invitations.value.find(i => i.id === invitationId);
         return sendOrganizationInvitation({
@@ -77,14 +101,15 @@
       return {
         membersLoading,
         members,
-        changeRole,
+        changeMemberRole,
         closeMemberRole,
         invitationsLoading,
         invitations,
         revokeInvitation,
         sendOrganizationInvitation,
         resendInvitation,
-        organizationStrings,
+        organizationsStrings,
+        notAdminMessage,
       };
     },
     props: {

@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
 import UserStorage from '../UserStorage';
 import { factory } from '../../../store';
 import { ONE_TB } from 'shared/constants';
@@ -25,6 +26,7 @@ describe('userStorage', () => {
   let updateUser;
 
   beforeEach(async () => {
+    useKSnackbar().clearSnackbar();
     wrapper = makeWrapper();
     await wrapper.setProps({ value: true }); // Allow watch event to trigger
     updateUser = jest.spyOn(wrapper.vm, 'updateUser');
@@ -66,5 +68,6 @@ describe('userStorage', () => {
     await wrapper.setData({ space: 100, unit: 'ONE_TB' });
     await wrapper.vm.submit();
     expect(updateUser).toHaveBeenCalledWith({ id: userId, disk_space: 100 * ONE_TB });
+    expect(useKSnackbar().snackbarOptions.value.text).toBe('Changes saved');
   });
 });

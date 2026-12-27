@@ -1,5 +1,6 @@
 from typing import Annotated
 from typing import List
+from typing import Literal
 from typing import Optional
 from typing import Union
 
@@ -35,8 +36,9 @@ NonEmptyText = Annotated[List[TextType], Len(1)]
 
 
 class Mi(MathMLTokenElement):
-    # We deliberately do not include the `mathvariant` attribute here,
-    # as the only valid value in MathMLCore is "normal", which is the default.
+    # "normal" is MathML Core's only mathvariant value; without it a single-character
+    # <mi> renders italic.
+    mathvariant: Optional[Literal["normal"]] = None
     children: NonEmptyText = Field(default_factory=list)
 
 
@@ -200,7 +202,7 @@ class Mtr(MathMLElement):
     children: List[Mtd] = Field(default_factory=list)
 
 
-class Mtable(MathMLElement):
+class Mtable(MathMLLayoutElement):
     children: List[Mtr] = Field(default_factory=list)
 
 

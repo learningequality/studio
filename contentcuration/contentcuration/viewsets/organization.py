@@ -8,6 +8,7 @@ from django_filters.rest_framework import NumberFilter
 from django_filters.rest_framework import UUIDFilter
 from rest_framework import serializers
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -99,6 +100,10 @@ class OrganizationMemberSerializer(BulkModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("organization", None)
         validated_data.pop("user", None)
+        if all(
+            getattr(instance, attr) == value for attr, value in validated_data.items()
+        ):
+            return instance
         return super(OrganizationMemberSerializer, self).update(
             instance, validated_data
         )
@@ -241,8 +246,9 @@ class OrganizationMemberViewSet(
     Organization membership and role API.
 
     Active organization members may read the membership list. Active organization
-    admins may create, update, or remove memberships and assign roles. Site admins
-    may manage all memberships.
+    admins may create, update, or remove memberships and assign roles, except that
+    only site admins may remove, demote, or deactivate another active admin. Site
+    admins may manage all memberships.
     """
 
     queryset = OrganizationRole.objects.all()
@@ -289,6 +295,21 @@ class OrganizationMemberViewSet(
     def perform_create(self, serializer, change=None):
         serializer.save()
 
+    def _removes_active_admin(self, membership, new_role=None, new_status=None):
+        if (
+            membership.role != ORGANIZATION_ADMIN
+            or membership.status != ORGANIZATION_ROLE_STATUS_ACTIVE
+        ):
+            return False
+
+        resulting_role = new_role if new_role is not None else membership.role
+        resulting_status = new_status if new_status is not None else membership.status
+
+        return not (
+            resulting_role == ORGANIZATION_ADMIN
+            and resulting_status == ORGANIZATION_ROLE_STATUS_ACTIVE
+        )
+
     def _ensure_not_last_active_admin(
         self,
         membership,
@@ -298,23 +319,32 @@ class OrganizationMemberViewSet(
     ):
         """Prevent an organization from being left without an active admin."""
         if (
-            membership.role != ORGANIZATION_ADMIN
-            or membership.status != ORGANIZATION_ROLE_STATUS_ACTIVE
+            self._removes_active_admin(membership, new_role, new_status)
+            and active_admin_count <= 1
         ):
-            return
-
-        resulting_role = new_role if new_role is not None else membership.role
-        resulting_status = new_status if new_status is not None else membership.status
-
-        if (
-            resulting_role == ORGANIZATION_ADMIN
-            and resulting_status == ORGANIZATION_ROLE_STATUS_ACTIVE
-        ):
-            return
-
-        if active_admin_count <= 1:
             raise ValidationError(
                 "An organization must have at least one active admin."
+            )
+
+    def _ensure_not_ending_own_membership(self, membership):
+        if (
+            membership.user_id == self.request.user.id
+            and not self.request.user.is_admin
+        ):
+            raise ValidationError(
+                "You cannot remove or deactivate your own organization membership."
+            )
+
+    def _ensure_may_remove_active_admin(
+        self, membership, new_role=None, new_status=None
+    ):
+        if (
+            self._removes_active_admin(membership, new_role, new_status)
+            and not self.request.user.is_admin
+            and membership.user_id != self.request.user.id
+        ):
+            raise PermissionDenied(
+                "Only website administrators may remove another organization admin."
             )
 
     def _lock_active_admins(self, organization_id):
@@ -331,6 +361,11 @@ class OrganizationMemberViewSet(
         )
 
     def perform_update(self, serializer):
+        if serializer.validated_data.get("status") not in (
+            None,
+            ORGANIZATION_ROLE_STATUS_ACTIVE,
+        ):
+            self._ensure_not_ending_own_membership(serializer.instance)
         with transaction.atomic():
             active_admin_ids = self._lock_active_admins(
                 serializer.instance.organization_id
@@ -346,11 +381,17 @@ class OrganizationMemberViewSet(
                 new_role=serializer.validated_data.get("role"),
                 new_status=serializer.validated_data.get("status"),
             )
+            self._ensure_may_remove_active_admin(
+                membership,
+                new_role=serializer.validated_data.get("role"),
+                new_status=serializer.validated_data.get("status"),
+            )
 
             serializer.instance = membership
             serializer.save()
 
     def perform_destroy(self, instance):
+        self._ensure_not_ending_own_membership(instance)
         with transaction.atomic():
             active_admin_ids = self._lock_active_admins(instance.organization_id)
             membership = (
@@ -361,6 +402,11 @@ class OrganizationMemberViewSet(
             self._ensure_not_last_active_admin(
                 membership,
                 active_admin_count=len(active_admin_ids),
+                new_role=ORGANIZATION_VIEWER,
+                new_status=membership.status,
+            )
+            self._ensure_may_remove_active_admin(
+                membership,
                 new_role=ORGANIZATION_VIEWER,
                 new_status=membership.status,
             )

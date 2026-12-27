@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import zipfile
+from dataclasses import replace
 
 from django.template.loader import render_to_string
 from django.utils.functional import cached_property
@@ -14,6 +15,8 @@ from le_utils.constants import format_presets
 from contentcuration.utils.assessment.base import ExerciseArchiveGenerator
 from contentcuration.utils.assessment.base import image_filenames
 from contentcuration.utils.assessment.base import packageable_answers
+from contentcuration.utils.assessment.qti.archive import identifier_clashes
+from contentcuration.utils.assessment.qti.archive import qti_package_identifier
 from contentcuration.utils.assessment.qti.convert import accepted_answers
 from contentcuration.utils.assessment.qti.convert import format_number
 from contentcuration.utils.assessment.qti.convert import hex_to_qti_id
@@ -50,6 +53,16 @@ def answerless_input_ids(ccnode):
     }
 
 
+def _derive_packaged_item(assessment_item):
+    identifier = qti_package_identifier(assessment_item)
+    if identifier is None:
+        return None
+    derived = derive_perseus_item(assessment_item)
+    if derived is None:
+        return None
+    return replace(derived, assessment_id=identifier)
+
+
 class PerseusExerciseGenerator(ExerciseArchiveGenerator):
     """
     Exercise zip generator for Perseus format exercises.
@@ -77,12 +90,13 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
         self._derived_cache = None
 
     def _derived_items(self):
-        """Derived Perseus proxies for the node's native QTI items, keyed by the
-        source (hex) ``assessment_id``. A ``None`` value marks an item that could
-        not be derived (already logged) and so is skipped from the archive."""
+        """
+        :returns: Perseus proxies keyed by source ``assessment_id``; ``None`` for
+            an item not derived or left out of the QTI package.
+        """
         if self._derived_cache is None:
             self._derived_cache = {
-                item.assessment_id: derive_perseus_item(item)
+                item.assessment_id: _derive_packaged_item(item)
                 for item in self.ccnode.assessment_items.all()
                 if item.type == exercises.QTI
             }
@@ -90,7 +104,6 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
 
     @cached_property
     def _answerless_input_ids(self):
-        """Units keep them: their pre/post test lists every id."""
         if self.ccnode.kind_id != content_kinds.EXERCISE:
             return set()
         answerless_ids = answerless_input_ids(self.ccnode)
@@ -108,6 +121,17 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
             )
         return answerless_ids
 
+    @cached_property
+    def _excluded_ids(self):
+        clashes = identifier_clashes(self.ccnode.assessment_items.all())
+        for assessment_id, identifier in clashes.items():
+            logger.error(
+                f"Item {assessment_id} on node {self.ccnode.pk} shares identifier "
+                f"'{identifier}' with another item and will be excluded from the "
+                f"Perseus archive"
+            )
+        return self._answerless_input_ids | clashes.keys()
+
     def _process_formulas(self, content):
         return _DOUBLE_DOLLAR_RE.sub(r"$\1$", content)
 
@@ -116,12 +140,11 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
         return super()._process_content(content)
 
     def process_assessment_item(self, assessment_item):
-        if assessment_item.assessment_id in self._answerless_input_ids:
+        if assessment_item.assessment_id in self._excluded_ids:
             return
         if assessment_item.type == exercises.QTI:
             derived = self._derived_items().get(assessment_item.assessment_id)
             if derived is None:
-                # derive_perseus_item already logs why it could not derive.
                 return
             return super().process_assessment_item(derived)
         if assessment_item.type == exercises.PERSEUS_QUESTION:
@@ -169,7 +192,7 @@ class PerseusExerciseGenerator(ExerciseArchiveGenerator):
         assessment_ids = [
             assessment_id
             for assessment_id in self.exercise_data.get("all_assessment_items", [])
-            if assessment_id not in self._answerless_input_ids
+            if assessment_id not in self._excluded_ids
         ]
         original_mapping = self.exercise_data.get("assessment_mapping", {})
         derived = self._derived_items()

@@ -5,7 +5,6 @@ import re
 import sys
 
 from django.conf import settings
-from django.contrib.sites.models import Site
 from django.db.models import Exists
 from django.db.models import F
 from django.db.models import OuterRef
@@ -18,6 +17,7 @@ from contentcuration.db.models.query import With
 from contentcuration.models import Channel
 from contentcuration.models import ContentNode
 from contentcuration.models import generate_storage_url
+from contentcuration.utils.urls import canonical_url
 
 if not os.path.exists(settings.CSV_ROOT):
     os.makedirs(settings.CSV_ROOT)
@@ -46,7 +46,7 @@ def generate_user_csv_filename(user):
     )
 
 
-def _write_user_row(file, writer, domain):
+def _write_user_row(file, writer, base_url):
     filename = "{}.{}".format(file["checksum"], file["file_extension"])
     writer.writerow(
         [
@@ -58,7 +58,7 @@ def _write_user_row(file, writer, domain):
             ),
             file["original_filename"],
             _format_size(file["file_size"] or 0),
-            generate_storage_url(filename),
+            base_url + generate_storage_url(filename),
             file["node_description"],
             file["node_author"],
             file["file_language"] or file["node_language"],
@@ -97,7 +97,7 @@ def write_user_csv(user, path=None):
             ]
         )
 
-        domain = Site.objects.get(pk=1).domain
+        base_url = canonical_url()
 
         # Build CTEs so we first reduce to this user's files, then resolve only
         # needed content node and channel fields.
@@ -201,7 +201,7 @@ def write_user_csv(user, path=None):
             )
         )
         for file in user_files:
-            _write_user_row(file, writer, domain)
+            _write_user_row(file, writer, base_url)
 
         for file in user.staged_files.all():
             file_size = _format_size(file.file_size)

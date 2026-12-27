@@ -35,23 +35,59 @@ COPY --from=node:20-trixie-slim /usr/local /usr/local
 ################################################################################
 
 
+ENV HOME=/opt/home \
+    VIRTUAL_ENV=/opt/venv \
+    UV_CACHE_DIR=/opt/uv-cache \
+    UV_PYTHON_DOWNLOADS=never \
+    COREPACK_HOME=/opt/corepack \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    npm_config_store_dir=/opt/pnpm-store \
+    npm_config_cache_dir=/opt/pnpm-cache \
+    npm_config_state_dir=/opt/pnpm-state \
+    PREK_HOME=/opt/prek
+ENV PATH=/opt/venv/bin:$PATH
+
+COPY docker/studio-dev/share-with-any-uid.sh /usr/local/bin/share-with-any-uid
+RUN mkdir "$HOME" && corepack enable pnpm
+
+# git refuses a repository another uid owns, and compose starts as root over the host's checkout.
+RUN git config --system --add safe.directory '*'
+
+
 # Node packages ################################################################
-RUN corepack enable pnpm
-COPY ./package.json ./pnpm-lock.yaml  /src/
-RUN pnpm install
+COPY ./package.json ./pnpm-lock.yaml ./pnpm-workspace.yaml /src/
+RUN pnpm install --frozen-lockfile && share-with-any-uid /opt
 ################################################################################
 
 
 # Python packages ##############################################################
 COPY requirements.txt requirements-dev.txt   /src/
 
-# install pinned deps from pip-tools into system
-RUN uv pip sync --system requirements.txt requirements-dev.txt
+# install pinned deps from pip-tools into the venv
+RUN uv venv "$VIRTUAL_ENV" && \
+    uv pip sync requirements.txt requirements-dev.txt && \
+    share-with-any-uid /opt
 ################################################################################
+
+# prek refuses to run outside a git repository; the build context has no .git.
+COPY .pre-commit-config.yaml /src/
+RUN repo="$(mktemp -d)" && \
+    cp .pre-commit-config.yaml "$repo" && \
+    git -C "$repo" init -q && \
+    prek --cd "$repo" install-hooks && \
+    rm -rf "$repo" "$PREK_HOME/cache" && \
+    share-with-any-uid /opt
+
+
+# pnpm chmods every bin it links on each install, which fails on files another uid owns, so the
+# entrypoint fills node_modules from the store as whoever runs it.
+RUN rm -rf node_modules && mkdir -m 777 node_modules
 
 
 # Final cleanup ################################################################
 RUN apt-get -y autoremove
 ################################################################################
 
-CMD ["pnpm", "run", "devserver"]
+COPY docker/studio-dev/entrypoint.sh /usr/local/bin/studio-entrypoint
+ENTRYPOINT ["studio-entrypoint"]
+CMD ["pnpm", "run", "devserver:celery"]

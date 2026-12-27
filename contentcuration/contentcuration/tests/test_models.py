@@ -1,4 +1,4 @@
-import os
+import datetime
 import uuid
 
 import mock
@@ -9,7 +9,6 @@ from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db.models import Q
 from django.db.utils import IntegrityError
-from django.test import override_settings
 from django.utils import timezone
 from le_utils.constants import content_kinds
 from le_utils.constants import format_presets
@@ -41,7 +40,6 @@ from contentcuration.models import File
 from contentcuration.models import FILE_DURATION_CONSTRAINT
 from contentcuration.models import FlagFeedbackEvent
 from contentcuration.models import generate_object_storage_name
-from contentcuration.models import generate_storage_url
 from contentcuration.models import Invitation
 from contentcuration.models import Language
 from contentcuration.models import License
@@ -114,21 +112,6 @@ def test_generate_object_storage_name(object_storage_name_tests):
         ), "Storage names don't match: Expected: '{}' Actual '{}'".format(
             expected_name, actual_name
         )
-
-
-def test_generate_storage_url_uses_public_endpoint():
-    checksum = "8818ed27d0a84b016eb7907b5b4766c4"
-    with mock.patch.dict(os.environ), override_settings(
-        AWS_S3_PUBLIC_ENDPOINT_URL="http://studio.test:32768"
-    ):
-        os.environ.pop("RUN_MODE", None)
-        url = generate_storage_url("{}.vtt".format(checksum))
-
-    assert url.startswith(
-        "http://studio.test:32768/{}/storage/8/8/{}.vtt?".format(
-            settings.AWS_S3_BUCKET_NAME, checksum
-        )
-    )
 
 
 def create_contentnode(parent_id):
@@ -921,6 +904,50 @@ class CommunityLibrarySubmissionTestCase(
             submission_other_channel.status,
             community_library_submission.STATUS_LIVE,
         )
+
+    def test_mark_live__updates_previous_live_date_updated(self):
+        submission_a = testdata.community_library_submission()
+        submission_b = testdata.community_library_submission()
+
+        channel = submission_a.channel
+        channel.version = 2
+        submission_b.channel = channel
+
+        submission_a.channel_version = 1
+        submission_a.status = community_library_submission.STATUS_LIVE
+        submission_a.save()
+
+        submission_b.channel_version = 2
+        submission_b.author = submission_a.author
+        submission_b.status = community_library_submission.STATUS_APPROVED
+        submission_b.save()
+
+        submission_other_channel = testdata.community_library_submission()
+        submission_other_channel.status = community_library_submission.STATUS_LIVE
+        submission_other_channel.save()
+
+        # Use QuerySet.update() so auto_now does not overwrite the old timestamp
+        old_time = datetime.datetime(2023, 1, 1, tzinfo=datetime.timezone.utc)
+        CommunityLibrarySubmission.objects.filter(
+            pk__in=[submission_a.pk, submission_other_channel.pk]
+        ).update(date_updated=old_time)
+
+        new_time = datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc)
+        with mock.patch("django.utils.timezone.now", return_value=new_time):
+            submission_b.mark_live()
+
+        submission_a.refresh_from_db()
+        submission_other_channel.refresh_from_db()
+
+        self.assertEqual(
+            submission_a.status, community_library_submission.STATUS_APPROVED
+        )
+        self.assertEqual(submission_a.date_updated, new_time)
+        self.assertEqual(
+            submission_other_channel.status,
+            community_library_submission.STATUS_LIVE,
+        )
+        self.assertEqual(submission_other_channel.date_updated, old_time)
 
     def test_cannot_create_multiple_submissions_same_channel_same_version(self):
         from django.db import IntegrityError, transaction

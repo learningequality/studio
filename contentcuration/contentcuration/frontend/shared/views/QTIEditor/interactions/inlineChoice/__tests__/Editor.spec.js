@@ -8,6 +8,7 @@ import { getDropdowns } from '../parse';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
 import { updates } from '../../../utils/testingFixtures';
+import { renderFocused } from '../../__tests__/renderFocused';
 import { CHIP, chip } from './renderPassage';
 import { dragSortStrings as dragTr } from 'shared/views/dragSort/dragSortStrings';
 import { getTipTapEditorStrings } from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditorStrings';
@@ -143,8 +144,8 @@ describe('InlineChoiceEditor', () => {
     expect(passage).toHaveAccessibleDescription(tr.passageEditorDescription$());
   });
 
-  it('opens on the question, focused, with the passage closed', async () => {
-    render(InlineChoiceEditor, {
+  it('opens on the question, focused, with the passage closed, when its card opens', async () => {
+    renderFocused(InlineChoiceEditor, {
       props: {
         interaction: interactionOf(),
         questionType: QuestionType.INLINE_CHOICE,
@@ -162,6 +163,23 @@ describe('InlineChoiceEditor', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('button', CHIP)).not.toBeInTheDocument();
     expect(editPassage).toBeInTheDocument();
+  });
+
+  it('leaves the question closed, and focus where it was, when it only mounts', async () => {
+    render(InlineChoiceEditor, {
+      props: {
+        interaction: interactionOf(),
+        questionType: QuestionType.INLINE_CHOICE,
+        mode: 'edit',
+        teleportTargetId: 'settings-target',
+      },
+      routes: new VueRouter(),
+    });
+    await screen.findByRole('button', { name: tr.editPassageLabel$() });
+    expect(
+      await screen.findByRole('button', { name: tr.editQuestionLabel$() }),
+    ).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 
   it('shows no options panel until a chip is opened', async () => {
@@ -960,6 +978,55 @@ describe('InlineChoiceEditor', () => {
       expect(within(dialog()).getByText(tr.errorEmptyChoiceContent$())).toBeInTheDocument();
       expect(optionInputs()[2]).toHaveAccessibleDescription(tr.errorEmptyChoiceContent$());
       expect(optionInputs()[0]).not.toHaveAttribute('aria-describedby');
+    });
+
+    describe('too many options warning', () => {
+      const tooManyWarning = () => tr.warningTooManyInlineChoiceOptions$({ count: 5 });
+      const renderWithOptions = count => {
+        const options = Array.from({ length: count }, (_, i) => [`o${i}`, `Option text ${i}`]);
+        return renderEditor({
+          interaction: interactionOf({ passage: `<p>The ${chip('r1', options, 'o0')} rises</p>` }),
+        });
+      };
+      const openClearingAnnouncements = async user => {
+        mockSendAssertiveMessage.mockClear();
+        mockSendPoliteMessage.mockClear();
+        return openChip(user, 0);
+      };
+
+      it('does not warn on a dropdown with 5 options', async () => {
+        const { user } = await renderWithOptions(5);
+        await openChip(user, 0);
+        expect(within(dialog()).queryByText(tooManyWarning())).not.toBeInTheDocument();
+      });
+
+      it('describes the panel of a dropdown with 6 options with it, unannounced', async () => {
+        const { emitted, user } = await renderWithOptions(6);
+        expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+        await openClearingAnnouncements(user);
+        expect(dialog()).toHaveAccessibleDescription(tooManyWarning());
+        expect(mockSendPoliteMessage).not.toHaveBeenCalled();
+        expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
+      });
+
+      it('announces it politely once when a 6th option is added', async () => {
+        const { user } = await renderWithOptions(5);
+        await openClearingAnnouncements(user);
+        await user.click(screen.getByRole('button', { name: tr.addInlineChoiceOptionBtn$() }));
+        await waitFor(() => expect(mockSendPoliteMessage).toHaveBeenCalled());
+        expect(mockSendPoliteMessage.mock.calls).toEqual([[tooManyWarning()]]);
+        expect(within(dialog()).getByText(tooManyWarning())).toBeInTheDocument();
+        expect(mockSendAssertiveMessage).not.toHaveBeenCalled();
+      });
+
+      it('stops warning once an option is removed, leaving 5', async () => {
+        const { user } = await renderWithOptions(6);
+        await openChip(user, 0);
+        await user.click(
+          screen.getByRole('button', { name: tr.deleteInlineChoiceOptionBtn$({ number: 6 }) }),
+        );
+        expect(within(dialog()).queryByText(tooManyWarning())).not.toBeInTheDocument();
+      });
     });
 
     it('shows a passage without dropdowns on the passage editor', async () => {

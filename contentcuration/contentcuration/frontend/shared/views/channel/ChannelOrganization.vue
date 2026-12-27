@@ -4,7 +4,7 @@
     <KSelect
       ref="organizationSelect"
       v-model="selected"
-      :label="strings.label$()"
+      :label="strings.channelOrganizationLabel$()"
       :options="options"
       :disabled="performing || Boolean(pending)"
     />
@@ -14,9 +14,9 @@
       role="alert"
       :style="{ color: $themeTokens.error }"
     >
-      {{ strings.error$() }}
+      {{ strings.organizationUpdateError$() }}
       <KButton
-        :text="strings.retry$()"
+        :text="retry$()"
         @click="load"
       />
     </p>
@@ -33,7 +33,7 @@
         v-if="pending.can_decline"
         ref="declineButton"
         :aria-describedby="noticeId"
-        :text="strings.decline$()"
+        :text="strings.declineAction$()"
         :disabled="busy"
         @click="decline"
       />
@@ -42,7 +42,7 @@
       <KButton
         ref="ticketButton"
         primary
-        :text="strings.createTicket$()"
+        :text="strings.createTicketAction$()"
         :aria-describedby="noticeId"
         :disabled="busy"
         @click="createTicket"
@@ -51,7 +51,7 @@
     <KButton
       v-if="standalone"
       primary
-      :text="strings.save$()"
+      :text="strings.saveOrganizationAction$()"
       :disabled="blocked || !changed"
       @click="save"
     />
@@ -65,7 +65,8 @@
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import uniqueId from 'lodash/uniqueId';
   import { Channel, Invitation } from 'shared/data/resources';
-  import { channelOrganizationStrings as strings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings as strings } from 'shared/strings/organizationsStrings';
+  import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
 
   export default {
     name: 'ChannelOrganization',
@@ -85,14 +86,14 @@
       const contested = ref(false);
       const notice = computed(() =>
         pending.value
-          ? strings.pending$({ organization: pending.value.organization_name })
+          ? strings.migrationPending$({ organization: pending.value.organization_name })
           : contested.value
-            ? strings.contested$()
+            ? strings.migrationContested$()
             : confirmation.value,
       );
       let requestNumber = 0;
       const options = computed(() => [
-        ...(!current.value ? [{ value: null, label: strings.select$() }] : []),
+        ...(!current.value ? [{ value: null, label: strings.selectOrganization$() }] : []),
         ...organizations.value.map(org => ({ value: org.id, label: org.name })),
       ]);
       const changed = computed(() =>
@@ -141,7 +142,7 @@
           const value = state.organization;
           selected.value = options.value.find(option => option.value === value) || {
             value: null,
-            label: strings.select$(),
+            label: strings.selectOrganization$(),
           };
         } catch (e) {
           if (request === requestNumber) error.value = true;
@@ -206,14 +207,17 @@
         return perform(() => Invitation.createMigration(props.channelId, selected.value.value));
       }
       function decline() {
-        return perform(() => Invitation.decline(pending.value.id), strings.declined$());
+        return perform(
+          () => Invitation.decline(pending.value.id),
+          strings.migrationRequestDeclined$(),
+        );
       }
       async function save() {
         if (blocked.value) return false;
         if (pending.value || !changed.value) return true;
         return perform(
           () => Channel.migrateOrganization(props.channelId, selected.value.value),
-          strings.saved$(),
+          strings.channelOrganizationSaved$(),
         );
       }
       watch(() => props.channelId, load, { immediate: true });
@@ -227,6 +231,7 @@
         noticeId,
         notice,
         strings,
+        retry$: communityChannelsStrings.retry$,
         selected,
         options,
         pending,

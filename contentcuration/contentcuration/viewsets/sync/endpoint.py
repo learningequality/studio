@@ -21,6 +21,7 @@ from contentcuration.tasks import apply_user_changes_task
 from contentcuration.viewsets.sync.constants import CHANNEL
 from contentcuration.viewsets.sync.constants import CREATED
 from contentcuration.viewsets.sync.constants import SERVER_ONLY_CHANGES
+from contentcuration.viewsets.sync.utils import replace_invalid_jsonb_chars
 
 
 CHANGE_RETURN_LIMIT = 200
@@ -32,9 +33,11 @@ class SyncView(APIView):
 
     def handle_changes(self, request):
         session_key = request.session.session_key
-        changes = list(
-            filter(lambda x: type(x) is dict, request.data.get("changes", []))
-        )
+        changes = [
+            replace_invalid_jsonb_chars(x)
+            for x in request.data.get("changes", [])
+            if type(x) is dict
+        ]
 
         if changes:
             change_channel_ids = set(

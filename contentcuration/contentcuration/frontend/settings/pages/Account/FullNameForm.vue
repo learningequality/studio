@@ -34,6 +34,7 @@
   import { mapActions, mapState } from 'vuex';
   import useKSnackbar from 'kolibri-design-system/lib/composables/useKSnackbar';
   import { generateFormMixin } from 'shared/mixins';
+  import commonStrings from 'shared/translator';
 
   const formMixin = generateFormMixin({
     first_name: {
@@ -89,7 +90,8 @@
           .then(() => {
             this.dialog = false;
             this.createSnackbar({
-              text: this.$tr('changesSavedMessage'),
+              /* eslint-disable-next-line kolibri/vue-no-undefined-string-uses */
+              text: commonStrings.$tr('changesSaved'),
               announce: true,
             });
           })
@@ -107,7 +109,6 @@
       lastNameLabel: 'Last name',
       cancelAction: 'Cancel',
       saveChangesAction: 'Save changes',
-      changesSavedMessage: 'Changes saved',
       failedToSaveMessage: 'Failed to save changes',
       fieldRequired: 'Field is required',
     },

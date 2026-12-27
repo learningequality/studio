@@ -77,6 +77,14 @@ class OrganizationAPITestCase(StudioAPITestCase):
             status=ORGANIZATION_ROLE_STATUS_INACTIVE,
         )
 
+    def _add_second_active_admin(self):
+        return OrganizationRole.objects.create(
+            user=testdata.user(email="second-admin@test.com"),
+            organization=self.organization,
+            role=ORGANIZATION_ADMIN,
+            status=ORGANIZATION_ROLE_STATUS_ACTIVE,
+        )
+
     @property
     def organization_list_url(self):
         return reverse("organization-list")
@@ -486,6 +494,35 @@ class OrganizationMembershipUpdateTestCase(OrganizationAPITestCase):
         self.viewer_membership.refresh_from_db()
         self.assertEqual(self.viewer_membership.role, ORGANIZATION_EDITOR)
 
+    def test_update_to_current_role_does_not_save(self):
+        updated_at = self.viewer_membership.updated_at
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(self.viewer_membership),
+            {"role": ORGANIZATION_VIEWER},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.viewer_membership.refresh_from_db()
+        self.assertEqual(self.viewer_membership.role, ORGANIZATION_VIEWER)
+        self.assertEqual(self.viewer_membership.updated_at, updated_at)
+
+    def test_update_to_current_role_saves_other_changed_fields(self):
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(self.viewer_membership),
+            {"role": ORGANIZATION_VIEWER, "description": "New"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.viewer_membership.refresh_from_db()
+        self.assertEqual(self.viewer_membership.role, ORGANIZATION_VIEWER)
+        self.assertEqual(self.viewer_membership.description, "New")
+
     def test_editor_cannot_update_membership(self):
         self.authenticate_as(self.editor_user)
 
@@ -553,7 +590,9 @@ class OrganizationMembershipUpdateTestCase(OrganizationAPITestCase):
         self.assertEqual(self.admin_membership.role, ORGANIZATION_ADMIN)
 
     def test_last_active_admin_cannot_be_deactivated(self):
-        self.authenticate_as(self.organization_admin)
+        self.other_user.is_admin = True
+        self.other_user.save(update_fields=["is_admin"])
+        self.authenticate_as(self.other_user)
 
         response = self.client.patch(
             self.membership_detail_url(self.admin_membership),
@@ -569,13 +608,7 @@ class OrganizationMembershipUpdateTestCase(OrganizationAPITestCase):
         )
 
     def test_admin_can_be_demoted_when_another_active_admin_exists(self):
-        second_admin = testdata.user(email="second-admin@test.com")
-        OrganizationRole.objects.create(
-            user=second_admin,
-            organization=self.organization,
-            role=ORGANIZATION_ADMIN,
-            status=ORGANIZATION_ROLE_STATUS_ACTIVE,
-        )
+        self._add_second_active_admin()
         self.authenticate_as(self.organization_admin)
 
         response = self.client.patch(
@@ -587,6 +620,82 @@ class OrganizationMembershipUpdateTestCase(OrganizationAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.admin_membership.refresh_from_db()
         self.assertEqual(self.admin_membership.role, ORGANIZATION_EDITOR)
+
+    def test_admin_cannot_deactivate_own_membership(self):
+        self._add_second_active_admin()
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(self.admin_membership),
+            {"status": ORGANIZATION_ROLE_STATUS_INACTIVE},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.admin_membership.refresh_from_db()
+        self.assertEqual(
+            self.admin_membership.status,
+            ORGANIZATION_ROLE_STATUS_ACTIVE,
+        )
+
+    def test_org_admin_cannot_demote_another_admin(self):
+        second_admin_membership = self._add_second_active_admin()
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(second_admin_membership),
+            {"role": ORGANIZATION_VIEWER},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        second_admin_membership.refresh_from_db()
+        self.assertEqual(second_admin_membership.role, ORGANIZATION_ADMIN)
+
+    def test_org_admin_cannot_deactivate_another_admin(self):
+        second_admin_membership = self._add_second_active_admin()
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(second_admin_membership),
+            {"status": ORGANIZATION_ROLE_STATUS_INACTIVE},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        second_admin_membership.refresh_from_db()
+        self.assertEqual(
+            second_admin_membership.status,
+            ORGANIZATION_ROLE_STATUS_ACTIVE,
+        )
+
+    def test_org_admin_can_update_another_admins_description(self):
+        second_admin_membership = self._add_second_active_admin()
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.patch(
+            self.membership_detail_url(second_admin_membership),
+            {"description": "Updated description"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        second_admin_membership.refresh_from_db()
+        self.assertEqual(second_admin_membership.description, "Updated description")
+
+    def test_web_admin_can_demote_an_org_admin(self):
+        second_admin_membership = self._add_second_active_admin()
+        self.authenticate_as(self.admin_user)
+
+        response = self.client.patch(
+            self.membership_detail_url(second_admin_membership),
+            {"role": ORGANIZATION_VIEWER},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        second_admin_membership.refresh_from_db()
+        self.assertEqual(second_admin_membership.role, ORGANIZATION_VIEWER)
 
 
 class OrganizationMembershipDeleteTestCase(OrganizationAPITestCase):
@@ -621,6 +730,19 @@ class OrganizationMembershipDeleteTestCase(OrganizationAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_last_active_admin_cannot_be_removed(self):
+        self.other_user.is_admin = True
+        self.other_user.save(update_fields=["is_admin"])
+        self.authenticate_as(self.other_user)
+
+        response = self.client.delete(self.membership_detail_url(self.admin_membership))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(
+            OrganizationRole.objects.filter(id=self.admin_membership.id).exists()
+        )
+
+    def test_admin_cannot_remove_own_membership(self):
+        self._add_second_active_admin()
         self.authenticate_as(self.organization_admin)
 
         response = self.client.delete(self.membership_detail_url(self.admin_membership))
@@ -628,6 +750,45 @@ class OrganizationMembershipDeleteTestCase(OrganizationAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertTrue(
             OrganizationRole.objects.filter(id=self.admin_membership.id).exists()
+        )
+
+    def test_site_admin_can_remove_own_admin_membership(self):
+        self._add_second_active_admin()
+        self.organization_admin.is_admin = True
+        self.organization_admin.save(update_fields=["is_admin"])
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.delete(self.membership_detail_url(self.admin_membership))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            OrganizationRole.objects.filter(id=self.admin_membership.id).exists()
+        )
+
+    def test_org_admin_cannot_remove_another_admin(self):
+        second_admin_membership = self._add_second_active_admin()
+        self.authenticate_as(self.organization_admin)
+
+        response = self.client.delete(
+            self.membership_detail_url(second_admin_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(
+            OrganizationRole.objects.filter(id=second_admin_membership.id).exists()
+        )
+
+    def test_web_admin_can_remove_an_org_admin(self):
+        second_admin_membership = self._add_second_active_admin()
+        self.authenticate_as(self.admin_user)
+
+        response = self.client.delete(
+            self.membership_detail_url(second_admin_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            OrganizationRole.objects.filter(id=second_admin_membership.id).exists()
         )
 
 

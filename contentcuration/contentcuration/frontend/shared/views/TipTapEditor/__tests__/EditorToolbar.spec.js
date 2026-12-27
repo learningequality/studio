@@ -7,7 +7,7 @@ import useKResponsiveWindow from 'kolibri-design-system/lib/composables/useKResp
 import EditorToolbar from '../TipTapEditor/components/EditorToolbar.vue';
 import { getTipTapEditorStrings } from '../TipTapEditor/TipTapEditorStrings';
 import { useEditor } from '../TipTapEditor/composables/useEditor';
-import { stubProseMirrorLayout, tabIn } from 'shared/utils/testing';
+import { stubClipboard, stubProseMirrorLayout, tabIn } from 'shared/utils/testing';
 
 jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
   const windowIsSmall = require('vue').ref(false);
@@ -18,7 +18,9 @@ jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
 });
 
 const {
-  textFormatOptions$,
+  textFormatOptionsWithCurrent$,
+  currentTextFormat$,
+  formatNormal$,
   alignRight$,
   bold$,
   italic$,
@@ -31,12 +33,16 @@ const {
   numberedList$,
   insertImage$,
   codeBlock$,
+  copy$,
   paste$,
   pasteOptionsMenu$,
   pasteWithoutFormatting$,
   formatHeader1$,
   formatHeader2$,
+  moreButtonText$,
 } = getTipTapEditorStrings();
+
+const formatButtonName = format => textFormatOptionsWithCurrent$({ format });
 
 // Every editor read the toolbar makes while rendering: undo/redo availability,
 // mark state, the alignment probe in `getEffectiveAlignment`, and the
@@ -76,10 +82,11 @@ function makeEditorStub({ canUndo = true, canRedo = false, isActive = () => fals
 async function renderToolbar(editorOptions, { insertActions = [], inlineOnly = false } = {}) {
   const user = userEvent.setup();
   const editor = makeEditorStub(editorOptions);
+  const insertActionsRef = ref(insertActions);
   const { container } = render(EditorToolbar, {
     provide: {
       editor: ref(editor),
-      insertActions: ref(insertActions),
+      insertActions: insertActionsRef,
       inlineOnly,
       insertContext: ref({
         editor,
@@ -93,7 +100,28 @@ async function renderToolbar(editorOptions, { insertActions = [], inlineOnly = f
   await nextTick();
   // Every button, not only the `data-toolbar-item` ones: an unmarked control
   // would be a second tab stop.
-  return { user, editor, container, controls: within(container).getAllByRole('button') };
+  return {
+    user,
+    editor,
+    container,
+    insertActions: insertActionsRef,
+    controls: within(container).getAllByRole('button'),
+  };
+}
+
+function renderWithEditor(content, { inlineOnly = false, extensions = [] } = {}) {
+  const { initializeEditor, editor } = useEditor();
+  initializeEditor(content, 'edit', { inlineOnly, extensions });
+  const { unmount } = render(EditorToolbar, {
+    provide: { editor, inlineOnly, insertActions: ref([]), insertContext: ref(null) },
+    router: new VueRouter(),
+  });
+  // The toolbar reads the editor as it re-renders, so it goes first.
+  const teardown = () => {
+    unmount();
+    editor.value.destroy();
+  };
+  return { editor: editor.value, teardown };
 }
 
 describe('EditorToolbar roving tabindex', () => {
@@ -128,7 +156,9 @@ describe('EditorToolbar roving tabindex', () => {
 
   it('arrows on and off the format dropdown trigger like any other control', async () => {
     const { user, controls } = await renderToolbar();
-    const index = controls.indexOf(screen.getByRole('button', { name: textFormatOptions$() }));
+    const index = controls.indexOf(
+      screen.getByRole('button', { name: formatButtonName(formatNormal$()) }),
+    );
     controls[index - 1].focus();
 
     await user.keyboard('{ArrowRight}');
@@ -140,7 +170,7 @@ describe('EditorToolbar roving tabindex', () => {
 
   it.each(['{Enter}', ' '])('opens the format dropdown with %p', async key => {
     const { user } = await renderToolbar();
-    screen.getByRole('button', { name: textFormatOptions$() }).focus();
+    screen.getByRole('button', { name: formatButtonName(formatNormal$()) }).focus();
 
     await user.keyboard(key);
 
@@ -317,7 +347,7 @@ describe('EditorToolbar in an inline-only editor', () => {
     mathFormula$(),
   ];
   const BLOCK_TOOLS = [
-    textFormatOptions$(),
+    formatButtonName(formatNormal$()),
     bulletList$(),
     numberedList$(),
     alignRight$(),
@@ -360,15 +390,7 @@ describe('EditorToolbar in an inline-only editor', () => {
 
 describe('EditorToolbar paste', () => {
   stubProseMirrorLayout();
-
-  // jsdom has none; ProseMirror's `pasteHTML` and `pasteText` construct one.
-  beforeAll(() => {
-    global.ClipboardEvent = class ClipboardEvent extends Event {};
-  });
-
-  afterAll(() => {
-    delete global.ClipboardEvent;
-  });
+  stubClipboard();
 
   // After `userEvent.setup()`, which installs its own clipboard; jsdom's Blob has no `text()`.
   const setClipboard = (type, data) => {
@@ -384,18 +406,9 @@ describe('EditorToolbar paste', () => {
   const renderWithClipboard = (type, data, { inlineOnly = true, extensions = [] } = {}) => {
     const user = userEvent.setup();
     setClipboard(type, data);
-    const { initializeEditor, editor } = useEditor();
-    initializeEditor('', 'edit', { inlineOnly, extensions });
-    const { unmount } = render(EditorToolbar, {
-      provide: { editor, inlineOnly, insertActions: ref([]), insertContext: ref(null) },
-      router: new VueRouter(),
-    });
-    // The toolbar reads the editor as it re-renders, so it goes first.
-    teardown = () => {
-      unmount();
-      editor.value.destroy();
-    };
-    return { user, editor: editor.value };
+    const rendered = renderWithEditor('', { inlineOnly, extensions });
+    teardown = rendered.teardown;
+    return { user, editor: rendered.editor };
   };
 
   let teardown;
@@ -468,10 +481,59 @@ describe('EditorToolbar paste', () => {
   });
 });
 
+describe('EditorToolbar copy', () => {
+  stubProseMirrorLayout();
+  const clipboard = stubClipboard();
+  const formula = '<span data-latex="x^2"></span>';
+
+  let editor;
+  let teardown;
+  const renderAndCopy = async (content, select) => {
+    ({ editor, teardown } = renderWithEditor(content));
+    select(editor.commands);
+    await userEvent.click(await screen.findByRole('button', { name: copy$() }));
+  };
+
+  afterEach(() => teardown());
+
+  it('puts the HTML on the clipboard that Ctrl+C does', async () => {
+    await renderAndCopy(`<p>a ${formula} b</p><p>second</p>`, commands => commands.selectAll());
+    await waitFor(async () => expect(await clipboard.read()).not.toBeNull());
+    const { 'text/html': html } = await clipboard.read();
+
+    // user-event copies from the focused element, and a detached one takes no focus.
+    document.body.appendChild(editor.view.dom);
+    editor.view.focus();
+    const keyboardCopy = await userEvent.copy();
+    expect(html).toBe(keyboardCopy.getData('text/html'));
+  });
+
+  it('puts each block and line break of the selection on its own line of plain text', async () => {
+    await renderAndCopy(
+      '<ul><li><p>one</p></li><li><p>two</p></li></ul><p>three<br>four</p>',
+      commands => commands.selectAll(),
+    );
+
+    await waitFor(async () =>
+      expect((await clipboard.read())?.['text/plain']).toBe('one\ntwo\nthree\nfour'),
+    );
+  });
+
+  it('copies a formula that pastes as a formula', async () => {
+    await renderAndCopy(`<p>a ${formula} b</p>`, commands =>
+      commands.setTextSelection({ from: 3, to: 4 }),
+    );
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    await userEvent.click(screen.getByRole('button', { name: paste$() }));
+
+    await waitFor(() => expect(editor.getHTML()).toBe(`<p>a ${formula} b${formula}</p>`));
+  });
+});
+
 describe('EditorToolbar dropdown menus', () => {
   // A menu rendered inside the toolbar is clipped by any ancestor that hides its overflow.
   it.each([
-    ['format', textFormatOptions$],
+    ['format', () => formatButtonName(formatNormal$())],
     ['paste', pasteOptionsMenu$],
   ])('opens the %s menu outside the toolbar', async (name, label) => {
     const { user, container } = await renderToolbar();
@@ -482,19 +544,141 @@ describe('EditorToolbar dropdown menus', () => {
     expect(container).not.toContainElement(screen.getByRole('menu'));
   });
 
+  describe('when the toolbar narrows', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    // jsdom measures every control 0 wide, so nothing collapses until they have a width.
+    // It has no ResizeObserver either: a change to the toolbar's items stands in for the
+    // resize that makes KListWithOverflow measure them again.
+    function narrowToolbar(insertActions) {
+      jest.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 32,
+        right: 100,
+        width: 100,
+        height: 32,
+      });
+      insertActions.value = [
+        { name: 'widget', title: 'Insert widget', icon: 'add', handler: jest.fn() },
+      ];
+    }
+
+    async function openPasteMenu(user) {
+      const trigger = screen.getByRole('button', { name: pasteOptionsMenu$() });
+      await user.click(trigger);
+      expect(screen.getByRole('menu')).toBeVisible();
+      return trigger;
+    }
+
+    // KListWithOverflow keeps the collapsed paste button in the DOM, hidden, while the menu
+    // is rendered outside the toolbar.
+    it('closes the paste menu when the paste button collapses into More', async () => {
+      const { user, insertActions } = await renderToolbar();
+      const trigger = await openPasteMenu(user);
+
+      narrowToolbar(insertActions);
+
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('hands the focus to More when the open paste menu collapses into it', async () => {
+      const { user, insertActions } = await renderToolbar();
+      await openPasteMenu(user);
+
+      narrowToolbar(insertActions);
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: moreButtonText$() })).toHaveFocus(),
+      );
+    });
+
+    // The menu is rendered outside More, so focus in it has left the button.
+    it.each([
+      ['More', (user, more) => more.focus()],
+      [
+        'its open menu',
+        async (user, more) => {
+          await user.click(more);
+          expect(screen.getByRole('menu')).toContainElement(document.activeElement);
+        },
+      ],
+    ])('hands the focus from %s to the first restored control when it widens', async (_, focus) => {
+      const { user, insertActions } = await renderToolbar();
+      const bold = screen.getByRole('button', { name: bold$() });
+      narrowToolbar(insertActions);
+      await waitFor(() => expect(bold).not.toBeVisible());
+      await focus(user, screen.getByRole('button', { name: moreButtonText$() }));
+
+      jest.restoreAllMocks();
+      insertActions.value = [];
+
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: moreButtonText$() })).not.toBeInTheDocument(),
+      );
+      expect(bold).toHaveFocus();
+    });
+  });
+
   it('shows the format at the cursor on its trigger', async () => {
     await renderToolbar({
       isActive: (name, attrs) => name === 'heading' && attrs?.level === 2,
     });
 
-    expect(screen.getByRole('button', { name: textFormatOptions$() })).toHaveTextContent(
-      formatHeader2$(),
-    );
+    expect(
+      screen.getByRole('button', { name: formatButtonName(formatHeader2$()) }),
+    ).toHaveTextContent(formatHeader2$());
+  });
+
+  describe('as the cursor moves between formats', () => {
+    stubProseMirrorLayout();
+
+    let editor;
+    let teardown;
+    beforeEach(() => {
+      ({ editor, teardown } = renderWithEditor('<p>a</p><h2>b</h2>'));
+    });
+    afterEach(() => teardown());
+
+    const IN_PARAGRAPH = 1;
+    const IN_HEADING = 4;
+
+    it('names the format at the cursor on its trigger', async () => {
+      editor.commands.setTextSelection(IN_PARAGRAPH);
+      const button = await screen.findByRole('button', {
+        name: formatButtonName(formatNormal$()),
+      });
+
+      editor.commands.setTextSelection(IN_HEADING);
+      await waitFor(() => expect(button).toHaveAccessibleName(formatButtonName(formatHeader2$())));
+    });
+
+    it('tells screen readers which menu option is the format at the cursor', async () => {
+      const user = userEvent.setup();
+      editor.commands.setTextSelection(IN_HEADING);
+
+      await user.click(
+        await screen.findByRole('button', { name: formatButtonName(formatHeader2$()) }),
+      );
+
+      const menu = within(screen.getByRole('menu'));
+      expect(menu.getByText(currentTextFormat$({ format: formatHeader2$() }))).toBeInTheDocument();
+      expect(
+        menu.queryByText(currentTextFormat$({ format: formatNormal$() })),
+      ).not.toBeInTheDocument();
+      expect(menu.getByText(formatHeader2$())).toHaveAttribute('aria-hidden', 'true');
+      expect(menu.getByText(formatNormal$())).not.toHaveAttribute('aria-hidden');
+    });
   });
 
   it('applies the chosen format', async () => {
     const { user, editor } = await renderToolbar();
-    await user.click(screen.getByRole('button', { name: textFormatOptions$() }));
+    await user.click(screen.getByRole('button', { name: formatButtonName(formatNormal$()) }));
 
     await user.click(within(screen.getByRole('menu')).getByText(formatHeader1$()));
 

@@ -1,9 +1,10 @@
-import { render, screen, fireEvent, within } from '@testing-library/vue';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
 import OrderingEditor from '../Editor.vue';
+import { renderFocused } from '../../__tests__/renderFocused';
 
 import {
   ORDERING_XML,
@@ -44,8 +45,9 @@ const itemLabel = number => tr.$tr('orderingItemLabel', { number });
 const moveUpName = number => dragTr.$tr('moveItemUpLabel', { item: itemLabel(number) });
 const moveDownName = number => dragTr.$tr('moveItemDownLabel', { item: itemLabel(number) });
 
-const renderEditor = (props = {}) =>
-  render(OrderingEditor, {
+// `focused` renders it as its card does when the card opens.
+const renderEditor = (props = {}, { focused = false } = {}) =>
+  (focused ? renderFocused : render)(OrderingEditor, {
     props: { mode: 'edit', ...props },
     routes: new VueRouter(),
   });
@@ -68,15 +70,30 @@ const openTextarea = () => screen.queryAllByRole('textbox').find(el => el.tagNam
 
 describe('OrderingEditor', () => {
   describe('edit mode rendering', () => {
-    it('opens the question for editing when it is already written', () => {
-      renderEditor({
-        interaction: blockWithDecl(ORDERING_XML, ORDERING_DECL_XML),
-        questionType: QuestionType.ORDERING,
-      });
+    it('opens the question for editing, and focuses it, when its card opens', async () => {
+      renderEditor(
+        {
+          interaction: blockWithDecl(ORDERING_XML, ORDERING_DECL_XML),
+          questionType: QuestionType.ORDERING,
+        },
+        { focused: true },
+      );
+      await nextTick();
       expect(
         screen.queryByRole('button', { name: tr.$tr('editQuestionLabel') }),
       ).not.toBeInTheDocument();
       expect(openTextarea().value).toContain('Arrange the planets');
+      await waitFor(() => expect(openTextarea()).toHaveFocus());
+    });
+
+    it('leaves the question closed, and focus where it was, when it only mounts', async () => {
+      renderEditor({
+        interaction: blockWithDecl(ORDERING_XML, ORDERING_DECL_XML),
+        questionType: QuestionType.ORDERING,
+      });
+      await nextTick();
+      expect(screen.getByRole('button', { name: tr.$tr('editQuestionLabel') })).toBeInTheDocument();
+      expect(document.body).toHaveFocus();
     });
 
     it('renders the prompt text from the XML', () => {
@@ -330,6 +347,7 @@ describe('OrderingEditor', () => {
         interaction: blockWithDecl(ORDERING_XML, ORDERING_DECL_XML),
         questionType: QuestionType.ORDERING,
       });
+      await fireEvent.click(screen.getByRole('button', { name: tr.$tr('editQuestionLabel') }));
       await fireEvent.update(openTextarea(), openTextarea().value);
       expect(updates(emitted)).toHaveLength(0);
     });
@@ -373,6 +391,80 @@ describe('OrderingEditor', () => {
       await nextTick();
 
       expect(screen.getByText(tr.errorPromptRequired$())).toBeInTheDocument();
+    });
+  });
+
+  describe('too many items warning', () => {
+    const tooManyWarning = () => tr.$tr('warningTooManyOrderItems', { count: 5 });
+    const ids = count => Array.from({ length: count }, (_, i) => `item${i}`);
+    const itemsXml =
+      count => `<qti-order-interaction response-identifier="RESPONSE" orientation="vertical" shuffle="true">
+      <qti-prompt><p>Put these in order.</p></qti-prompt>
+      ${ids(count)
+        .map(id => `<qti-simple-choice identifier="${id}">Item ${id}</qti-simple-choice>`)
+        .join('')}
+    </qti-order-interaction>`;
+    const itemsDecl =
+      count => `<qti-response-declaration identifier="RESPONSE" cardinality="ordered" base-type="identifier">
+      <qti-correct-response>
+        ${ids(count)
+          .map(id => `<qti-value>${id}</qti-value>`)
+          .join('')}
+      </qti-correct-response>
+    </qti-response-declaration>`;
+    const renderWithItems = (count, props = {}) =>
+      renderEditor({
+        interaction: blockWithDecl(itemsXml(count), itemsDecl(count)),
+        questionType: QuestionType.ORDERING,
+        ...props,
+      });
+
+    it('does not warn at 5 items', () => {
+      renderWithItems(5);
+      expect(screen.queryByText(tooManyWarning())).not.toBeInTheDocument();
+      expect(sendPoliteMessage).not.toHaveBeenCalledWith(tooManyWarning());
+    });
+
+    it('warns and announces at 6 items without reporting an error', () => {
+      const { emitted } = renderWithItems(6);
+      expect(
+        within(screen.getByTestId('itemsSection')).getByText(tooManyWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(tooManyWarning());
+      expect(emitted()['update:errors'].at(-1)[0]).toEqual([]);
+    });
+
+    it('warns and announces as soon as a blank 6th item is added', async () => {
+      renderWithItems(5);
+      await fireEvent.click(screen.getByRole('button', { name: tr.$tr('addItemBtn') }));
+      expect(
+        within(screen.getByTestId('itemsSection')).getByText(tooManyWarning()),
+      ).toBeInTheDocument();
+      expect(sendPoliteMessage).toHaveBeenCalledWith(tooManyWarning());
+    });
+
+    it('stops warning once an item is deleted, leaving 5', async () => {
+      renderWithItems(6);
+      await fireEvent.click(
+        screen.getByRole('button', { name: tr.$tr('deleteItemBtn', { number: 6 }) }),
+      );
+      expect(screen.queryByText(tooManyWarning())).not.toBeInTheDocument();
+    });
+
+    it('still adds a 7th item, without announcing the warning again', async () => {
+      renderWithItems(6);
+      await fireEvent.click(screen.getByRole('button', { name: tr.$tr('addItemBtn') }));
+      expect(
+        screen.getByRole('button', { name: tr.$tr('deleteItemBtn', { number: 7 }) }),
+      ).toBeInTheDocument();
+      expect(openTextarea()).toHaveFocus();
+      expect(sendPoliteMessage.mock.calls.filter(([m]) => m === tooManyWarning())).toHaveLength(1);
+    });
+
+    it('does not warn in view mode', () => {
+      renderWithItems(6, { mode: 'view', showAnswers: true });
+      expect(screen.queryByText(tooManyWarning())).not.toBeInTheDocument();
+      expect(sendPoliteMessage).not.toHaveBeenCalledWith(tooManyWarning());
     });
   });
 

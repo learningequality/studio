@@ -13,7 +13,7 @@
           {{ $tr('usersLabel') }}
         </VTab>
         <VTab :to="migrationsLink">
-          {{ $tr('migrationsLabel') }}
+          {{ migrationsLabel$() }}
         </VTab>
       </template>
     </AppBar>
@@ -42,6 +42,7 @@
   import AppBar from 'shared/views/AppBar';
   import GlobalSnackbar from 'shared/views/GlobalSnackbar';
   import { ErrorTypes } from 'shared/constants';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
 
   export default {
     name: 'AdministrationIndex',
@@ -49,6 +50,10 @@
       AppBar,
       AdministrationAppError,
       GlobalSnackbar,
+    },
+    setup() {
+      const { migrationsLabel$ } = organizationsStrings;
+      return { migrationsLabel$ };
     },
     computed: {
       fullPageError() {
@@ -76,7 +81,6 @@
     $trs: {
       channelsLabel: 'Channels',
       usersLabel: 'Users',
-      migrationsLabel: 'Migrations',
     },
   };
 

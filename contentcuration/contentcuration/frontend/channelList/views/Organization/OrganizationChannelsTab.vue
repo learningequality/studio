@@ -12,16 +12,16 @@
       v-else-if="error"
       :style="{ color: $themeTokens.error }"
     >
-      {{ organizationStrings.loadChannelsError$() }}
+      {{ organizationsStrings.loadChannelsError$() }}
     </p>
 
     <p v-else-if="!channels.length">
-      {{ organizationStrings.noChannels$() }}
+      {{ organizationsStrings.noChannels$() }}
     </p>
 
     <template v-else>
       <KTable
-        :caption="organizationStrings.channelsTab$()"
+        :caption="organizationsStrings.channelsTab$()"
         :headers="headers"
         :rows="rows"
       >
@@ -55,7 +55,7 @@
         data-testid="total-size"
         :style="{ color: $themeTokens.annotation }"
       >
-        {{ organizationStrings.totalSize$({ size: formatSize(size) }) }}
+        {{ organizationsStrings.totalSize$({ size: formatSize(size) }) }}
       </p>
     </template>
   </div>
@@ -68,7 +68,7 @@
   import { computed } from 'vue';
   import useKShow from 'kolibri-design-system/lib/composables/useKShow';
   import { useOrganizationChannels } from '../../composables/useOrganizationChannels';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import bytesForHumans from 'shared/mixins';
 
   export default {
@@ -79,18 +79,18 @@
 
       const headers = [
         {
-          label: organizationStrings.channelNameHeader$(),
+          label: organizationsStrings.nameHeader$(),
           dataType: 'undefined',
           columnId: 'name',
           minWidth: '200px',
         },
         {
-          label: organizationStrings.channelDescriptionHeader$(),
+          label: organizationsStrings.channelDescriptionHeader$(),
           dataType: 'string',
           columnId: 'description',
         },
         {
-          label: organizationStrings.channelSizeHeader$(),
+          label: organizationsStrings.channelSizeHeader$(),
           dataType: 'number',
           columnId: 'size',
           minWidth: '100px',
@@ -115,7 +115,7 @@
         rows,
         channelUrl,
         formatSize: bytesForHumans,
-        organizationStrings,
+        organizationsStrings,
       };
     },
     props: {

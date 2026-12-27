@@ -1,4 +1,5 @@
 import logging
+import re
 
 from django.conf import settings
 
@@ -16,6 +17,28 @@ from contentcuration.viewsets.sync.constants import PUBLISHED
 from contentcuration.viewsets.sync.constants import PUBLISHED_NEXT
 from contentcuration.viewsets.sync.constants import UPDATED
 from contentcuration.viewsets.sync.constants import UPDATED_DESCENDANTS
+
+
+# Postgres rejects NUL and unpaired surrogates in jsonb. json.loads joins valid
+# surrogate pairs, so any surrogate left in a string is unpaired.
+INVALID_JSONB_CHARS = re.compile("[\x00\ud800-\udfff]")
+
+
+def _replace_invalid_jsonb_chars(value):
+    if isinstance(value, str):
+        return INVALID_JSONB_CHARS.sub("\N{REPLACEMENT CHARACTER}", value)
+    if isinstance(value, list):
+        return [_replace_invalid_jsonb_chars(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _replace_invalid_jsonb_chars(v) for k, v in value.items()}
+    return value
+
+
+def replace_invalid_jsonb_chars(change):
+    for field in ("obj", "mods", "oldObj", "version_notes"):
+        if field in change:
+            change[field] = _replace_invalid_jsonb_chars(change[field])
+    return change
 
 
 def validate_table(table):

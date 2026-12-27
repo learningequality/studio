@@ -27,4 +27,10 @@ Some linting errors can be fixed automatically by running:
 pnpm run lint-frontend:format
 ```
 
-Make sure you've set up pre-commit hooks as described above. This will ensure that linting is automatically run on staged changes before every commit.
+Make sure you've run `prek install` as described in [Build your python virtual environment](./local_dev_host.md#build-your-python-virtual-environment). This will ensure that linting is automatically run on staged changes before every commit.
+
+To run all checks the way CI does:
+
+```bash
+prek run --all-files
+```

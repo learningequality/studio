@@ -3,16 +3,34 @@
 # Kolibri Studio Development Guide for AI Coding Agents
 
 **Project:** Kolibri Studio — web app for authoring and publishing learning channels to Kolibri
-**Stack:** Python/Django backend, Vue.js 2.7 frontend, Kolibri Design System (KDS) + legacy Vuetify 1.5, Postgres/Redis/MinIO/Celery services, pytest/Jest testing
+**Stack:** Python/Django backend, Vue.js 2.7 frontend, Kolibri Design System (KDS) + legacy Vuetify 1.5, Postgres/Redis/GCS emulator/Celery services, pytest/Jest testing
 **Platform:** web (server-deployed, not packaged for clients)
+
+## Agents: run Studio through agent-containers
+
+A sandboxed agent can't start containers. Run every build, test, lint and serve command through [`agent-containers`](https://github.com/learningequality/agent-containers), which starts the `studio-app` service of `docker-compose.yml` with its postgres, redis and GCS emulator:
+
+```bash
+agent-containers run -- make test                  # Python tests
+agent-containers run -- pnpm test                  # Frontend tests
+agent-containers run -- prek run --all-files       # Lint
+agent-containers serve                             # Dev server + celery worker; prints the URLs to open
+agent-containers run -- sh -c 'uv pip sync requirements.txt requirements-dev.txt && pnpm install --frozen-lockfile'  # After a requirements or lockfile change mid-session
+```
+
+- `agent-containers install` must be run once outside the sandbox, with the checkout under one of its roots. If a command reports it isn't installed, stop and ask for that.
+- Run git on the host, not in the container.
+- To QA a running server, follow `integration_testing/QA.md`.
+
+Quick Start and Running Tests below are the engineer's host setup.
 
 ## Quick Start
 
 ```bash
 uv pip sync requirements.txt requirements-dev.txt  # Python deps
 pnpm install                                       # Node deps
-pre-commit install                                 # Required — commits fail without this
-make dcservicesup                                  # Bring up postgres / redis / minio in docker
+prek install                                       # Required — commits fail without this
+make dcservicesup                                  # Bring up postgres / redis / GCS emulator in docker
 pnpm devsetup                                      # Migrate + load sample data + create admin
 pnpm devserver                                     # Django :8080 + Webpack watcher
 ```
@@ -100,9 +118,9 @@ Studio has `ValuesViewset` / `ReadOnlyValuesViewset` vendored at `contentcuratio
 - **Frontend:** Jest runner + Vue Testing Library via `@testing-library/vue` (`render`). Write new tests with VTL. `@vue/test-utils` (`mount`/`shallowMount`) still appears in many existing tests but is **deprecated** — there are open issues to remove those tests, so do not add new ones. `describe`/`it`/`expect` are Jest globals — do NOT import them. Use `jest.fn()` and `jest.mock()`.
 - **TDD:** Write a failing test first, then make it pass. Especially for bug fixes — always write a test that reproduces the bug before fixing it.
 
-### ⚠️ Pre-commit Auto-Fixes Files
+### ⚠️ prek Auto-Fixes Files
 
-When a commit fails: pre-commit auto-fixes files → **`git add` the fixed files** → re-commit. Never bypass with `--no-verify`.
+When a commit fails: prek auto-fixes files → **`git add` the fixed files** → re-commit. Never bypass with `--no-verify`.
 
 ## Project Structure
 
@@ -151,7 +169,7 @@ Studio follows the same code-quality principles as Kolibri. → See https://koli
 
 **Vue:** PascalCase filenames. Component `name` must match filename.
 
-**Git:** Imperative commit messages. **PR titles do NOT use Conventional Commits prefix** (e.g. `feat:`, `fix:`) — plain English titles. Individual commit messages may use CC prefixes. Black/Prettier enforced by pre-commit.
+**Git:** Imperative commit messages. **PR titles do NOT use Conventional Commits prefix** (e.g. `feat:`, `fix:`) — plain English titles. Individual commit messages may use CC prefixes. Black/Prettier enforced by prek.
 
 **Don't guess — look at existing code** for patterns: `contentcuration/contentcuration/viewsets/` for API patterns, `contentcuration/contentcuration/frontend/shared/data/` for sync framework, existing `__tests__/` directories for test patterns.
 
@@ -162,11 +180,11 @@ pytest                                                  # all Python tests
 pytest contentcuration/contentcuration/tests/ -k name   # filter by name
 pnpm test                                               # all Jest tests
 pnpm jest --config jest_config/jest.conf.js <path>      # single file
-pre-commit run --all-files                              # lint all
-pre-commit run --files path/to/File.vue                 # lint specific files
+prek run --all-files                                    # lint all
+prek run --files path/to/File.vue                       # lint specific files
 ```
 
-Important: bare `pnpm jest` will NOT load `modulePaths` correctly — always go through `pnpm test` or pass `--config jest_config/jest.conf.js` explicitly. Always go through `pre-commit` — do not invoke ESLint / Black / Flake8 directly.
+Important: bare `pnpm jest` will NOT load `modulePaths` correctly — always go through `pnpm test` or pass `--config jest_config/jest.conf.js` explicitly. Always go through `prek` — do not invoke ESLint / Black / Flake8 directly.
 
 ## Docs Reference
 

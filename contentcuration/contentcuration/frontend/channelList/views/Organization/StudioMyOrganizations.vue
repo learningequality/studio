@@ -6,7 +6,7 @@
       class="invitations"
     >
       <template #header>
-        {{ organizationStrings.invitations$({ count: invitations.length }) }}
+        {{ organizationsStrings.invitations$({ count: invitations.length }) }}
       </template>
       <template #main>
         <ul>
@@ -26,12 +26,12 @@
         class="header"
         :class="{ 'larger-window': !windowIsSmall }"
       >
-        <h1>{{ organizationStrings.title$() }}</h1>
+        <h1>{{ organizationsStrings.title$() }}</h1>
         <KButton
           appearance="raised-button"
           primary
           class="new-organization-button"
-          :text="organizationStrings.newOrganization$()"
+          :text="organizationsStrings.newOrganization$()"
           @click="newOrganization"
         />
       </div>
@@ -47,7 +47,7 @@
         v-else-if="!organizations.length"
         class="no-organizations"
       >
-        {{ organizationStrings.noOrganizationsFound$() }}
+        {{ organizationsStrings.noOrganizationsFound$() }}
       </p>
 
       <KCardGrid
@@ -80,7 +80,7 @@
   import { getApiErrorMessage } from '../../utils';
   import OrganizationCard from './OrganizationCard.vue';
   import OrganizationInvitation from './OrganizationInvitation.vue';
-  import { organizationStrings } from 'shared/strings/organizationStrings';
+  import { organizationsStrings } from 'shared/strings/organizationsStrings';
   import StudioRaisedBox from 'shared/views/StudioRaisedBox';
 
   export default {
@@ -111,7 +111,7 @@
         accept,
         decline,
         createSnackbar,
-        organizationStrings,
+        organizationsStrings,
       };
     },
     methods: {
@@ -130,7 +130,7 @@
           .then(() => this.refreshOrganizations())
           .catch(error => {
             this.createSnackbar({
-              text: getApiErrorMessage(error, organizationStrings.invitationActionError$()),
+              text: getApiErrorMessage(error, organizationsStrings.invitationActionError$()),
               announce: true,
             });
           });
@@ -138,7 +138,7 @@
       declineInvitation(invitationId) {
         this.decline(invitationId).catch(error => {
           this.createSnackbar({
-            text: getApiErrorMessage(error, organizationStrings.invitationActionError$()),
+            text: getApiErrorMessage(error, organizationsStrings.invitationActionError$()),
             announce: true,
           });
         });

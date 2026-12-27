@@ -1,18 +1,18 @@
-import { render, screen } from '@testing-library/vue';
+import { render, screen, waitFor } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { createLocalVue } from '@vue/test-utils';
 import VueRouter from 'vue-router';
 import Vuex, { Store } from 'vuex';
 import OrganizationEditPage from '../OrganizationEditPage.vue';
 import { RouteNames } from '../../../constants';
-import { Organization } from 'shared/data/resources';
-import { organizationStrings } from 'shared/strings/organizationStrings';
+import { Invitation, Organization, OrganizationRole } from 'shared/data/resources';
+import { organizationsStrings } from 'shared/strings/organizationsStrings';
 
 const localVue = createLocalVue();
 localVue.use(VueRouter);
 localVue.use(Vuex);
 
-const createStore = () => {
+const createStore = ({ currentUserId = null } = {}) => {
   return new Store({
     state: {
       connection: { online: true },
@@ -20,6 +20,8 @@ const createStore = () => {
     getters: {
       snackbarIsVisible: () => false,
       snackbarOptions: () => null,
+      currentUserId: () => currentUserId,
+      isAdmin: () => false,
     },
     actions: {
       showSnackbar: jest.fn(),
@@ -104,10 +106,55 @@ describe('OrganizationEditPage', () => {
     });
 
     expect(
-      screen.getByRole('tab', { name: organizationStrings.channelsTab$() }),
+      screen.getByRole('tab', { name: organizationsStrings.channelsTab$() }),
     ).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Alpha/ })).toBeInTheDocument();
     expect(Organization.fetchChannels).toHaveBeenCalledWith('org-1');
+  });
+
+  it('shows the not-admin message on the sharing tab after the viewer demotes themselves', async () => {
+    const ownMembership = {
+      id: 'role-1',
+      user: 5,
+      user_name: 'Olga',
+      user_email: 'olga@example.com',
+      role: 'admin',
+      status: 'active',
+    };
+    Organization.fetchModel
+      .mockResolvedValueOnce({ id: 'org-1', name: 'Acme', description: '', role: 'admin' })
+      .mockResolvedValue({ id: 'org-1', name: 'Acme', description: '', role: 'editor' });
+    jest
+      .spyOn(OrganizationRole, 'fetchCollection')
+      .mockResolvedValue([
+        ownMembership,
+        { ...ownMembership, id: 'role-2', user: 6, user_email: 'bob@example.com' },
+      ]);
+    jest.spyOn(OrganizationRole, 'update').mockResolvedValue({ ...ownMembership, role: 'editor' });
+    jest.spyOn(Invitation, 'fetchCollection').mockResolvedValue([]);
+    const router = createRouter('/organization/org-1/sharing');
+    render(OrganizationEditPage, {
+      localVue,
+      router,
+      store: createStore({ currentUserId: 5 }),
+      props: { organizationId: 'org-1', tab: 'sharing' },
+    });
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: organizationsStrings.optionsFor$({ email: 'olga@example.com' }),
+      }),
+    );
+    await user.click(screen.getByText(organizationsStrings.makeEditor$()));
+
+    const message = await screen.findByText(organizationsStrings.notAdmin$());
+    await waitFor(() => expect(message).toHaveFocus());
+    expect(
+      screen.queryByRole('button', {
+        name: organizationsStrings.optionsFor$({ email: 'olga@example.com' }),
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it('navigates to the "last" route when the close button is clicked', async () => {
@@ -139,13 +186,13 @@ describe('OrganizationEditPage', () => {
     });
 
     expect(
-      screen.queryByRole('tab', { name: organizationStrings.sharingTab$() }),
+      screen.queryByRole('tab', { name: organizationsStrings.sharingTab$() }),
     ).not.toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.type(screen.getByRole('textbox', { name: 'Organization name' }), 'New Org');
     await user.click(
-      screen.getByRole('button', { name: organizationStrings.createOrganization$() }),
+      screen.getByRole('button', { name: organizationsStrings.createOrganization$() }),
     );
 
     await screen.findByRole('textbox', { name: 'Organization name' });
