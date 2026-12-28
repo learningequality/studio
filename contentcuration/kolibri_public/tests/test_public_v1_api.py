@@ -550,7 +550,7 @@ class PublicAPITestCase(BaseAPITestCase):
         self.channel.main_tree.published = True
         self.channel.main_tree.save()
         self.channel.deleted = True
-        self.channel.save()
+        self.channel.save(actor_id=self.user.id)
 
         url = reverse("get_channel_name_by_id", kwargs={"channel_id": self.channel.id})
         response = self.client.get(url)
