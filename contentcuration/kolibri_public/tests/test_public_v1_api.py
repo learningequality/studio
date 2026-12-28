@@ -519,3 +519,53 @@ class PublicAPITestCase(BaseAPITestCase):
             response.data[0]["version_notes"],
             {1: "v1 notes", 3: "v3 notes"},
         )
+
+    def test_get_channel_name_by_id_unpublished_returns_404(self):
+        """
+        An unpublished channel should return 404 from /api/public/channel/<id>.
+        """
+        self.channel.main_tree.published = False
+        self.channel.main_tree.save()
+
+        url = reverse("get_channel_name_by_id", kwargs={"channel_id": self.channel.id})
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 404)
+
+    def test_get_channel_name_by_id_deleted_returns_404(self):
+        """
+        A deleted channel should return 404 from /api/public/channel/<id>.
+        """
+        self.channel.main_tree.published = True
+        self.channel.main_tree.save()
+        self.channel.deleted = True
+        self.channel.save()
+
+        url = reverse("get_channel_name_by_id", kwargs={"channel_id": self.channel.id})
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 404)
+
+    def test_get_channel_name_by_id_published_public_and_private_returns_200(self):
+        """
+        Published, non-deleted channels (both public and private) should return
+        name, description, and version from /api/public/channel/<id>.
+        """
+        self.channel.main_tree.published = True
+        self.channel.main_tree.save()
+        self.channel.version = 2
+
+        url = reverse("get_channel_name_by_id", kwargs={"channel_id": self.channel.id})
+
+        for is_public in (True, False):
+            self.channel.public = is_public
+            self.channel.save()
+
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.data,
+                {
+                    "name": self.channel.name,
+                    "description": self.channel.description,
+                    "version": self.channel.version,
+                },
+            )
