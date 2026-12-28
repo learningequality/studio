@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.core.cache import cache
 from django.urls import reverse
@@ -531,6 +533,16 @@ class PublicAPITestCase(BaseAPITestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 404)
 
+        missing_id = uuid.uuid4().hex
+        missing = self.client.get(
+            reverse("get_channel_name_by_id", kwargs={"channel_id": missing_id})
+        )
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(
+            response.content.decode(),
+            missing.content.decode().replace(missing_id, self.channel.id),
+        )
+
     def test_get_channel_name_by_id_deleted_returns_404(self):
         """
         A deleted channel should return 404 from /api/public/channel/<id>.
@@ -543,6 +555,16 @@ class PublicAPITestCase(BaseAPITestCase):
         url = reverse("get_channel_name_by_id", kwargs={"channel_id": self.channel.id})
         response = self.client.get(url)
         self.assertEqual(response.status_code, 404)
+
+        missing_id = uuid.uuid4().hex
+        missing = self.client.get(
+            reverse("get_channel_name_by_id", kwargs={"channel_id": missing_id})
+        )
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(
+            response.content.decode(),
+            missing.content.decode().replace(missing_id, self.channel.id),
+        )
 
     def test_get_channel_name_by_id_published_public_and_private_returns_200(self):
         """
