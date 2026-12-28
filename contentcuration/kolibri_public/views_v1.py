@@ -180,7 +180,11 @@ def get_public_channel_lookup(request, version, identifier):
 @permission_classes((AllowAny,))
 def get_channel_name_by_id(request, channel_id):
     """ Endpoint: /public/channels/<channel_id> """
-    channel = Channel.objects.filter(pk=channel_id).first()
+    channel = Channel.objects.filter(
+        pk=channel_id,
+        deleted=False,
+        main_tree__published=True,
+    ).first()
     if not channel:
         return HttpResponseNotFound(
             "Channel with id {} not found".format(escape(channel_id))
