@@ -262,10 +262,13 @@ inheritable_simple_value_fields = [
 
 
 def _has_perseus_equivalent(item):
+    """True iff the item is Perseus-expressible."""
     if item.type == exercises.QTI:
         return is_perseus_derivable(item.raw_data)
     if item.type == exercises.INPUT_QUESTION:
         return is_perseus_readable_input_item(item)
+    # Item types Perseus can render, sourced from the generator's own template map
+    # so the two never drift.
     return item.type in PerseusExerciseGenerator.TEMPLATE_MAP
 
 
@@ -381,7 +384,7 @@ class TreeMapper:
                 metadata,
             )
 
-            # A QTI package embeds its raw Perseus questions as
+            # A mixed node's QTI package embeds its raw Perseus questions as
             # custom interactions, so that file also needs the Perseus/exercise
             # renderer. Discovered here alongside generator selection and carried
             # to create_associated_file_objects, so the included_presets bit is
@@ -399,8 +402,12 @@ class TreeMapper:
                     or not any_perseus_question
                     or not all(_has_perseus_equivalent(item) for item in items)
                 )
+                # Mixed node: raw Perseus embedded in the QTI package as custom
+                # interactions.
                 qti_embeds_perseus = qti and any_perseus_question
                 shipped_ids = _shipped_item_ids(items, qti_item_ids=qti)
+                # Emit a Perseus archive when every shipped item is one Perseus can
+                # express, so older Kolibri renders it.
                 perseus = all(
                     _has_perseus_equivalent(item)
                     for item in items
@@ -425,6 +432,10 @@ class TreeMapper:
                     != {g.preset for g in generator_options}
                 )
                 manifest_ids = None if rebuild else _stored_manifest_ids(node)
+                # A stored package lacking an item we would now ship is deliberately
+                # not rebuilt: an item whose conversion to QTI fails is only found by
+                # building, so its node would rebuild on every publish. The item ships
+                # when the node next changes.
                 if (
                     rebuild
                     or not set(shipped_ids.values()).issuperset(manifest_ids or ())
