@@ -54,7 +54,6 @@ from contentcuration.decorators import delay_user_storage_calculation
 from contentcuration.utils.assessment.perseus import answerless_input_ids
 from contentcuration.utils.assessment.perseus import is_perseus_readable_input_item
 from contentcuration.utils.assessment.perseus import PerseusExerciseGenerator
-from contentcuration.utils.assessment.qti.archive import identifier_clashes
 from contentcuration.utils.assessment.qti.archive import qti_package_identifier
 from contentcuration.utils.assessment.qti.archive import QTIExerciseGenerator
 from contentcuration.utils.assessment.qti.imsmanifest import (
@@ -900,7 +899,7 @@ def _stored_perseus_has_unanswerable_input(ccnode, items, qti_item_ids):
 
 
 def _shipped_item_ids(items, qti_item_ids):
-    excluded_ids = answerless_input_ids(items) | identifier_clashes(items).keys()
+    excluded_ids = answerless_input_ids(items)
     shipped_ids = {}
     for item in items:
         package_id = (

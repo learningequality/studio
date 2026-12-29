@@ -1,11 +1,21 @@
 import { UpdatedDescendantsChange } from '../changes';
-import { ViewerM2M, ChannelUser, Channel, ContentNode, Invitation } from '../resources';
+import {
+  AssessmentItem,
+  ViewerM2M,
+  ChannelUser,
+  Channel,
+  ContentNode,
+  Invitation,
+} from '../resources';
 import db from 'shared/data/db';
 import { CHANGE_TYPES, TABLE_NAMES } from 'shared/data/constants';
 import { ContentKindsNames } from 'shared/leUtils/ContentKinds';
 import { mockChannelScope, resetMockChannelScope } from 'shared/utils/testing';
 import client from 'shared/client';
 import urls from 'shared/urls';
+import { createBlankItemXml } from 'shared/views/QTIEditor/serialization/createBlankItem';
+import { hexToQtiId } from 'shared/views/QTIEditor/serialization/itemIdentifier';
+import { parseItem } from 'shared/views/QTIEditor/serialization/parseItem';
 
 const CLIENTID = 'test-client-id';
 
@@ -220,6 +230,21 @@ describe('Resources', () => {
         );
       });
     });
+  });
+});
+
+describe('AssessmentItem resource', () => {
+  const assessment_id = 'a'.repeat(32);
+
+  it('gives a copied QTI item the identifier of its new assessment_id', () => {
+    const copy = AssessmentItem._prepareCopy({
+      assessment_id,
+      type: 'QTI',
+      raw_data: createBlankItemXml(assessment_id),
+    });
+
+    expect(copy.assessment_id).not.toBe(assessment_id);
+    expect(parseItem(copy.raw_data).identifier).toBe(hexToQtiId(copy.assessment_id));
   });
 });
 

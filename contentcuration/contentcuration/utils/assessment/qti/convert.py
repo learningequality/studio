@@ -81,12 +81,15 @@ def hex_to_qti_id(hex_string):
 
 def qti_id_to_hex(qti_id):
     """
-    Reverse of `hex_to_qti_id`, or None for an id it cannot have produced.
+    Reverse of `hex_to_qti_id`.
+
+    :raises ValueError: for an id `hex_to_qti_id` cannot have produced.
     """
-    if not qti_id or not _QTI_ID_PATTERN.fullmatch(qti_id):
-        return None
-    hex_string = base64.urlsafe_b64decode(f"{qti_id[1:]}==").hex()
-    return hex_string if hex_to_qti_id(hex_string) == qti_id else None
+    if qti_id and _QTI_ID_PATTERN.fullmatch(qti_id):
+        hex_string = base64.urlsafe_b64decode(f"{qti_id[1:]}==").hex()
+        if hex_to_qti_id(hex_string) == qti_id:
+            return hex_string
+    raise ValueError(f"'{qti_id}' does not encode an assessment_id")
 
 
 @dataclass(frozen=True)

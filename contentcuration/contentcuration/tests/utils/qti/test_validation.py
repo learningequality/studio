@@ -47,6 +47,10 @@ VALID_CHOICE_ITEM = _item_xml(
     "</qti-choice-interaction>",
 )
 
+INVALID_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
+    'orientation="vertical"', 'orientation="sideways"'
+)
+
 _XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
 
 _ENTITY_DOCTYPE = '<!DOCTYPE qti-assessment-item [<!ENTITY e "hi">]>'
@@ -54,10 +58,6 @@ _ENTITY_DOCTYPE = '<!DOCTYPE qti-assessment-item [<!ENTITY e "hi">]>'
 ENTITY_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
     _XML_DECLARATION, _XML_DECLARATION + _ENTITY_DOCTYPE
 ).replace("Option A", "Option &e;")
-
-ITEM_2_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
-    'identifier="item_1"', 'identifier="item_2"'
-)
 
 
 class ValidateQTIItemTests(unittest.TestCase):
@@ -71,10 +71,7 @@ class ValidateQTIItemTests(unittest.TestCase):
         self.assertTrue(result.is_valid)
 
     def test_rejects_invalid_enum_value(self):
-        xml = VALID_CHOICE_ITEM.replace(
-            'orientation="vertical"', 'orientation="sideways"'
-        )
-        result = validate_qti_item(xml)
+        result = validate_qti_item(INVALID_CHOICE_ITEM)
         self.assertFalse(result.is_valid)
         self.assertTrue(
             any(

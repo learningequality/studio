@@ -44,7 +44,7 @@ from .testdata import tree
 from .utils.qti.test_perseus_derive import _text_item
 from .utils.qti.test_validation import _item_xml
 from .utils.qti.test_validation import ENTITY_CHOICE_ITEM
-from .utils.qti.test_validation import ITEM_2_CHOICE_ITEM
+from .utils.qti.test_validation import INVALID_CHOICE_ITEM
 from .utils.qti.test_validation import VALID_CHOICE_ITEM
 from .utils.restricted_filesystemstorage import RestrictedFileSystemStorage
 from contentcuration import models as cc
@@ -149,12 +149,6 @@ def description():
 
 COMMENTED_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
     "<qti-item-body>", "<qti-item-body><!-- note -->", 1
-)
-
-NO_IDENTIFIER_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(' identifier="item_1"', "")
-
-INVALID_ITEM_2_CHOICE_ITEM = ITEM_2_CHOICE_ITEM.replace(
-    'orientation="vertical"', 'orientation="sideways"'
 )
 
 
@@ -269,7 +263,7 @@ class ExportChannelTestBase(StudioTestCase):
             )
         )
 
-    def _legacy_qti_ids(self, node):
+    def _qti_ids(self, node):
         return [
             hex_to_qti_id(assessment_id) for assessment_id in self._assessment_ids(node)
         ]
@@ -625,6 +619,8 @@ class ExportChannelTestCase(ExportChannelTestBase):
             randomize=False,
         )
 
+        # Only legacy structured-field items, no perseus_question -> routes to both
+        # QTI and Perseus
         legacy_no_perseus_exercise = create_node(
             {
                 "kind_id": "exercise",
@@ -780,6 +776,9 @@ class ExportChannelTestCase(ExportChannelTestBase):
             randomize=False,
         )
 
+        # A node mixing a native QTI item with a raw perseus_question item -> routes
+        # to a QTI package (Perseus embedded as custom interactions) and a separate
+        # Perseus archive.
         mixed_perseus_qti_exercise = create_node(
             {
                 "kind_id": "exercise",
@@ -1549,7 +1548,7 @@ class ExportChannelTestCase(ExportChannelTestBase):
         title = "Native QTI Entity Exercise"
         self._assert_archive_ids_match_assessment_metadata(title, 1)
         node = cc.ContentNode.objects.get(title=title)
-        self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
+        self.assertEqual(self._read_qti_manifest_ids(node), self._qti_ids(node)[:1])
 
     def test_native_qti_string_entry_publishes_qti_only(self):
         node = cc.ContentNode.objects.get(title="Native QTI String Entry Exercise")
@@ -1666,6 +1665,7 @@ class ExportChannelTestCase(ExportChannelTestBase):
     def test_unit_topic_publishes_with_exercise_zip(self):
         """Test that a TOPIC node with UNIT modality gets its directly
         attached assessment items compiled into a zip file during publishing."""
+        # Assert UNIT topic has a QTI archive file in Studio.
         unit_topic = cc.ContentNode.objects.get(title="Test Unit Topic")
 
         unit_files = cc.File.objects.filter(
@@ -1694,14 +1694,17 @@ class ExportChannelTestCase(ExportChannelTestBase):
                 type=exercises.SINGLE_SELECTION
             ).order_by("order")
         )
+        native = hex_to_qti_id(
+            unit_topic.assessment_items.get(type=exercises.QTI).assessment_id
+        )
         published = kolibri_models.ContentNode.objects.get(title="Test Unit Topic")
         pre_post_test = published.options["completion_criteria"]["threshold"][
             "pre_post_test"
         ]
         item_stems, _ = _read_perseus_archive(unit_topic)
         for key, expected in (
-            ("assessment_item_ids", [first, second, "item_1"]),
-            ("version_a_item_ids", [first, "item_1"]),
+            ("assessment_item_ids", [first, second, native]),
+            ("version_a_item_ids", [first, native]),
             ("version_b_item_ids", [second]),
         ):
             with self.subTest(key=key):
@@ -1791,10 +1794,14 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             parent,
         )
         self._create_native_qti_exercise(
-            "Native QTI Clashing Unsupported Exercise",
-            [VALID_CHOICE_ITEM, UNSUPPORTED_QTI_ITEM, UNSUPPORTED_QTI_ITEM],
+            "Native QTI Non Hex Unsupported Exercise",
+            [VALID_CHOICE_ITEM, UNSUPPORTED_QTI_ITEM],
             parent,
         )
+        cc.AssessmentItem.objects.filter(
+            contentnode__title="Native QTI Non Hex Unsupported Exercise",
+            raw_data=UNSUPPORTED_QTI_ITEM,
+        ).update(assessment_id="nonhex-id")
 
         set_channel_icon_encoding(self.content_channel)
         self.tempdb = create_content_database(
@@ -1806,7 +1813,7 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         title = "Native QTI Unreadable Floats Exercise"
         self._assert_archive_ids_match_assessment_metadata(title, 1)
         node = cc.ContentNode.objects.get(title=title)
-        self.assertEqual(self._read_qti_manifest_ids(node), ["item_1"])
+        self.assertEqual(self._read_qti_manifest_ids(node), self._qti_ids(node)[:1])
         for item in node.assessment_items.all():
             self.assertTrue(validate_qti_item(item.raw_data).is_valid)
 
@@ -1817,7 +1824,7 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             title = f"Perseus + Input {answer!r} Exercise"
             with self.subTest(answer=answer):
                 node = cc.ContentNode.objects.get(title=title)
-                self._assert_publishes_qti_only(title, self._legacy_qti_ids(node))
+                self._assert_publishes_qti_only(title, self._qti_ids(node))
                 published_qti_file = kolibri_models.File.objects.get(
                     contentnode__title=title, preset=format_presets.QTI_ZIP
                 )
@@ -1832,16 +1839,16 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
         self.assertEqual(self._published_item_ids(title), expected_ids)
 
     def test_unconvertible_items_are_left_out_of_qti_package(self):
-        self._assert_publishes_qti_only(
-            "Native QTI + Unconvertible Items Exercise", ["item_1"]
-        )
+        title = "Native QTI + Unconvertible Items Exercise"
+        node = cc.ContentNode.objects.get(title=title)
+        self._assert_publishes_qti_only(title, self._qti_ids(node)[:1])
 
     def test_control_character_in_title_keeps_legacy_item(self):
         node = cc.ContentNode.objects.get(title=CONTROL_CHARACTER_TITLE)
-        item_id = hex_to_qti_id(node.assessment_items.get(order=2).assessment_id)
-        self._assert_publishes_qti_only(CONTROL_CHARACTER_TITLE, ["item_1", item_id])
+        self._assert_publishes_qti_only(CONTROL_CHARACTER_TITLE, self._qti_ids(node))
         self.assertEqual(
-            self._read_qti_item(node, item_id).get("title"), "Control Character 2"
+            self._read_qti_item(node, self._qti_ids(node)[1]).get("title"),
+            "Control Character 2",
         )
 
     def test_json_number_choices_ship_in_both_archives(self):
@@ -1872,21 +1879,21 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
             "Native QTI + Non Hex Input Exercise", 1
         )
 
-    def test_clashing_unsupported_items_do_not_cost_the_perseus_archive(self):
+    def test_non_hex_unsupported_item_does_not_cost_the_perseus_archive(self):
         self._assert_archive_ids_match_assessment_metadata(
-            "Native QTI Clashing Unsupported Exercise", 1
+            "Native QTI Non Hex Unsupported Exercise", 1
         )
 
     def test_perseus_with_free_response_publishes_qti_only(self):
         title = "Perseus + Free Response Exercise"
         node = cc.ContentNode.objects.get(title=title)
-        self._assert_publishes_qti_only(title, self._legacy_qti_ids(node))
+        self._assert_publishes_qti_only(title, self._qti_ids(node))
 
     def test_unchanged_republish_rebuilds_perseus_archive_when_qti_dropped(self):
         title = "Perseus + Readable Inputs Exercise"
         node = cc.ContentNode.objects.get(title=title)
         hex_ids = self._assessment_ids(node)
-        qti_ids = self._legacy_qti_ids(node)
+        qti_ids = self._qti_ids(node)
         self._store_archive(node, format_presets.EXERCISE, qti_ids)
         self._store_archive(node, format_presets.QTI_ZIP, qti_ids)
 
@@ -1949,42 +1956,34 @@ class ExerciseArchiveRoutingTestCase(ExportChannelTestBase):
     def test_unchanged_republish_rebuilds_archive_holding_skipped_native_items(self):
         title = "Native QTI Unreadable Floats Exercise"
         node = cc.ContentNode.objects.get(title=title)
-        stored_ids = [
-            parse_qti_xml(item.raw_data).getroot().get("identifier")
-            for item in node.assessment_items.order_by("order")
-        ]
-        self._store_archive(node, format_presets.QTI_ZIP, stored_ids)
+        self._store_archive(node, format_presets.QTI_ZIP, self._qti_ids(node))
 
         self._republish_unchanged(node)
 
         self._assert_archive_ids_match_assessment_metadata(title, 1)
 
+    def test_unchanged_republish_keeps_package_lacking_a_shippable_item(self):
+        title = CONTROL_CHARACTER_TITLE
+        node = cc.ContentNode.objects.get(title=title)
+        stored_ids = self._qti_ids(node)[:1]
+        self._store_archive(node, format_presets.QTI_ZIP, stored_ids)
 
-class IdentifierClashPublishTestCase(ExportChannelTestBase):
+        self._republish_unchanged(node)
+
+        self._assert_publishes_qti_only(title, stored_ids)
+
+
+class SharedIdentifierPublishTestCase(ExportChannelTestBase):
     def setUp(self):
-        super(IdentifierClashPublishTestCase, self).setUp()
+        super(SharedIdentifierPublishTestCase, self).setUp()
         self.content_channel = channel()
-        exercise_extra_fields = {
-            "options": {
-                "completion_criteria": {
-                    "model": "mastery",
-                    "threshold": {
-                        "m": 1,
-                        "n": 2,
-                        "mastery_model": exercises.M_OF_N,
-                    },
-                }
-            }
-        }
-        self._create_identifier_clash_nodes(
-            exercise_extra_fields, self.content_channel.main_tree
-        )
+        self._create_shared_identifier_unit()
 
         non_hex_exercise = create_node(
             {
                 "kind_id": "exercise",
                 "title": "Non Hex Perseus Exercise",
-                "extra_fields": exercise_extra_fields,
+                "extra_fields": QTI_EXTRA_FIELDS,
             }
         )
         non_hex_exercise.complete = True
@@ -2011,31 +2010,17 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
         self.publish_log = "\n".join(logs.output)
         set_active_content_database(self.tempdb)
 
-    def _create_identifier_clash_nodes(self, exercise_extra_fields, exercise_parent):
-        exercise = create_node(
-            {
-                "kind_id": "exercise",
-                "title": "Native QTI Identifier Clash Exercise",
-                "extra_fields": exercise_extra_fields,
-            }
-        )
-        exercise.complete = True
-        exercise.parent = exercise_parent
-        exercise.save()
-        self.skipped_exercise_ids = [
-            self._create_assessment_item(exercise, exercises.QTI, raw_data, order)
-            for order, raw_data in enumerate(
-                [VALID_CHOICE_ITEM, VALID_CHOICE_ITEM, NO_IDENTIFIER_CHOICE_ITEM]
-            )
-        ]
-        self._create_assessment_item(exercise, exercises.QTI, ITEM_2_CHOICE_ITEM, 3)
-
+    def _create_shared_identifier_unit(self):
         unit = create_node(
             {
                 "kind_id": "topic",
-                "title": "Identifier Clash Unit",
+                "title": "Shared Identifier Unit",
                 "children": [
-                    {"kind_id": "video", "title": "Clash Unit Video", "children": []}
+                    {
+                        "kind_id": "video",
+                        "title": "Shared Identifier Unit Video",
+                        "children": [],
+                    }
                 ],
             },
             parent=self.content_channel.main_tree,
@@ -2047,13 +2032,11 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
                 ("B", exercises.SINGLE_SELECTION, "{}"),
                 ("C1", exercises.QTI, VALID_CHOICE_ITEM),
                 ("C2", exercises.QTI, VALID_CHOICE_ITEM),
-                ("D", exercises.QTI, NO_IDENTIFIER_CHOICE_ITEM),
-                ("E", exercises.QTI, ITEM_2_CHOICE_ITEM),
-                ("F", exercises.QTI, INVALID_ITEM_2_CHOICE_ITEM),
+                ("D", exercises.QTI, INVALID_CHOICE_ITEM),
             ]
         ):
             ids[key] = self._create_assessment_item(unit, item_type, raw_data, order)
-        self.clash_unit_ids = ids
+        self.shared_identifier_unit_ids = ids
         unit.extra_fields = {
             "options": {
                 "modality": modalities.UNIT,
@@ -2063,11 +2046,9 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
                         "mastery_model": exercises.PRE_POST_TEST,
                         "pre_post_test": {
                             "assessment_item_ids": list(ids.values()),
-                            "version_a_item_ids": [
-                                ids[key] for key in ("A", "C1", "D", "E")
-                            ],
+                            "version_a_item_ids": [ids[key] for key in ("A", "C1")],
                             "version_b_item_ids": [
-                                ids[key] for key in ("B", "C2", "F")
+                                ids[key] for key in ("B", "C2", "D")
                             ],
                         },
                     },
@@ -2117,45 +2098,31 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
         unit.complete = True
         unit.save()
 
-    def test_items_with_clashing_or_missing_identifiers_are_left_out(self):
-        title = "Native QTI Identifier Clash Exercise"
-        node = cc.ContentNode.objects.get(title=title)
-        self.assertEqual(self._read_qti_manifest_ids(node), ["item_2"])
-        item_stems, exercise_data = _read_perseus_archive(node)
-        self.assertEqual(item_stems, {"item_2"})
-        self.assertEqual(exercise_data["all_assessment_items"], ["item_2"])
-        published_node = kolibri_models.ContentNode.objects.get(title=title)
-        self.assertEqual(
-            published_node.assessmentmetadata.get().assessment_item_ids, ["item_2"]
-        )
-        for assessment_id in self.skipped_exercise_ids:
-            self.assertIn(assessment_id, self.publish_log)
-
-    def _published_clash_unit_options(self):
+    def _published_shared_identifier_unit_options(self):
         return kolibri_models.ContentNode.objects.get(
-            title="Identifier Clash Unit"
+            title="Shared Identifier Unit"
         ).options
 
-    def _assert_clash_unit_options_pruned(self):
-        first, second = (hex_to_qti_id(self.clash_unit_ids[key]) for key in ("A", "B"))
-        options = self._published_clash_unit_options()
+    def _assert_shared_identifier_unit_options_pruned(self):
+        qti_ids = {
+            key: hex_to_qti_id(self.shared_identifier_unit_ids[key])
+            for key in ("A", "B", "C1", "C2")
+        }
+        options = self._published_shared_identifier_unit_options()
         pre_post_test = options["completion_criteria"]["threshold"]["pre_post_test"]
-        self.assertEqual(
-            pre_post_test["assessment_item_ids"], [first, second, "item_2"]
-        )
-        self.assertEqual(pre_post_test["version_a_item_ids"], [first, "item_2"])
-        self.assertEqual(pre_post_test["version_b_item_ids"], [second])
+        for list_key, keys in (
+            ("assessment_item_ids", ("A", "B", "C1", "C2")),
+            ("version_a_item_ids", ("A", "C1")),
+            ("version_b_item_ids", ("B", "C2")),
+        ):
+            self.assertEqual(pre_post_test[list_key], [qti_ids[key] for key in keys])
         self.assertEqual(
             options["assessment_objectives"],
-            {
-                first: ["objective A"],
-                second: ["objective B"],
-                "item_2": ["objective E"],
-            },
+            {qti_id: [f"objective {key}"] for key, qti_id in qti_ids.items()},
         )
 
     def test_unit_options_name_only_packaged_items(self):
-        self._assert_clash_unit_options_pruned()
+        self._assert_shared_identifier_unit_options_pruned()
 
     def test_perseus_only_unit_options_publish_unpruned(self):
         options = kolibri_models.ContentNode.objects.get(
@@ -2168,22 +2135,22 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
         message = "pre/post test is invalid after pruning"
         self.assertNotIn(message, self.publish_log)
 
-        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        unit = cc.ContentNode.objects.get(title="Shared Identifier Unit")
         unit.extra_fields["options"]["completion_criteria"]["threshold"][
             "pre_post_test"
-        ]["version_b_item_ids"] = [self.clash_unit_ids[key] for key in ("C2", "F")]
+        ]["version_b_item_ids"] = [self.shared_identifier_unit_ids["D"]]
         unit.save()
         with self.assertLogs(level="ERROR") as logs:
             self._republish(force_exercises=True)
 
         self.assertIn(f"UNIT {unit.pk} {message}", "\n".join(logs.output))
-        pre_post_test = self._published_clash_unit_options()["completion_criteria"][
-            "threshold"
-        ]["pre_post_test"]
+        pre_post_test = self._published_shared_identifier_unit_options()[
+            "completion_criteria"
+        ]["threshold"]["pre_post_test"]
         self.assertEqual(pre_post_test["version_b_item_ids"], [])
 
     def test_unit_prune_drops_answerless_input_with_non_hex_id(self):
-        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        unit = cc.ContentNode.objects.get(title="Shared Identifier Unit")
         cc.AssessmentItem.objects.create(
             contentnode=unit,
             assessment_id="not-hex-input",
@@ -2192,7 +2159,7 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
             answers="[]",
             hints="[]",
             raw_data="{}",
-            order=7,
+            order=5,
             randomize=False,
         )
         unit.extra_fields["options"]["completion_criteria"]["threshold"][
@@ -2202,10 +2169,10 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
 
         self._republish(force_exercises=True)
 
-        self._assert_clash_unit_options_pruned()
+        self._assert_shared_identifier_unit_options_pruned()
 
     def test_unchanged_unit_republish_names_only_packaged_items(self):
-        unit = cc.ContentNode.objects.get(title="Identifier Clash Unit")
+        unit = cc.ContentNode.objects.get(title="Shared Identifier Unit")
         qti_file_pk = unit.files.get(preset_id=format_presets.QTI_ZIP).pk
         unit.changed = False
         unit.save()
@@ -2215,7 +2182,7 @@ class IdentifierClashPublishTestCase(ExportChannelTestBase):
         self.assertEqual(
             unit.files.get(preset_id=format_presets.QTI_ZIP).pk, qti_file_pk
         )
-        self._assert_clash_unit_options_pruned()
+        self._assert_shared_identifier_unit_options_pruned()
 
     def test_perseus_only_exercise_with_non_hex_item_id_publishes(self):
         node = cc.ContentNode.objects.get(title="Non Hex Perseus Exercise")

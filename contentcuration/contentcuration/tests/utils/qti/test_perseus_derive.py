@@ -7,6 +7,7 @@ from contentcuration.tests.utils.qti.test_validation import _item_xml
 from contentcuration.tests.utils.qti.test_validation import ENTITY_CHOICE_ITEM
 from contentcuration.tests.utils.qti.test_validation import HINTED_EDITOR_ITEM
 from contentcuration.utils.assessment.qti.archive import qti_package_identifier
+from contentcuration.utils.assessment.qti.convert import hex_to_qti_id
 from contentcuration.utils.assessment.qti.perseus_derive import derive_perseus_item
 from contentcuration.utils.assessment.qti.perseus_derive import (
     is_answerless_numeric_entry,
@@ -276,10 +277,10 @@ def test_derived_fields_carry_item_metadata():
     )
     result = derive_perseus_item(item)
     assert result.randomize is True
-    # The proxy's id is the QTI item's root identifier (not the Django
-    # assessment_id), so the derived Perseus item JSON filename matches the id
-    # the QTI manifest records in the node's assessment metadata.
-    assert result.assessment_id == "item_choice"
+    # The proxy's id is the item's QTI id (not the Django assessment_id), so the
+    # derived Perseus item JSON filename matches the id the QTI manifest records
+    # in the node's assessment metadata.
+    assert result.assessment_id == hex_to_qti_id("b" * 32)
     assert result.raw_data == "{}"
     assert json.loads(result.hints) == []
 

@@ -123,6 +123,12 @@ def set_qti_item_language(raw_data, language):
     return _serialize(doc)
 
 
+def set_qti_item_identifier(raw_data, identifier):
+    doc = parse_qti_xml(raw_data)
+    doc.getroot().set("identifier", identifier)
+    return _serialize(doc)
+
+
 def strip_studio_attributes(raw_data):
     """
     Remove every ``data-studio-*`` attribute, such as the ``data-studio-prompt`` marker the

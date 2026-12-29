@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import re
-from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -11,7 +10,6 @@ from typing import List
 from typing import Optional
 from typing import Tuple
 
-from django.utils.functional import cached_property
 from le_utils.constants import exercises
 from le_utils.constants import format_presets
 from lxml import etree
@@ -38,6 +36,7 @@ from contentcuration.utils.assessment.qti.imsmanifest import Resources
 from contentcuration.utils.assessment.qti.media import get_qti_media_references
 from contentcuration.utils.assessment.qti.media import rewrite_qti_media_paths
 from contentcuration.utils.assessment.qti.media import rewrite_qti_sized_image_paths
+from contentcuration.utils.assessment.qti.media import set_qti_item_identifier
 from contentcuration.utils.assessment.qti.media import set_qti_item_language
 from contentcuration.utils.assessment.qti.media import strip_studio_attributes
 from contentcuration.utils.assessment.qti.perseus_derive import (
@@ -68,11 +67,6 @@ class QTIResource:
 
 
 @lru_cache(maxsize=256)
-def _native_qti_item_identifier(raw_data):
-    return parse_qti_xml(raw_data).getroot().get("identifier").strip()
-
-
-@lru_cache(maxsize=256)
 def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
     """
     :returns: the log level and reason a native QTI item is left out of the
@@ -96,31 +90,13 @@ def qti_package_identifier(assessment_item) -> Optional[str]:
     :returns: the item's identifier in the QTI package, or None when the
         package leaves it out.
     """
-    if assessment_item.type != exercises.QTI:
-        if not _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
-            return None
-        return hex_to_qti_id(assessment_item.assessment_id)
-    if _native_qti_item_exclusion(assessment_item.raw_data):
+    if not _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
         return None
-    return _native_qti_item_identifier(assessment_item.raw_data)
-
-
-def identifier_clashes(assessment_items) -> Dict[str, str]:
-    """
-    :returns: the shared package identifier of each item whose identifier
-        another item also has, keyed by ``assessment_id``.
-    """
-    items_by_identifier = defaultdict(list)
-    for item in assessment_items:
-        identifier = qti_package_identifier(item)
-        if identifier is not None:
-            items_by_identifier[identifier].append(item.assessment_id)
-    return {
-        assessment_id: identifier
-        for identifier, assessment_ids in items_by_identifier.items()
-        if len(assessment_ids) > 1
-        for assessment_id in assessment_ids
-    }
+    if assessment_item.type == exercises.QTI and _native_qti_item_exclusion(
+        assessment_item.raw_data
+    ):
+        return None
+    return hex_to_qti_id(assessment_item.assessment_id)
 
 
 class QTIExerciseGenerator(ExerciseArchiveGenerator):
@@ -171,26 +147,8 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             f"{reason} and will be excluded from the package",
         )
 
-    @cached_property
-    def _identifier_clashes(self):
-        return identifier_clashes(self.ccnode.assessment_items.all())
-
-    def _skip_identifier_clash(self, assessment_item) -> bool:
-        identifier = self._identifier_clashes.get(assessment_item.assessment_id)
-        if identifier is None:
-            return False
-        self._log_exclusion(
-            assessment_item,
-            logging.ERROR,
-            f"shares identifier '{identifier}' with another item",
-        )
-        return True
-
     def _skip_unpackageable_id(self, assessment_item) -> bool:
-        if (
-            assessment_item.type == exercises.QTI
-            or qti_package_identifier(assessment_item) is not None
-        ):
+        if _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
             return False
         self._log_exclusion(
             assessment_item, logging.ERROR, "has an id that is not 32 hex digits"
@@ -211,14 +169,15 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             self._log_exclusion(assessment_item, *exclusion)
             return None
 
-        identifier = _native_qti_item_identifier(assessment_item.raw_data)
-        filepath = f"items/{identifier}.xml"
+        identifier = hex_to_qti_id(assessment_item.assessment_id)
+        filepath = self._qti_item_filepath(identifier)
         item_xml, file_dependencies = self._write_qti_media_files(assessment_item)
         # The other two paths through this generator build their items here and stamp the
         # node's language as they go; this one is handed raw_data, so it stamps it too.
         # Otherwise one package declares a language for some items and not others,
         # depending only on which editor wrote them.
         item_xml = set_qti_item_language(item_xml, self._node_language())
+        item_xml = set_qti_item_identifier(item_xml, identifier)
         item_xml = strip_studio_attributes(item_xml)
 
         self.qti_resources.append(
@@ -288,8 +247,6 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         return item_xml, sorted(resized_paths | set(path_by_filename.values()))
 
     def process_assessment_item(self, assessment_item):
-        if self._skip_identifier_clash(assessment_item):
-            return None
         # Checked before processing, which writes the item's images to the
         # package, and again after, which can blank an image-only answer.
         if (

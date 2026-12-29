@@ -36,7 +36,7 @@ from contentcuration.tests.utils.qti.test_convert import _normalize_xml
 from contentcuration.tests.utils.qti.test_perseus_derive import _text_item
 from contentcuration.tests.utils.qti.test_perseus_derive import TOLERANCE_ITEM
 from contentcuration.tests.utils.qti.test_validation import _item_xml
-from contentcuration.tests.utils.qti.test_validation import ITEM_2_CHOICE_ITEM
+from contentcuration.tests.utils.qti.test_validation import INVALID_CHOICE_ITEM
 from contentcuration.tests.utils.qti.test_validation import VALID_CHOICE_ITEM
 from contentcuration.utils.assessment.base import resize_image
 from contentcuration.utils.assessment.perseus import answerless_input_ids
@@ -301,11 +301,6 @@ class TestResizeImage(SimpleTestCase):
 
         with Image.open(BytesIO(result)) as img:
             self.assertNotIn("loop", img.info)
-
-
-INVALID_CHOICE_ITEM = VALID_CHOICE_ITEM.replace(
-    'orientation="vertical"', 'orientation="sideways"'
-)
 
 
 def _exercise_data(items):
@@ -1977,6 +1972,13 @@ class TestPerseusExerciseCreation(StudioTestCase):
         )
 
 
+def _with_published_identifier(raw_data, item):
+    return raw_data.replace(
+        'identifier="native_item_1"',
+        f'identifier="{hex_to_qti_id(item.assessment_id)}"',
+    )
+
+
 class TestQTIExerciseCreation(StudioTestCase):
     """
     Tests for the QTI exercise generator which handles QTI format exercise file generation.
@@ -2067,6 +2069,9 @@ class TestQTIExerciseCreation(StudioTestCase):
             order=len(self.exercise_node.assessment_items.all()) + 1,
             randomize=False,
         )
+
+    def _item_path(self, item):
+        return f"items/{hex_to_qti_id(item.assessment_id)}.xml"
 
     def _create_qti_zip(self, exercise_data):
         """Create QTI exercise zip using the generator"""
@@ -2264,7 +2269,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         image_path = f"perseus/images/{image_file.filename()}"
 
         # Native QTI item and the Perseus wrapper item both present.
-        self.assertIn("items/item_1.xml", namelist)
+        self.assertIn(self._item_path(native_item), namelist)
         self.assertIn(perseus_item_path, namelist)
         # Perseus JSON and its image packaged.
         self.assertIn(perseus_json_path, namelist)
@@ -2544,7 +2549,7 @@ class TestQTIExerciseCreation(StudioTestCase):
 
         self._assert_only_item_packaged(
             [good, *bad],
-            hex_to_qti_id(good.assessment_id),
+            good,
             logged=[
                 f"{item.assessment_id} on node {self.exercise_node.pk} "
                 "could not be converted to QTI"
@@ -2824,8 +2829,8 @@ class TestQTIExerciseCreation(StudioTestCase):
         )
 
     def test_native_qti_item_written_as_authored(self):
-        """Publishing rewrites the root's xml:lang to the node's language, which here is the
-        language the item already declares, so the item is otherwise unchanged. Stamping an
+        """Publishing rewrites the root's identifier, and its xml:lang to the node's language,
+        which here is the language the item already declares, so the item is otherwise unchanged. Stamping an
         item that declares none is covered in test_exportchannel.
         """
         raw_data = _item_xml(
@@ -2852,9 +2857,12 @@ class TestQTIExerciseCreation(StudioTestCase):
         self._create_qti_zip(exercise_data)
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
-        self.assertIn("items/native_item_1.xml", zip_file.namelist())
-        item_xml = zip_file.read("items/native_item_1.xml").decode("utf-8")
-        self.assertEqual(_canonical_xml(item_xml), _canonical_xml(raw_data))
+        self.assertIn(self._item_path(item), zip_file.namelist())
+        item_xml = zip_file.read(self._item_path(item)).decode("utf-8")
+        self.assertEqual(
+            _canonical_xml(item_xml),
+            _canonical_xml(_with_published_identifier(raw_data, item)),
+        )
 
     def test_native_qti_item_published_without_studio_attributes(self):
         """The QTI editor's data-studio-* markers are for reopening an item, not for Kolibri."""
@@ -2881,10 +2889,14 @@ class TestQTIExerciseCreation(StudioTestCase):
         self._create_qti_zip(exercise_data)
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
-        item_xml = zip_file.read("items/native_item_1.xml").decode("utf-8")
+        item_xml = zip_file.read(self._item_path(item)).decode("utf-8")
         self.assertEqual(
             _canonical_xml(item_xml),
-            _canonical_xml(raw_data.replace(' data-studio-prompt=""', "")),
+            _canonical_xml(
+                _with_published_identifier(raw_data, item).replace(
+                    ' data-studio-prompt=""', ""
+                )
+            ),
         )
 
     def test_native_qti_item_media_included_and_addressed(self):
@@ -2918,12 +2930,14 @@ class TestQTIExerciseCreation(StudioTestCase):
         manifest = zip_file.read("imsmanifest.xml").decode("utf-8")
         self.assertIn(f"images/{media_filename}", manifest)
 
-        item_xml = zip_file.read("items/native_item_1.xml").decode("utf-8")
+        item_xml = zip_file.read(self._item_path(item)).decode("utf-8")
         # The media path is remapped; nothing else about the item changes.
         self.assertEqual(
             _canonical_xml(item_xml),
             _canonical_xml(
-                raw_data.replace(media_filename, f"images/{media_filename}")
+                _with_published_identifier(raw_data, item).replace(
+                    media_filename, f"images/{media_filename}"
+                )
             ),
         )
 
@@ -2952,7 +2966,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
         self.assertIn(f"items/images/{media_filename}", zip_file.namelist())
-        item_xml = zip_file.read("items/native_item_1.xml").decode("utf-8")
+        item_xml = zip_file.read(self._item_path(item)).decode("utf-8")
         self.assertNotIn("&e;", item_xml)
         img = parse_qti_xml(item_xml.encode("utf-8")).find(".//{*}img")
         self.assertEqual(img.get("src"), f"images/{media_filename}")
@@ -2989,10 +3003,10 @@ class TestQTIExerciseCreation(StudioTestCase):
         self._create_qti_zip(_exercise_data([item]))
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
-        self.assertIn("items/item_1.xml", zip_file.namelist())
+        self.assertIn(self._item_path(item), zip_file.namelist())
 
     def _assert_only_item_packaged(
-        self, items, identifier, logged=("no correct answer",)
+        self, items, packaged, logged=("no correct answer",)
     ):
         with self.assertLogs(level="WARNING") as logs:
             self._create_qti_zip(_exercise_data(items))
@@ -3004,7 +3018,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         zip_file = self._validate_qti_zip_structure(exercise_file)
         self.assertEqual(
             [name for name in zip_file.namelist() if name.startswith("items/")],
-            [f"items/{identifier}.xml"],
+            [self._item_path(packaged)],
         )
         manifest = zip_file.read("imsmanifest.xml").decode("utf-8")
         self.assertEqual(manifest.count("<resource "), 1)
@@ -3024,9 +3038,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         )
         image_file.assessment_item = answerless
         image_file.save()
-        self._assert_only_item_packaged(
-            [choice, answerless], hex_to_qti_id(choice.assessment_id)
-        )
+        self._assert_only_item_packaged([choice, answerless], choice)
 
     def test_legacy_input_question_answer_blanked_by_processing_is_skipped(self):
         choice = self._create_assessment_item(
@@ -3040,9 +3052,7 @@ class TestQTIExerciseCreation(StudioTestCase):
             "What is 6 times 7?",
             [{"answer": f"![]({zero_size_image} =0x0)", "correct": True, "order": 1}],
         )
-        self._assert_only_item_packaged(
-            [choice, answerless], hex_to_qti_id(choice.assessment_id)
-        )
+        self._assert_only_item_packaged([choice, answerless], choice)
 
     def test_legacy_input_question_zero_answer_is_packaged(self):
         item = self._create_assessment_item(
@@ -3061,14 +3071,14 @@ class TestQTIExerciseCreation(StudioTestCase):
     def test_native_answerless_float_entry_is_skipped(self):
         choice = self._create_native_qti_item(VALID_CHOICE_ITEM)
         answerless = self._create_native_qti_item(_text_item("single", []))
-        self._assert_only_item_packaged([choice, answerless], "item_1")
+        self._assert_only_item_packaged([choice, answerless], choice)
 
     def test_native_custom_processed_float_entry_is_packaged(self):
         item = self._create_native_qti_item(TOLERANCE_ITEM)
         self._create_qti_zip(_exercise_data([item]))
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
-        self.assertIn("items/item_text.xml", zip_file.namelist())
+        self.assertIn(self._item_path(item), zip_file.namelist())
 
     def _assert_missing_media_is_logged_and_omitted(self, raw_data):
         item = self._create_native_qti_item(raw_data)  # no File row linked
@@ -3079,7 +3089,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         )
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
-        self.assertIn("items/native_item_1.xml", zip_file.namelist())
+        self.assertIn(self._item_path(item), zip_file.namelist())
         self.assertNotIn(f"items/{'b' * 32}.png", zip_file.namelist())
 
     def test_native_qti_item_missing_media_file_is_logged_and_omitted(self):
@@ -3109,7 +3119,7 @@ class TestQTIExerciseCreation(StudioTestCase):
         self._create_qti_zip(_exercise_data([item]))
         exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         zip_file = self._validate_qti_zip_structure(exercise_file)
-        item_doc = parse_qti_xml(zip_file.read("items/native_item_1.xml"))
+        item_doc = parse_qti_xml(zip_file.read(self._item_path(item)))
         img_elements = item_doc.iter("{http://www.imsglobal.org/xsd/imsqtiasi_v3p0}img")
         image_files = sorted(
             name for name in zip_file.namelist() if name.startswith("items/images/")
@@ -3231,92 +3241,55 @@ class TestQTIExerciseCreation(StudioTestCase):
         exercise_json = json.loads(zip_file.read("exercise.json").decode("utf-8"))
         return exercise_json, item_files
 
-    def test_native_qti_items_sharing_a_whitespace_padded_identifier_are_left_out(
-        self,
-    ):
-        clashing = [
-            self._create_native_qti_item(VALID_CHOICE_ITEM),
+    def test_items_publish_under_their_assessment_id_whatever_their_identifier(self):
+        legacy = self._create_assessment_item(
+            exercises.SINGLE_SELECTION,
+            "What is 2+2?",
+            [{"answer": "4", "correct": True, "order": 1}],
+        )
+        items = [legacy] + [
             self._create_native_qti_item(
                 VALID_CHOICE_ITEM.replace(
-                    'identifier="item_1"', 'identifier=" item_1 "'
+                    'identifier="item_1"', f'identifier="{identifier}"'
                 )
-            ),
+            )
+            for identifier in (
+                "item_1",
+                "item_1",
+                " item_1 ",
+                hex_to_qti_id(legacy.assessment_id),
+            )
         ]
-        other = self._create_native_qti_item(ITEM_2_CHOICE_ITEM)
-        self._assert_only_item_packaged(
-            [*clashing, other],
-            "item_2",
-            logged=[item.assessment_id for item in clashing],
-        )
+        qti_ids = [hex_to_qti_id(item.assessment_id) for item in items]
 
-    def test_native_qti_item_with_whitespace_padded_identifier_has_one_id_in_both_archives(
-        self,
-    ):
-        item = self._create_native_qti_item(
-            VALID_CHOICE_ITEM.replace('identifier="item_1"', 'identifier=" item_1 "')
-        )
-        self._create_qti_zip(_exercise_data([item]))
+        self._create_qti_zip(_exercise_data(items))
+
         qti_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
         with qti_file.file_on_disk.open("rb") as f:
-            self.assertEqual(get_assessment_ids_from_manifest(f), ["item_1"])
-        exercise_json, item_files = self._perseus_exercise_json([item])
-        self.assertEqual(exercise_json["all_assessment_items"], ["item_1"])
-        self.assertEqual(item_files, ["item_1.json"])
+            self.assertEqual(get_assessment_ids_from_manifest(f), qti_ids)
+        zip_file = self._validate_qti_zip_structure(qti_file)
+        for item, qti_id in zip(items, qti_ids):
+            root = parse_qti_xml(zip_file.read(self._item_path(item))).getroot()
+            self.assertEqual(root.get("identifier"), qti_id)
+        exercise_json, item_files = self._perseus_exercise_json(items)
+        self.assertEqual(exercise_json["all_assessment_items"], qti_ids)
+        self.assertEqual(item_files, sorted(f"{qti_id}.json" for qti_id in qti_ids))
+
+    def test_native_qti_item_with_non_hex_id_is_left_out(self):
+        native = self._create_native_qti_item(VALID_CHOICE_ITEM)
+        non_hex = self._create_native_qti_item(
+            VALID_CHOICE_ITEM, assessment_id="not-hex-native"
+        )
+        self._assert_only_item_packaged(
+            [native, non_hex], native, logged=["not-hex-native"]
+        )
 
     def test_answerless_input_question_with_non_hex_id_is_left_out(self):
         native = self._create_native_qti_item(VALID_CHOICE_ITEM)
         answerless = self._create_assessment_item(
             exercises.INPUT_QUESTION, "What is 2+2?", [], assessment_id="not-hex-input"
         )
-        self._assert_only_item_packaged([native, answerless], "item_1")
-
-    def test_native_qti_item_sharing_identifier_with_invalid_item_is_packaged(self):
-        valid = self._create_native_qti_item(VALID_CHOICE_ITEM)
-        invalid = self._create_native_qti_item(INVALID_CHOICE_ITEM)
-        self._assert_only_item_packaged(
-            [valid, invalid], "item_1", logged=["failed schema validation"]
-        )
-
-    def test_native_qti_item_sharing_a_legacy_item_identifier_is_left_out(self):
-        legacy = self._create_assessment_item(
-            exercises.SINGLE_SELECTION,
-            "What is 2+2?",
-            [{"answer": "4", "correct": True, "order": 1}],
-        )
-        native = self._create_native_qti_item(
-            VALID_CHOICE_ITEM.replace(
-                'identifier="item_1"',
-                f'identifier="{hex_to_qti_id(legacy.assessment_id)}"',
-            )
-        )
-        other = self._create_native_qti_item(ITEM_2_CHOICE_ITEM)
-        self._assert_only_item_packaged(
-            [legacy, native, other],
-            "item_2",
-            logged=[legacy.assessment_id, native.assessment_id],
-        )
-
-    def test_native_qti_item_sharing_an_identifier_has_no_images_packaged(self):
-        image_file = fileobj_exercise_image()
-        clashing = self._create_native_qti_item(
-            self.NATIVE_ITEM_XML.format(
-                checksum=image_file.checksum, ext=image_file.file_format_id
-            )
-        )
-        image_file.assessment_item = clashing
-        image_file.save()
-        duplicate = self._create_native_qti_item(
-            VALID_CHOICE_ITEM.replace(
-                'identifier="item_1"', 'identifier="native_item_1"'
-            )
-        )
-        other = self._create_native_qti_item(ITEM_2_CHOICE_ITEM)
-
-        self._assert_only_item_packaged(
-            [clashing, duplicate, other],
-            "item_2",
-            logged=[clashing.assessment_id, duplicate.assessment_id],
-        )
+        self._assert_only_item_packaged([native, answerless], native)
 
     def test_perseus_archive_leaves_out_schema_invalid_native_items(self):
         legacy = self._create_assessment_item(
@@ -3384,15 +3357,14 @@ class TestQTIExerciseCreation(StudioTestCase):
         with storage.open(exercise_file.file_on_disk.name, "rb") as f:
             zip_file = zipfile.ZipFile(BytesIO(f.read()))
 
-        # The derived item JSON is named by the QTI item's root identifier (not
-        # the raw hex assessment_id), so it matches the id the QTI manifest
-        # records in the node's assessment metadata — how older Kolibri resolves
-        # the Perseus item. VALID_CHOICE_ITEM's root identifier is "item_1".
-        qti_id = parse_qti_xml(raw_data.encode("utf-8")).getroot().get("identifier")
+        # The derived item JSON is named by the item's QTI id (not the raw hex
+        # assessment_id), so it matches the id the QTI manifest records in the
+        # node's assessment metadata — how older Kolibri resolves the Perseus item.
+        qti_id = hex_to_qti_id(item.assessment_id)
         self.assertIn("exercise.json", zip_file.namelist())
         self.assertIn(f"{qti_id}.json", zip_file.namelist())
 
-        # exercise.json must reference the derived item by its root identifier
+        # exercise.json must reference the derived item by its QTI id
         # and legacy type (not the raw hex id / "qti"), so restore_channel's
         # extract_assessment_items opens the item JSON that actually ships and
         # generate_assessment_item gets a mappable type.
@@ -3432,7 +3404,9 @@ class TestQTIExerciseCreation(StudioTestCase):
         self.assertEqual(len(image_files), 2, image_files)
         self.assertNotIn(f"images/{filename}", image_files)
 
-        item_json = json.loads(zip_file.read("native_item_1.json").decode("utf-8"))
+        item_json = json.loads(
+            zip_file.read(f"{hex_to_qti_id(item.assessment_id)}.json").decode("utf-8")
+        )
         self.assertEqual(
             sorted(
                 (size["width"], size["height"])
@@ -3456,9 +3430,7 @@ class TestQTIExerciseCreation(StudioTestCase):
                 )
                 with storage.open(exercise_file.file_on_disk.name, "rb") as f:
                     zip_file = zipfile.ZipFile(BytesIO(f.read()))
-                qti_id = (
-                    parse_qti_xml(raw_data.encode("utf-8")).getroot().get("identifier")
-                )
+                qti_id = hex_to_qti_id(item.assessment_id)
                 item_json = json.loads(zip_file.read(f"{qti_id}.json").decode("utf-8"))
 
                 answers = item_json["question"]["widgets"]["numeric-input 1"][

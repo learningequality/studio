@@ -19,6 +19,7 @@ from lxml import etree
 
 from contentcuration.utils.assessment.qti.catalog import KOLIBRI_HINT_SUPPORT
 from contentcuration.utils.assessment.qti.constants import BaseType
+from contentcuration.utils.assessment.qti.convert import hex_to_qti_id
 from contentcuration.utils.assessment.qti.convert import is_finite_double
 from contentcuration.utils.assessment.qti.html_to_markdown import html_to_markdown
 from contentcuration.utils.assessment.qti.validation import parse_qti_xml
@@ -260,7 +261,7 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
     Returns ``None`` (with a warning) when the item is unparseable or its
     interaction is not Perseus-expressible.
 
-    The proxy's ``assessment_id`` is the QTI item's root ``identifier`` — the
+    The proxy's ``assessment_id`` is ``hex_to_qti_id(assessment_id)`` — the
     same id the QTI archive records for the item in the manifest, and hence in
     ``AssessmentMetaData.assessment_item_ids`` for these dual-published nodes —
     so older Kolibri resolves the derived Perseus item JSON by that id.
@@ -284,14 +285,6 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
         )
         return None
 
-    identifier = root.get("identifier")
-    if not identifier:
-        logger.warning(
-            "QTI item %s is missing a root identifier; skipping derivation",
-            assessment_item.assessment_id,
-        )
-        return None
-
     deriver, interaction, declaration = derivable
     item_type, question, answers = deriver(interaction, item_body, declaration)
 
@@ -300,6 +293,6 @@ def derive_perseus_item(assessment_item) -> Optional[DerivedAssessmentItem]:
         question=question,
         answers=json.dumps(answers),
         hints=json.dumps(_derive_hints(root)),
-        assessment_id=identifier,
+        assessment_id=hex_to_qti_id(assessment_item.assessment_id),
         randomize=assessment_item.randomize,
     )

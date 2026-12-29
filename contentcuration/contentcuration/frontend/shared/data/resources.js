@@ -47,9 +47,10 @@ import {
 import urls from 'shared/urls';
 import { currentLanguage } from 'shared/i18n';
 import client, { paramsSerializer } from 'shared/client';
-import { fileErrors, NEW_OBJECT } from 'shared/constants';
+import { AssessmentItemTypes, fileErrors, NEW_OBJECT } from 'shared/constants';
 import { ContentKindsNames } from 'shared/leUtils/ContentKinds';
 import { getMergedMapFields } from 'shared/utils/helpers';
+import { setItemIdentifier } from 'shared/views/QTIEditor/serialization/itemIdentifier';
 
 // Number of seconds after which data is considered stale.
 const REFRESH_INTERVAL = 5;
@@ -2305,12 +2306,12 @@ export const AssessmentItem = new Resource({
    * @private
    */
   _prepareCopy(original) {
-    const id = { assessment_id: uuid4() };
+    const copy = { ...original, assessment_id: uuid4() };
+    if (copy.type === AssessmentItemTypes.QTI && copy.raw_data) {
+      copy.raw_data = setItemIdentifier(copy.raw_data, copy.assessment_id);
+    }
 
-    return this._cleanNew({
-      ...original,
-      ...id,
-    });
+    return this._cleanNew(copy);
   },
   modifyAssessmentItemCount(nodeId, increment) {
     // Update assessment item count
