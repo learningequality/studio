@@ -160,6 +160,7 @@ describe('AssessmentEditor', () => {
     await clickEdit(getItems(wrapper).at(0));
     await wrapper.setProps({ items });
     expect(wrapper.findComponent('[data-test="editor"]').exists()).toBe(false);
+    expect(wrapper.emitted('questionOpen')).toEqual([[true], [false]]);
     expect(wrapper.emitted('updateItem')).toBeUndefined();
   });
 
@@ -173,6 +174,7 @@ describe('AssessmentEditor', () => {
       items: [{ ...ITEM1, order, contentnode: 'other' }],
     });
     expect(wrapper.findComponent('[data-test="editor"]').exists()).toBe(false);
+    expect(wrapper.emitted('questionOpen')).toEqual([[true], [false]]);
     expect(wrapper.emitted('updateItem')).toEqual([
       [{ ...assessmentItemKey(draft), [DELAYED_VALIDATION]: false }],
     ]);
@@ -199,6 +201,7 @@ describe('AssessmentEditor', () => {
     await wrapper.setProps({ nodeId: 'other', items: [] });
     write.resolve();
     await adding;
+    expect(wrapper.emitted('questionOpen')).toBeUndefined();
     expect(wrapper.vm.activeItem).toBeNull();
   });
 
@@ -317,6 +320,8 @@ describe('AssessmentEditor', () => {
       expect(editIcon.attributes('disabled')).toBeDefined();
       await clickEdit(card);
       expect(isItemOpen(card)).toBe(false);
+
+      expect(wrapper.emitted('questionOpen')).toBeUndefined();
 
       await clickMoveUp(card);
       expect(listeners.updateItems).toHaveBeenCalledWith(

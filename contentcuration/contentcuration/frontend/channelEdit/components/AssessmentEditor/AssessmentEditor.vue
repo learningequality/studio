@@ -212,6 +212,9 @@
       };
     },
     computed: {
+      isQuestionOpen() {
+        return Boolean(this.activeItem);
+      },
       sortedItems() {
         if (!this.items) {
           return [];
@@ -226,6 +229,9 @@
       },
     },
     watch: {
+      isQuestionOpen(open) {
+        this.$emit('questionOpen', open);
+      },
       items(newItems) {
         if (!this.activeItem) {
           return;

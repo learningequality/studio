@@ -20,6 +20,7 @@
       @addItem="onAddAssessmentItem"
       @updateItem="onUpdateAssessmentItem"
       @updateItems="onUpdateAssessmentItems"
+      @questionOpen="setQtiReloadBlocked"
       @deleteItem="onDeleteAssessmentItem"
     />
 
@@ -102,12 +103,16 @@
         return this.$tr('incompleteItemsCountMessage', { invalidItemsCount });
       },
     },
+    beforeDestroy() {
+      this.setQtiReloadBlocked(false);
+    },
     methods: {
       ...mapActions('assessmentItem', [
         'addAssessmentItem',
         'updateAssessmentItem',
         'updateAssessmentItems',
         'deleteAssessmentItem',
+        'setQtiReloadBlocked',
       ]),
       async onAddAssessmentItem(item) {
         return this.addAssessmentItem(item);
