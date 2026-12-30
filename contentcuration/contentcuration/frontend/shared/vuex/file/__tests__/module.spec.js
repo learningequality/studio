@@ -1,11 +1,30 @@
+import { fireEvent, render } from '@testing-library/vue';
 import JSZip from 'jszip';
-import { getH5PMetadata } from '../utils';
+import VueRouter from 'vue-router';
+import {
+  cancelQtiReload,
+  finishQtiLoad,
+  markQtiLoadStart,
+  requestQtiReload,
+} from '../../../../channelEdit/vuex/assessmentItem/qtiReload';
+import * as fileUtils from '../utils';
+import * as validation from '../validation';
+import { FormatPresetsNames } from 'shared/leUtils/FormatPresets';
+import { reloadBrowser } from 'shared/utils/navigation';
 import storeFactory from 'shared/vuex/baseStore';
+import Uploader from 'shared/views/files/Uploader';
 import { File, injectVuexStore } from 'shared/data/resources';
 import client from 'shared/client';
+import { CHANGES_TABLE } from 'shared/data/constants';
+import db from 'shared/data/db';
+import Deferred from 'shared/utils/deferred';
 import { mockChannelScope, resetMockChannelScope } from 'shared/utils/testing';
 
 jest.mock('shared/vuex/connectionPlugin');
+jest.mock('shared/utils/navigation', () => ({ reloadBrowser: jest.fn() }));
+
+const { getH5PMetadata } = fileUtils;
+const realSetTimeout = global.setTimeout;
 
 const contentnode = 'testnode';
 window.storageBaseUrl = 'www.test.com/';
@@ -64,6 +83,20 @@ describe('file store', () => {
     return File.table.toCollection().delete();
   });
   describe('file getters', () => {
+    it('tracks an upload while hashing and clears it after a hash failure', async () => {
+      const hash = new Deferred();
+      const getHash = jest.spyOn(fileUtils, 'getHash').mockReturnValue(hash.promise());
+      const file = new window.File(['content'], 'document.pdf');
+      const upload = store.dispatch('file/uploadFile', { file });
+      await Promise.resolve();
+      expect(getHash).toHaveBeenCalledWith(file);
+      expect(store.getters['file/filesAreUploading']).toBe(true);
+      hash.reject(new Error('hash failed'));
+      const { uploadPromise } = await upload;
+      await expect(uploadPromise).rejects.toBeDefined();
+      expect(store.getters['file/filesAreUploading']).toBe(false);
+    });
+
     it('getContentNodeFileById', () => {
       const file = store.getters['file/getContentNodeFileById'](contentnode, id);
       expect(file.id).toEqual(id);
@@ -132,6 +165,75 @@ describe('file store', () => {
       });
     });
     describe('upload actions', () => {
+      it('holds a QTI reload from a file drop through validation and storage upload', async () => {
+        await db[CHANGES_TABLE].clear();
+        const uploadUrl = new Deferred();
+        const storagePut = new Deferred();
+        const completed = jest.fn();
+        const validated = new Deferred();
+        jest.spyOn(validation, 'validateFile').mockReturnValue(validated.promise());
+        jest.spyOn(fileUtils, 'getHash').mockResolvedValue('00000000000000000000000000000000');
+        const requestUrl = jest.spyOn(File, 'uploadUrl').mockReturnValue(uploadUrl.promise());
+        const put = jest.spyOn(client, 'put').mockReturnValue(storagePut.promise());
+        const sessionClient = jest.requireActual('../../../client').default;
+        jest.spyOn(sessionClient, 'get').mockResolvedValue({ data: 0 });
+        store.commit('UPDATE_SESSION', { disk_space: 100, disk_space_used: 0 });
+        store.registerModule('connection', { state: { online: true } });
+        store.commit('SET_UNSAVED_CHANGES', false);
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+        sessionStorage.clear();
+        const { container, unmount } = render(Uploader, {
+          store,
+          routes: new VueRouter(),
+          props: {
+            allowDrop: true,
+            presetID: FormatPresetsNames.SLIDESHOW_IMAGE,
+            uploadCompleteHandler: completed,
+          },
+        });
+
+        try {
+          const load = markQtiLoadStart();
+          requestQtiReload(
+            { rootState: store.state, rootGetters: store.getters },
+            [contentnode],
+            load,
+          );
+          finishQtiLoad(load);
+          await db[CHANGES_TABLE].count();
+          await new Promise(resolve => realSetTimeout(resolve, 5));
+          const file = new window.File(['file'], 'image.png', { type: 'image/png' });
+          await fireEvent.drop(container.querySelector('[data-test="dropzone"]'), {
+            dataTransfer: { files: [file] },
+          });
+          await jest.advanceTimersByTimeAsync(2100);
+          expect(reloadBrowser).not.toHaveBeenCalled();
+
+          validated.resolve(validation.VALID);
+          await jest.advanceTimersByTimeAsync(2100);
+          expect(requestUrl).toHaveBeenCalledTimes(1);
+          expect(reloadBrowser).not.toHaveBeenCalled();
+
+          uploadUrl.resolve({
+            file: { ...testFile, id: 'dropped-file', preset: FormatPresetsNames.SLIDESHOW_IMAGE },
+            uploadURL: 'test_url',
+          });
+          await jest.advanceTimersByTimeAsync(2100);
+          expect(put).toHaveBeenCalledTimes(1);
+          expect(reloadBrowser).not.toHaveBeenCalled();
+
+          storagePut.resolve();
+          await jest.advanceTimersByTimeAsync(2100);
+          expect(completed).toHaveBeenCalledTimes(1);
+          expect(reloadBrowser).toHaveBeenCalledTimes(1);
+        } finally {
+          unmount();
+          cancelQtiReload();
+          reloadBrowser.mockClear();
+          jest.useRealTimers();
+        }
+      });
+
       it('uploadFileToStorage should call client.put with upload url', () => {
         const payload = {
           id: 'file-id',

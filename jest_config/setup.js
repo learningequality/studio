@@ -103,7 +103,9 @@ setupSchema();
 // Use of setImmediate by fake-indexeddb makes tests fail with inactive or premature transaction
 // commit errors. This has something to do with microtasks, but since our code works correctly
 // in the browser, this seems specific to node.js and how fake-indexeddb works.
-global.setImmediate = global.setImmediate || ((fn, ...args) => global.setTimeout(fn, 0, ...args));
+// It reads the global on each call, so a fake timer here would strand its open transactions.
+const { setTimeout: realSetTimeout } = global;
+global.setImmediate = global.setImmediate || ((fn, ...args) => realSetTimeout(fn, 0, ...args));
 
 module.exports = async function () {
   await i18nSetup(true);
