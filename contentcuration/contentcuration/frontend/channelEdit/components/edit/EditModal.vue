@@ -212,6 +212,7 @@
   import FileStorage from 'shared/views/files/FileStorage';
   import ResizableNavigationDrawer from 'shared/views/ResizableNavigationDrawer';
   import Uploader from 'shared/views/files/Uploader';
+  import logger from 'shared/logging';
   import LoadingText from 'shared/views/LoadingText';
   import FormatPresets from 'shared/leUtils/FormatPresets';
   import OfflineText from 'shared/views/OfflineText';
@@ -393,37 +394,44 @@
             promises = [vm.loadContentNode(parentTopicId)];
           }
           return Promise.all(promises)
-            .then(() => {
-              vm.updateTitleForPage();
-              vm.loading = false;
-            })
-            .catch(() => {
-              vm.loading = false;
-              vm.loadError = true;
-            })
-            .then(() => {
-              // self-healing of nodes' validation status
-              // in case we receive incorrect data from backend
-              const validationPromises = [];
-              allNodesIds.forEach(nodeId => {
-                const node = vm.getContentNode(nodeId);
-                const completeCheck = isNodeComplete({
-                  nodeDetails: node,
-                  assessmentItems: vm.getAssessmentItems(nodeId),
-                  files: vm.getContentNodeFiles(nodeId),
-                });
+            .then(
+              () => {
+                vm.updateTitleForPage();
+                vm.loading = false;
 
-                if (completeCheck !== node.complete) {
-                  validationPromises.push(
-                    vm.updateContentNode({
-                      id: nodeId,
-                      complete: completeCheck,
-                      checkComplete: true,
-                    }),
-                  );
-                }
-              });
-              return Promise.all(validationPromises);
+                // self-healing of nodes' validation status
+                // in case we receive incorrect data from backend
+                const validationPromises = [];
+                allNodesIds.forEach(nodeId => {
+                  const node = vm.getContentNode(nodeId);
+                  if (!node) {
+                    return;
+                  }
+                  const completeCheck = isNodeComplete({
+                    nodeDetails: node,
+                    assessmentItems: vm.getAssessmentItems(nodeId),
+                    files: vm.getContentNodeFiles(nodeId),
+                  });
+
+                  if (completeCheck !== node.complete) {
+                    validationPromises.push(
+                      vm.updateContentNode({
+                        id: nodeId,
+                        complete: completeCheck,
+                        checkComplete: true,
+                      }),
+                    );
+                  }
+                });
+                return Promise.all(validationPromises);
+              },
+              () => {
+                vm.loading = false;
+                vm.loadError = true;
+              },
+            )
+            .catch(error => {
+              logger.error(error);
             });
         });
       }
