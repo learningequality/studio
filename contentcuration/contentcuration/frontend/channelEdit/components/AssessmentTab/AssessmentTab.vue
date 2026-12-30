@@ -110,7 +110,7 @@
         'deleteAssessmentItem',
       ]),
       async onAddAssessmentItem(item) {
-        await this.addAssessmentItem(item);
+        return this.addAssessmentItem(item);
       },
       async onUpdateAssessmentItem(item) {
         await this.updateAssessmentItem(item);

@@ -67,7 +67,8 @@ export function addAssessmentItem(context, assessmentItem) {
           contentnode,
           assessment_id,
         });
-        return updateNodeComplete(contentnode, context);
+        updateNodeComplete(contentnode, context);
+        return { contentnode, assessment_id };
       });
     },
   );
