@@ -45,6 +45,7 @@ import {
   PublishedNextChange,
 } from './changes';
 import urls from 'shared/urls';
+import logger from 'shared/logging';
 import { currentLanguage } from 'shared/i18n';
 import client, { paramsSerializer } from 'shared/client';
 import { fileErrors, NEW_OBJECT } from 'shared/constants';
@@ -851,6 +852,11 @@ class Resource extends mix(APIResource, IndexedDBResource) {
       [LAST_FETCHED]: now,
       promise,
     };
+    promise.catch(() => {
+      if (this._requests[queryString]?.promise === promise) {
+        delete this._requests[queryString];
+      }
+    });
     return promise;
   }
 
@@ -894,6 +900,11 @@ class Resource extends mix(APIResource, IndexedDBResource) {
       if (!objs.length && !objs.results?.length) {
         return fetch;
       }
+      fetch.catch(error => {
+        if (!error?.isAxiosError) {
+          logger.error(error);
+        }
+      });
     }
     return objs;
   }
