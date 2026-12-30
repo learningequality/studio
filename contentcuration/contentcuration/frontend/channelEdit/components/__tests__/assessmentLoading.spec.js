@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/vue';
 import Vuex from 'vuex';
 import VueRouter from 'vue-router';
 import EditModal from '../edit/EditModal.vue';
+import ResourcePanel from '../ResourcePanel.vue';
 import { RouteNames } from '../../constants';
 import { ContentKindsNames } from 'shared/leUtils/ContentKinds';
 import Deferred from 'shared/utils/deferred';
@@ -93,5 +94,55 @@ describe('exercise loading', () => {
     await flushPromises();
 
     expect(document.title).toBe('Tree');
+  });
+
+  it('keeps the second preview loading when the first preview finishes', async () => {
+    const first = new Deferred();
+    const second = new Deferred();
+    const loadNodeAssessmentItems = jest
+      .fn()
+      .mockReturnValueOnce(first.promise())
+      .mockReturnValueOnce(second.promise());
+    const nodes = {
+      first: { id: 'first', kind: ContentKindsNames.EXERCISE },
+      second: { id: 'second', kind: ContentKindsNames.EXERCISE },
+    };
+    const store = new Vuex.Store({
+      modules: {
+        contentNode: {
+          namespaced: true,
+          getters: {
+            getContentNode: () => id => nodes[id],
+            getImmediatePreviousStepsList: () => () => [],
+            getImmediateNextStepsList: () => () => [],
+          },
+          actions: { loadRelatedResources: () => {} },
+        },
+        file: { namespaced: true, getters: { getContentNodeFiles: () => () => [] } },
+        channel: { namespaced: true, getters: { getChannel: () => () => null } },
+        assessmentItem: {
+          namespaced: true,
+          actions: { loadNodeAssessmentItems },
+          getters: {
+            getAssessmentItems: () => () => [],
+            getInvalidAssessmentItemsCount: () => () => 0,
+          },
+        },
+      },
+    });
+    const { updateProps, getByRole, queryByRole } = render(ResourcePanel, {
+      store,
+      routes: new VueRouter(),
+      props: { nodeId: 'first', hideNavigation: true, useRouting: false },
+    });
+
+    await updateProps({ nodeId: 'second' });
+    expect(loadNodeAssessmentItems).toHaveBeenLastCalledWith(expect.anything(), 'second');
+    first.resolve();
+    await flushPromises();
+    expect(getByRole('progressbar')).toBeInTheDocument();
+
+    second.resolve();
+    await waitFor(() => expect(queryByRole('progressbar')).not.toBeInTheDocument());
   });
 });

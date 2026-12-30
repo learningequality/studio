@@ -565,6 +565,7 @@
     data() {
       return {
         loading: false,
+        loadNodeRequest: null,
         showAnswers: false,
         currentTab: 'details',
       };
@@ -822,6 +823,8 @@
         }
       },
       loadNode() {
+        const request = {};
+        this.loadNodeRequest = request;
         // Load related models
         if (this.node) {
           const promises = [];
@@ -838,7 +841,9 @@
           if (promises.length) {
             this.loading = true;
             Promise.all(promises).then(() => {
-              this.loading = false;
+              if (this.loadNodeRequest === request) {
+                this.loading = false;
+              }
             });
           }
         }
