@@ -655,19 +655,38 @@ class UnconvertibleMathTests(unittest.TestCase):
                 r"\colorbox{yellow}{x}",
                 '<mpadded mathbackground="#ffff00"><mtext>x</mtext></mpadded>',
             ),
-            (r"\colorbox{yellow}{x^2'}", "<mtext>x^2'</mtext>"),
-            (r"\colorbox{yellow}{50%}", "<mtext>50%</mtext>"),
+            (
+                r"\colorbox{yellow}{a $x^2$}",
+                '<mstyle mathbackground="#ffff00"><mrow><mtext>a\xa0</mtext>'
+                "<msup><mi>x</mi><mn>2</mn></msup></mrow></mstyle>",
+            ),
+            (
+                r"\colorbox{dark-grey}{two words}",
+                '<mstyle mathbackground="#696969"><mrow><mtext>two\xa0words</mtext>',
+            ),
+            (r"\colorbox{nocolour}{a b}", "<mstyle><mrow><mtext>a\xa0b</mtext>"),
+            (
+                r"\colorbox{yellow}{x^2'}",
+                '<mstyle mathbackground="#ffff00"><mrow><mtext>x^2\'</mtext>',
+            ),
+            (
+                r"\colorbox{yellow}{50%}",
+                '<mstyle mathbackground="#ffff00"><mrow><mtext>50%</mtext>',
+            ),
             (
                 r"\newcommand{\hl}[1]{\colorbox{yellow}{a #1}}\hl{x}+y",
-                "<mrow><mtext>a\xa0</mtext><mi>x</mi></mrow><mo>+</mo><mi>y</mi>",
+                '<mrow><mstyle mathbackground="#ffff00"><mrow><mtext>a\xa0</mtext><mi>x</mi>'
+                "</mrow></mstyle></mrow><mo>+</mo><mi>y</mi>",
             ),
             (
                 r"\colorbox{red}{$a\colorbox{blue}{$b$}$}",
-                "<mrow><mi>a</mi><mrow><mi>b</mi></mrow></mrow>",
+                '<mstyle mathbackground="#ff0000"><mrow><mi>a</mi><mrow>'
+                '<mstyle mathbackground="#0000ff"><mrow><mi>b</mi></mrow></mstyle>',
             ),
             (
                 r"\colorbox{red}{\text{a {b}}}",
-                "<mrow><mtext>a\xa0</mtext><mrow><mtext>b</mtext></mrow></mrow>",
+                '<mstyle mathbackground="#ff0000"><mrow><mrow><mtext>a\xa0</mtext>'
+                "<mrow><mtext>b</mtext></mrow></mrow></mrow></mstyle>",
             ),
             (
                 r"\text{a\textcolor{red}{b}c}",

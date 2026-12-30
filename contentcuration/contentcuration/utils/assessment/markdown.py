@@ -376,6 +376,8 @@ TOKEN_PATTERN = re.compile(
 # latex2mathml 3.81.1 reads a \colorbox itself only when its content has no special character.
 PLAIN_COLORBOX = re.compile(r"\\colorbox\s*\{[^{}]*\}\s*\{[^\\${}\s^_'%]*")
 DELIMITER_PATTERN = re.compile(r"\\.|[{}$]", re.S)
+# latex2mathml 3.81.1 copies the argument of \color to mathcolor unread.
+BACKGROUND_PREFIX = "background:"
 
 
 def find_closing(latex, start, delimiter):
@@ -397,7 +399,11 @@ def _replace_group(command, content, in_text):
     is_plain_colorbox = PLAIN_COLORBOX.fullmatch(command + content)
     if is_plain_colorbox or (is_uncolored_text and not in_text):
         return f"{command}{content}}}"
-    return f"{{{_replace_color_commands(content, in_text=True)}}}"
+    text = _replace_color_commands(content, in_text=True)
+    if command.startswith(r"\colorbox"):
+        color = command[command.index("{") + 1 : command.index("}")].strip()
+        return rf"{{\color{{{BACKGROUND_PREFIX}{color}}}{{{text}}}}}"
+    return f"{{{text}}}"
 
 
 def _replace_color_commands(latex, in_text=False):
@@ -496,6 +502,9 @@ def _use_schema_units(math_element):
     schema takes only 16 colour names and not every TeX unit. Browsers ignore an unknown
     colour."""
     for element in math_element.iter():
+        if element.get("mathcolor", "").startswith(BACKGROUND_PREFIX):
+            background = element.attrib.pop("mathcolor")
+            element.set("mathbackground", background.removeprefix(BACKGROUND_PREFIX))
         for name in ("mathcolor", "mathbackground"):
             if name in element.attrib:
                 color = _hex_color(element.attrib.pop(name))
