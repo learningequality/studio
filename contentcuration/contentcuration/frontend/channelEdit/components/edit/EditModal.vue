@@ -262,6 +262,7 @@
       return {
         loading: false,
         loadError: false,
+        closed: false,
         selected: (this.detailNodeIds && this.detailNodeIds.split(',')) || [],
         promptInvalid: false,
         promptUploading: false,
@@ -396,7 +397,9 @@
           return Promise.all(promises)
             .then(
               () => {
-                vm.updateTitleForPage();
+                if (!vm.closed) {
+                  vm.updateTitleForPage();
+                }
                 vm.loading = false;
 
                 // self-healing of nodes' validation status
@@ -449,6 +452,9 @@
           numEditNodes: this.nodeIds.length,
         });
       }
+    },
+    beforeDestroy() {
+      this.closed = true;
     },
     methods: {
       ...mapActions(['fetchUserStorage']),

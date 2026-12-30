@@ -1,3 +1,4 @@
+import flushPromises from 'flush-promises';
 import { render, waitFor } from '@testing-library/vue';
 import Vuex from 'vuex';
 import VueRouter from 'vue-router';
@@ -78,5 +79,19 @@ describe('exercise loading', () => {
     relatedResources.reject(new Error('offline'));
     await findByText('Failed to load content');
     expect(updateContentNode).not.toHaveBeenCalled();
+  });
+
+  it("keeps the next page's title when the editor closes while questions load", async () => {
+    const questions = new Deferred();
+    const { router } = await openEditor({
+      loadAssessmentItems: jest.fn(() => questions.promise()),
+    });
+
+    await router.push('/');
+    document.title = 'Tree';
+    questions.resolve();
+    await flushPromises();
+
+    expect(document.title).toBe('Tree');
   });
 });
