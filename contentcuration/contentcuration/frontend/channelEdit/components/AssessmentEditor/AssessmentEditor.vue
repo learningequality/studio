@@ -95,7 +95,7 @@
                     :iconActionsConfig="itemToolbarIconActions(item)"
                     :displayMenu="true"
                     :menuActionsConfig="itemToolbarMenuActions"
-                    :canEdit="!isPerseusItem(item)"
+                    :canEdit="!isItemLocked(item)"
                     :canMoveUp="!isItemFirst(item)"
                     :canMoveDown="!isItemLast(item)"
                     :collapse="!$vuetify.breakpoint.mdAndUp"
@@ -150,7 +150,7 @@
   import { AssessmentItemTypes, DELAYED_VALIDATION } from 'shared/constants';
 
   function areItemsEqual(item1, item2) {
-    if (!item1 || !item2) {
+    if (!item1 || !item2 || item1.contentnode !== item2.contentnode) {
       return false;
     }
     if (item1.assessment_id !== undefined && item2.assessment_id !== undefined) {
@@ -212,6 +212,9 @@
       };
     },
     computed: {
+      isQuestionOpen() {
+        return Boolean(this.activeItem);
+      },
       sortedItems() {
         if (!this.items) {
           return [];
@@ -226,12 +229,21 @@
       },
     },
     watch: {
+      isQuestionOpen(open) {
+        this.$emit('questionOpen', open);
+      },
       items(newItems) {
-        if (!newItems) {
+        if (!this.activeItem) {
           return;
         }
-        const updatedActiveItem = newItems.find(item => areItemsEqual(item, this.activeItem));
-        if (updatedActiveItem) {
+        if (this.activeItem.contentnode !== this.nodeId) {
+          this.closeActiveItem();
+          return;
+        }
+        const updatedActiveItem = newItems?.find(item => areItemsEqual(item, this.activeItem));
+        if (!updatedActiveItem || this.isItemLocked(updatedActiveItem)) {
+          this.activeItem = null;
+        } else {
           this.activeItem = updatedActiveItem;
         }
       },
@@ -248,7 +260,7 @@
         return this.sortedItems.findIndex(i => areItemsEqual(i, item));
       },
       openItem(item) {
-        if (!this.isPerseusItem(item)) {
+        if (!this.isItemLocked(item)) {
           this.closeActiveItem();
           this.activeItem = item;
         }
@@ -266,8 +278,12 @@
       isItemActive(item) {
         return areItemsEqual(this.activeItem, item);
       },
-      isPerseusItem(item) {
-        return item && item.type === AssessmentItemTypes.PERSEUS_QUESTION;
+      isItemLocked(item) {
+        return (
+          item &&
+          (item.type === AssessmentItemTypes.PERSEUS_QUESTION ||
+            item.type === AssessmentItemTypes.QTI)
+        );
       },
       isItemFirst(item) {
         return areItemsEqual(this.firstItem, item);
@@ -341,9 +357,12 @@
 
         // ensure state updates are finished before opening the new item
         await this.$listeners.updateItems(newOrders);
-        await this.$listeners.addItem(newItem);
+        const savedKey = await this.$listeners.addItem(newItem);
 
-        this.openItem(newItem);
+        if (newItem.contentnode !== this.nodeId) {
+          return;
+        }
+        this.openItem({ ...newItem, ...savedKey });
         this.$analytics.trackAction('exercise_editor', 'Add', {
           eventLabel: 'Question',
         });

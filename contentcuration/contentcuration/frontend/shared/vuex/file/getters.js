@@ -87,3 +87,7 @@ export function contentNodesTotalSize(state) {
     ).reduce((sum, f) => sum + f.file_size, 0);
   };
 }
+
+export function filesAreUploading(state) {
+  return state.pendingUploadCount > 0;
+}
