@@ -149,11 +149,14 @@ function handleErrors(response) {
 
 function handleSuccesses(response) {
   // The successes property is an array of server_revs for any previously synced changes
-  // that have now been successfully applied on the server.
-  const successes = get(response, ['data', 'successes'], []);
-  if (successes.length) {
+  // that have now been successfully applied on the server. SyncView returns them under
+  // changes instead when they were synced in a different login session.
+  const applied = get(response, ['data', 'successes'], []).concat(
+    get(response, ['data', 'changes'], []),
+  );
+  if (applied.length) {
     return db[CHANGES_TABLE].where('server_rev')
-      .anyOf(successes.map(c => c.server_rev))
+      .anyOf(applied.map(c => c.server_rev))
       .delete();
   }
   return Promise.resolve();

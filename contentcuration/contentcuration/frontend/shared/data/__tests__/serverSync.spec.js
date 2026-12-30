@@ -232,6 +232,22 @@ describe('ServerSync tests', () => {
     }
   });
 
+  it('should remove changes returned as applied from an earlier session', async () => {
+    const rev = await makeChange(1, 100);
+    const pendingRev = await makeChange(2, 200);
+    await db[CHANGES_TABLE].where('rev').anyOf([rev, pendingRev]).modify({ synced: true });
+    const { table, key, type, obj } = await db[CHANGES_TABLE].get(rev);
+
+    client.post.mockResolvedValue({
+      data: { changes: [{ table, key, type, obj, server_rev: 100 }] },
+    });
+
+    await debouncedSyncChanges();
+
+    expect(client.post.mock.calls[0][1].unapplied_revs).toEqual([100, 200]);
+    expect(await db[CHANGES_TABLE].toCollection().primaryKeys()).toEqual([pendingRev]);
+  });
+
   it('should handle tasks responses', async () => {
     const tasks = [
       {
