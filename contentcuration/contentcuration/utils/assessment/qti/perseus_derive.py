@@ -244,8 +244,8 @@ def is_perseus_derivable(raw_data: str) -> bool:
         return False
     derivable = _derivable_interaction(root, item_body)
     return derivable is not None and (
-        _is_answerless(derivable)
-        or _derive_content(root, item_body, derivable) is not None
+        _derive_content(root, item_body, derivable) is not None
+        or is_answerless_numeric_entry(raw_data)
     )
 
 
