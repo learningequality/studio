@@ -25,6 +25,7 @@ from le_utils.constants.labels.levels import LEVELSLIST
 from le_utils.constants.labels.needs import NEEDSLIST
 from le_utils.constants.labels.resource_type import RESOURCETYPELIST
 from le_utils.constants.labels.subjects import SUBJECTSLIST
+from lxml import etree
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.authentication import TokenAuthentication
@@ -949,7 +950,7 @@ def create_exercises(user, node, data):
     for order, question in enumerate(data):
         try:
             item_dicts.append(_build_assessment_item_dict(node, question, order))
-        except ValueError as e:
+        except (ValueError, etree.XMLSyntaxError) as e:
             raise NodeValidationError(
                 "Invalid question data for node {}: {}".format(node.node_id, e)
             )

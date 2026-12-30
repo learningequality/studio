@@ -563,25 +563,6 @@ class TestTexMathPluginRoundtrip(TexMathTestMixin, unittest.TestCase):
 
 
 class MathConversionErrorTests(unittest.TestCase):
-    def test_unconvertible_latex_raises_one_exception(self):
-        for latex in (
-            r"\cancel",
-            r"\textcolor{a}",
-            r"\href",
-            r"\unicode{ZZ}",
-            r"\unicode{0xD800}",
-            r"\genfrac{a}",
-            r"\newcommand{\a}{\a}\a",
-            r"\begin{aligned}a&=b\end{aligned}",
-            r"\begin{eqnarray}a&=b\end{eqnarray}",
-            r"\begin{alignat}{2}a&=b\end{alignat}",
-        ):
-            for markdown in (f"$${latex}$$", f"x $${latex}$$"):
-                with self.subTest(markdown=markdown):
-                    with self.assertRaises(MathConversionError) as context:
-                        render_markdown(markdown)
-                    self.assertIn(latex, str(context.exception))
-
     def test_macros_that_expand_exponentially_raise(self):
         doubled_bodies = r"\def\ma{x}" + "".join(
             rf"\def\m{new}{{{{\m{old}}}{{\m{old}}}}}"
@@ -597,7 +578,7 @@ class MathConversionErrorTests(unittest.TestCase):
         ):
             with self.subTest(latex=latex):
                 with self.assertRaisesRegex(MathConversionError, "too much LaTeX"):
-                    render_markdown(f"$${latex}$$")
+                    latex_to_mathml(latex)
 
 
 class UnconvertibleMathTests(unittest.TestCase):
@@ -606,15 +587,30 @@ class UnconvertibleMathTests(unittest.TestCase):
             r"\foo{a<b}",
             r"\left\foo x\right)",
             r"\frac{x}",
+            "x_",
+            r"\cancel",
+            r"\textcolor{a}",
+            r"\href",
+            r"\unicode{ZZ}",
+            r"\unicode{0xD800}",
+            r"\genfrac{a}",
+            r"\newcommand{\a}{\a}\a",
+            r"\begin{aligned}a&=b\end{aligned}",
+            r"\begin{eqnarray}a&=b\end{eqnarray}",
+            r"\begin{alignat}{2}a&=b\end{alignat}",
         ):
-            with self.subTest(latex=latex):
-                with self.assertLogs(
-                    "contentcuration.utils.assessment.markdown", "WARNING"
-                ):
-                    rendered = render_markdown(f"It is $${latex}$$ here.")
-                self.assertEqual(
-                    rendered, f"<p>It is $${html.escape(latex)}$$ here.</p>\n"
-                )
+            source = html.escape(f"$${latex}$$")
+            for markdown, expected in (
+                (f"$${latex}$$", f"<p>{source}</p>\n"),
+                (f"It is $${latex}$$ here.", f"<p>It is {source} here.</p>\n"),
+            ):
+                with self.subTest(markdown=markdown):
+                    with self.assertLogs(
+                        "contentcuration.utils.assessment.markdown", "WARNING"
+                    ) as logs:
+                        rendered = render_markdown(markdown)
+                    self.assertEqual(rendered, expected)
+                    self.assertIn(latex, logs.output[0])
 
     def test_ampersands_latex2mathml_reads_still_convert(self):
         cell = '<mtd style="text-align: left;"><mi>{}</mi></mtd>'

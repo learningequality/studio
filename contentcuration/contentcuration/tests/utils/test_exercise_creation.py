@@ -2530,6 +2530,27 @@ class TestQTIExerciseCreation(StudioTestCase):
             f"items/{hex_to_qti_id(item.assessment_id)}.xml", zip_file.namelist()
         )
 
+    def test_legacy_item_with_unconvertible_latex_publishes_its_source(self):
+        latex = r"$$\begin{aligned}a&=b\end{aligned}$$"
+        item = self._create_assessment_item(
+            exercises.SINGLE_SELECTION,
+            f"Solve {latex} now.",
+            [{"answer": "$$x_$$", "correct": True, "order": 1}],
+            [{"hint": r"$$\cancel$$", "order": 1}],
+        )
+        self._create_qti_zip(_exercise_data([item]))
+
+        exercise_file = self.exercise_node.files.get(preset_id=format_presets.QTI_ZIP)
+        zip_file = self._validate_qti_zip_structure(exercise_file)
+        item_xml = zip_file.read(
+            f"items/{hex_to_qti_id(item.assessment_id)}.xml"
+        ).decode("utf-8")
+        validation = validate_qti_item(item_xml)
+        self.assertTrue(validation.is_valid, validation.errors)
+        text = "".join(parse_qti_xml(item_xml).getroot().itertext())
+        for source in (f"Solve {latex} now.", "$$x_$$", r"$$\cancel$$"):
+            self.assertIn(source, text)
+
     def test_legacy_items_that_cannot_be_converted_are_skipped(self):
         good = self._create_assessment_item(
             exercises.SINGLE_SELECTION,
@@ -2543,7 +2564,6 @@ class TestQTIExerciseCreation(StudioTestCase):
                 [{"answer": "4", "correct": True, "order": 1}],
             )
             for question in (
-                r"$$\cancel$$",
                 "<center>x</center>",
                 '<p align="center">x</p>',
                 "one<br>two",

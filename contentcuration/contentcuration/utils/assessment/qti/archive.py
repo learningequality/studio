@@ -17,7 +17,6 @@ from lxml import etree
 from pydantic import ValidationError
 
 from contentcuration.utils.assessment.base import ExerciseArchiveGenerator
-from contentcuration.utils.assessment.markdown import MathConversionError
 from contentcuration.utils.assessment.qti.base import UnregisteredTagError
 from contentcuration.utils.assessment.qti.constants import ResourceType
 from contentcuration.utils.assessment.qti.convert import (
@@ -334,7 +333,6 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         try:
             result = convert_legacy_assessment_item_to_qti(legacy_item)
         except (
-            MathConversionError,
             UnregisteredTagError,
             ValidationError,
             etree.XMLSyntaxError,

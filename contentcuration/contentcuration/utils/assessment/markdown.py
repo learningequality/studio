@@ -248,10 +248,6 @@ class MathConversionError(ValueError):
     pass
 
 
-class UnsupportedMathError(MathConversionError):
-    pass
-
-
 MAX_EXPANDED_LENGTH = 20_000
 
 
@@ -549,7 +545,7 @@ def latex_to_mathml(latex, inline=True):
             f"cannot convert LaTeX {latex} to MathML ({type(e).__name__}: {e})"
         ) from e
     if _shows_unread_command(math_element):
-        raise UnsupportedMathError(f"LaTeX {latex} has a command with no MathML")
+        raise MathConversionError(f"LaTeX {latex} has a command with no MathML")
     _unescape_text(math_element)
     _group_fences(math_element)
     _use_schema_units(math_element)
@@ -557,7 +553,7 @@ def latex_to_mathml(latex, inline=True):
     _annotate(math_element, latex)
     mathml = ET.tostring(math_element, encoding="unicode")
     if not is_valid_presentation_mathml(mathml):
-        raise UnsupportedMathError(f"LaTeX {latex} has no valid MathML")
+        raise MathConversionError(f"LaTeX {latex} has no valid MathML")
     return mathml
 
 
@@ -568,7 +564,7 @@ def latex_source(latex):
 def _render_latex(latex, inline=True):
     try:
         return latex_to_mathml(latex, inline)
-    except UnsupportedMathError as e:
+    except MathConversionError as e:
         logger.warning("Showing a formula as its source: %s", e)
         return None
 
