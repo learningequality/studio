@@ -1,4 +1,9 @@
+import html
+import json
+from pathlib import Path
+
 import pytest
+from django.conf import settings
 from lxml import etree
 
 from contentcuration.tests.utils.qti.test_validation import SINGLE_HINT_CATALOG
@@ -327,7 +332,7 @@ def test_render_latex_spans_puts_mathml_in_the_prompt_and_a_hint():
 
 def _published_formula(latex):
     result = render_qti_latex_spans(
-        _with_latex_spans(f'<span data-latex="{latex}"></span>', "Hint.")
+        _with_latex_spans(f'<span data-latex="{html.escape(latex)}"></span>', "Hint.")
     )
     validation = validate_qti_item(result)
     assert validation.is_valid, validation.errors
@@ -366,6 +371,27 @@ def test_render_latex_spans_keeps_fences_with_what_they_enclose(latex, scripted)
 )
 def test_render_latex_spans_converts_the_editors_own_commands(latex, text):
     assert "".join(_published_formula(latex).itertext()) == text
+
+
+def _formulas_menu_latex():
+    path = (
+        Path(settings.BASE_DIR)
+        / "contentcuration/frontend/shared/views/TipTapEditor/TipTapEditor"
+        / "components/math/symbols.json"
+    )
+    for group in json.loads(path.read_text(encoding="utf-8")):
+        for symbol in group["symbols"]:
+            template = (
+                symbol.get("template")
+                if group["titleKey"] == "formulasCategory"
+                else None
+            )
+            yield template or symbol["preview"]
+
+
+@pytest.mark.parametrize("latex", _formulas_menu_latex())
+def test_render_latex_spans_converts_every_formula_the_menu_inserts(latex):
+    assert len(_published_formula(latex)) > 0
 
 
 @pytest.mark.parametrize("latex", ["x_", r"\foo x"])
