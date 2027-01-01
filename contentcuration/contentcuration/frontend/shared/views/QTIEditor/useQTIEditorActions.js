@@ -64,14 +64,14 @@ export default function useQTIEditorActions({
         id: 'add-above',
         icon: null,
         label: toolbarLabelAddAbove$(),
-        handler: () => addItem({ atIndex: idx }),
+        handler: () => addItem({ atIndex: idx, anchorId: item.assessment_id, after: false }),
         collapsed: true,
       },
       {
         id: 'add-below',
         icon: null,
         label: toolbarLabelAddBelow$(),
-        handler: () => addItem({ atIndex: idx + 1 }),
+        handler: () => addItem({ atIndex: idx + 1, anchorId: item.assessment_id, after: true }),
         collapsed: true,
       },
       {
