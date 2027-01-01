@@ -3,6 +3,7 @@
  * body, hints, and the outcome declarations and response processing that score it.
  */
 
+import { STUDIO_TOOL_NAME } from '../constants';
 import { HINT_CATALOG_ID, HINT_SUPPORT, hintHasContent } from './hints';
 import { QTIDeclaration } from './qti/QTIDeclaration';
 import { QTI_SCHEMA_LOCATION, XSI_NS, buildFloatNode, buildXmlNode, parseXML } from './xml';
@@ -209,7 +210,7 @@ export function assembleItemXml({
       // item without one.
       'xml:lang': language || null,
       // As the converter writes them (utils/assessment/qti/assessment_item.py).
-      'tool-name': 'kolibri',
+      'tool-name': STUDIO_TOOL_NAME,
       'tool-version': '0.1',
     },
     // The schema fixes this order: declarations, the body, the catalog, the processing.

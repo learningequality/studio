@@ -185,6 +185,9 @@ export const RECOMMENDED_MAX_OPTIONS = 5;
 
 export const RESPONSE_IDENTIFIER = 'RESPONSE';
 
+/** The converter writes the same `tool-name` (utils/assessment/qti/assessment_item.py). */
+export const STUDIO_TOOL_NAME = 'kolibri';
+
 export const SENTINEL_MARKER = 'data-studio-sentinel';
 
 /**

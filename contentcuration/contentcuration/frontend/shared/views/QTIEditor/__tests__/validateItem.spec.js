@@ -357,7 +357,7 @@ describe('isEditableItem', () => {
   it.each([
     ['hints', CHOICE_ITEM_DOCUMENT_WITH_HINTS],
     ['xsi:schemaLocation', CHOICE_ITEM_DOCUMENT_WITH_SCHEMA_LOCATION],
-    ['converter metadata', withRoot('label="L" tool-name="other" tool-version="2"')],
+    ['converter metadata', withRoot('label="L" tool-version="2"')],
     ['adaptive="0"', CHOICE_ITEM_DOCUMENT_WITH_HINTS.replace('adaptive="false"', 'adaptive="0"')],
     [
       'time-dependent="0"',
