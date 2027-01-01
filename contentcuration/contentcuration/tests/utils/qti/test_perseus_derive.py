@@ -219,9 +219,81 @@ def test_math_prompt_survives_into_question():
         '<annotation encoding="application/x-tex">x^2</annotation>'
         "</semantics></math></p>"
     )
-    item = _Item(_text_item("single", ["4"], prompt=prompt))
-    result = derive_perseus_item(item)
+    raw_data = _text_item("single", ["4"], prompt=prompt)
+    assert is_perseus_derivable(raw_data) is True
+    result = derive_perseus_item(_Item(raw_data))
     assert "$$x^2$$" in result.question
+
+
+MATH_WITHOUT_LATEX = (
+    '<math xmlns="http://www.w3.org/1998/Math/MathML">'
+    "<mi>x</mi><mo>+</mo><mn>1</mn></math>"
+)
+PREFIXED_MATH_WITHOUT_LATEX = (
+    '<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>x</m:mi></m:math>'
+)
+MATH_WITH_BLANK_LATEX = (
+    '<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi>'
+    '<annotation encoding="application/x-tex"> </annotation></semantics></math>'
+)
+
+
+def _choice_item_with(prompt="Pick one.", choice="A", hint="Hint."):
+    return _choice_item(
+        "single",
+        ["choice_0"],
+        [("choice_0", choice), ("choice_1", "B")],
+        prompt=prompt,
+        catalog=HINT_CATALOG.replace("First hint.", hint),
+    )
+
+
+@pytest.mark.parametrize(
+    "raw_data",
+    [
+        pytest.param(_choice_item_with(prompt=MATH_WITHOUT_LATEX), id="prompt"),
+        pytest.param(
+            _choice_item_with(prompt=PREFIXED_MATH_WITHOUT_LATEX), id="prefixed"
+        ),
+        pytest.param(_choice_item_with(prompt=MATH_WITH_BLANK_LATEX), id="blank"),
+        pytest.param(_choice_item_with(choice=MATH_WITHOUT_LATEX), id="choice"),
+        pytest.param(_choice_item_with(hint=MATH_WITHOUT_LATEX), id="hint"),
+    ],
+)
+def test_math_without_latex_is_not_derivable(raw_data, caplog):
+    assert is_perseus_derivable(raw_data) is False
+    assert derive_perseus_item(_Item(raw_data)) is None
+    assert "formula without LaTeX" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "unrendered,parent",
+    [
+        pytest.param(
+            '<qti-rubric-block use="scoring" view="scorer"><qti-content-body>'
+            f"<p>{MATH_WITHOUT_LATEX}</p></qti-content-body></qti-rubric-block>",
+            "qti-item-body",
+            id="rubric",
+        ),
+        pytest.param(
+            HINT_CATALOG.replace("ext:kolibri-hint", "glossary-on-screen").replace(
+                "First hint.", MATH_WITHOUT_LATEX
+            ),
+            "qti-assessment-item",
+            id="other-card",
+        ),
+    ],
+)
+def test_math_without_latex_perseus_never_shows_is_derivable(unrendered, parent):
+    raw_data = _choice_item_with().replace(f"</{parent}>", f"{unrendered}</{parent}>")
+    assert is_perseus_derivable(raw_data) is True
+    assert derive_perseus_item(_Item(raw_data)).question == "Pick one."
+
+
+def test_answerless_entry_with_math_without_latex_is_still_answerless():
+    raw_data = _text_item("single", [], prompt=f"<p>{MATH_WITHOUT_LATEX}</p>")
+    assert is_answerless_numeric_entry(raw_data) is True
+    assert is_perseus_derivable(raw_data) is True
 
 
 def test_hints_survive_a_round_trip_through_the_editor():

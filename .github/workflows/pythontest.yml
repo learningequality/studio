@@ -36,6 +36,7 @@ jobs:
               - 'docker-compose.yml'
               - 'webpack.config.js'
               - 'webpackDevServerAddress.js'
+              - 'contentcuration/contentcuration/frontend/shared/views/TipTapEditor/TipTapEditor/components/math/symbols.json'
 
   unit_test:
     name: Python unit tests

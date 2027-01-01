@@ -17,7 +17,6 @@ from lxml import etree
 from pydantic import ValidationError
 
 from contentcuration.utils.assessment.base import ExerciseArchiveGenerator
-from contentcuration.utils.assessment.markdown import MathConversionError
 from contentcuration.utils.assessment.qti.base import UnregisteredTagError
 from contentcuration.utils.assessment.qti.constants import ResourceType
 from contentcuration.utils.assessment.qti.convert import (
@@ -35,6 +34,7 @@ from contentcuration.utils.assessment.qti.imsmanifest import Metadata
 from contentcuration.utils.assessment.qti.imsmanifest import Resource
 from contentcuration.utils.assessment.qti.imsmanifest import Resources
 from contentcuration.utils.assessment.qti.media import get_qti_media_references
+from contentcuration.utils.assessment.qti.media import render_qti_latex_spans
 from contentcuration.utils.assessment.qti.media import rewrite_qti_media_paths
 from contentcuration.utils.assessment.qti.media import rewrite_qti_sized_image_paths
 from contentcuration.utils.assessment.qti.media import set_qti_item_language
@@ -195,6 +195,7 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         # depending only on which editor wrote them.
         item_xml = set_qti_item_language(item_xml, self._node_language())
         item_xml = strip_studio_attributes(item_xml)
+        item_xml = render_qti_latex_spans(item_xml)
 
         self.qti_resources.append(
             QTIResource(
@@ -332,7 +333,6 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         try:
             result = convert_legacy_assessment_item_to_qti(legacy_item)
         except (
-            MathConversionError,
             UnregisteredTagError,
             ValidationError,
             etree.XMLSyntaxError,
