@@ -119,7 +119,7 @@ google-cloud-kms==2.24.2
     # via -r requirements.in
 google-cloud-logging==2.7.1
     # via google-cloud-error-reporting
-google-cloud-storage==3.14.1
+google-cloud-storage==3.18.2
     # via -r requirements.in
 google-crc32c==1.9.0
     # via
