@@ -9,6 +9,7 @@ const CONTENT_KIND_ICONS = {
   [ContentKindsNames.SLIDESHOW]: 'slideshow',
   [ContentKindsNames.EXERCISE]: 'exercise',
   [ContentKindsNames.DOCUMENT]: 'document',
+  [ContentKindsNames.H5P]: 'html5',
   [ContentKindsNames.HTML5]: 'html5',
   [ContentKindsNames.ZIM]: 'html5',
 };
