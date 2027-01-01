@@ -72,6 +72,7 @@
         @update:questionType="type => (currentQuestionType = type)"
         @update:interaction="onUpdateInteraction"
         @update:errors="onUpdateErrors"
+        @convert="onConvert"
       />
       <p
         v-else
@@ -117,6 +118,7 @@
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import { AssessmentItemTypes, QuestionType } from '../../constants';
   import useQtiItem from '../../composables/useQtiItem';
+  import { provideErrorReveal } from '../../composables/useErrorReveal';
   import { isEditableItem, validateItemShape, validateQtiItem } from '../../validateItem';
   import InteractionSection from '../InteractionSection/index.vue';
   import HintsSection from '../HintsSection/index.vue';
@@ -329,6 +331,24 @@
         { flush: 'post' },
       );
 
+      // The header's indicator still counts every error.
+      const { revealAll, forgetLeftParts } = provideErrorReveal({
+        isNew: props.isNew,
+        isOpen: () => props.mode === 'edit',
+      });
+
+      // The author has to see what to fix in what a type change carried over. A blank question
+      // carried nothing.
+      function onConvert({ carriesContent }) {
+        if (carriesContent) {
+          revealAll();
+          return;
+        }
+        // The parts the author left were the old type's, but for the question, which every type
+        // has. A new type's part can share an old one's path, as match's rows do the choices'.
+        forgetLeftParts({ except: ['prompt'] });
+      }
+
       /** Errors the interaction editor reports about the state it holds. */
       const errors = ref([]);
 
@@ -393,6 +413,7 @@
         incompleteItemIndicatorLabel$,
         onUpdateInteraction,
         onUpdateErrors,
+        onConvert,
         hints,
         showHints,
         onUpdateHints,
@@ -436,6 +457,11 @@
       allowFreeResponse: {
         type: Boolean,
         default: true,
+      },
+      /** Whether the question was created in this session, so its messages wait to be left */
+      isNew: {
+        type: Boolean,
+        default: false,
       },
       /** Whether the toolbar actions offer Delete, so an unfixable question can point to it */
       canDelete: {

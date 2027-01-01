@@ -34,6 +34,7 @@
             class="editor"
             @update="setPrompt"
             @minimize="closePrompt"
+            @blur="touch('prompt')"
           />
         </div>
       </ClickableRegion>
@@ -152,6 +153,7 @@
                         class="editor"
                         @update="html => setItemContent(item.id, html)"
                         @minimize="closeItem"
+                        @blur="touch('answers', item.id)"
                       />
                     </div>
 
@@ -211,6 +213,8 @@
   import { RECOMMENDED_MAX_OPTIONS, ValidationError } from '../../constants';
   import { useOrderingInteraction } from '../../composables/useOrderingInteraction';
   import { useInteractionUpdates } from '../../composables/useInteractionUpdates';
+  import { useErrorReveal } from '../../composables/useErrorReveal';
+  import { defaultErrorSubject } from '../../utils/errorSubject';
   import ValidationMessage from '../../components/ValidationMessage/index.vue';
   import AddListItemButton from '../../components/AddListItemButton/index.vue';
   import ClickableRegion from '../../components/ClickableRegion/index.vue';
@@ -331,14 +335,18 @@
       // Errors are reported the same way, for the card to show that the question needs work.
       watch(errors, newVal => emit('update:errors', newVal), { immediate: true });
 
-      const errorCodes = computed(() => errors.value.map(e => e.code));
+      const { shownErrors, touch, markAdded } = useErrorReveal(errors, {
+        subjectOf: defaultErrorSubject,
+      });
+
+      const errorCodes = computed(() => shownErrors.value.map(e => e.code));
 
       const promptHasError = computed(() =>
         errorCodes.value.includes(ValidationError.PROMPT_REQUIRED),
       );
 
-      const tooFewItemsError = computed(
-        () => errors.value.length > 0 && errorCodes.value.includes(ValidationError.TOO_FEW_CHOICES),
+      const tooFewItemsError = computed(() =>
+        errorCodes.value.includes(ValidationError.TOO_FEW_CHOICES),
       );
 
       const tooManyItemsText = warningTooManyOrderItems$({ count: RECOMMENDED_MAX_OPTIONS });
@@ -351,7 +359,7 @@
       const emptyItemIds = computed(
         () =>
           new Set(
-            errors.value
+            shownErrors.value
               .filter(e => e.code === ValidationError.EMPTY_CHOICE_CONTENT)
               .map(e => e.id),
           ),
@@ -360,7 +368,7 @@
       const duplicateItemIds = computed(
         () =>
           new Set(
-            errors.value
+            shownErrors.value
               .filter(e => e.code === ValidationError.DUPLICATE_CHOICE_CONTENT)
               .map(e => e.id),
           ),
@@ -408,7 +416,9 @@
         addItem();
         const newIndex = state.value.items.length - 1;
         const newId = state.value.items[newIndex]?.id;
-        if (newId) openItem(newId);
+        if (!newId) return;
+        markAdded('answers', newId);
+        openItem(newId);
       }
 
       function onReorderItems(nextItems) {
@@ -438,6 +448,7 @@
         getItemClasses,
         getItemStyle,
         itemHasError,
+        touch,
         handleItemClick,
         onAddItem,
         setItemContent,

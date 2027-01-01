@@ -1,6 +1,10 @@
 <template>
 
-  <div class="chip-list-field">
+  <div
+    ref="field"
+    class="chip-list-field"
+    @focusout="onFocusout"
+  >
     <ClickableRegion
       ref="poolBox"
       :class="['pool-box', { 'is-region': addMode === 'region' }]"
@@ -173,7 +177,7 @@
 
 <script>
 
-  import { computed, nextTick, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { themeTokens } from 'kolibri-design-system/lib/styles/theme';
   import useKLiveRegion from 'kolibri-design-system/lib/composables/useKLiveRegion';
   import AddListItemButton from '../AddListItemButton/index.vue';
@@ -182,6 +186,7 @@
   import { generateRandomSlug } from '../../utils/generateRandomSlug';
   import { qtiEditorStrings } from '../../qtiEditorStrings';
   import TipTapEditor from 'shared/views/TipTapEditor/TipTapEditor/TipTapEditor';
+  import { hasOpenPopup } from 'shared/views/TipTapEditor/TipTapEditor/composables/useClickOutside';
   import { provideEditorBoundary } from 'shared/views/TipTapEditor/TipTapEditor/composables/useEditorBoundary';
   import EditorImageProcessor from 'shared/views/TipTapEditor/TipTapEditor/services/imageService';
   import { hasRichTextContent } from 'shared/views/TipTapEditor/TipTapEditor/utils/comparisonKey';
@@ -200,6 +205,7 @@
       const tokens = themeTokens();
       const { saveChipBtn$ } = qtiEditorStrings;
 
+      const field = ref(null);
       const poolBox = ref(null);
       const addButton = ref(null);
       const deleteButtons = ref([]);
@@ -360,6 +366,23 @@
         open.value = { index: null, content: html };
       }
 
+      // Focus moving to a part of the page outside the list, as a Tab past its last control
+      // does. An editor stays open meanwhile. Focus that goes nowhere, as when a modal closes or
+      // the window loses focus, may come back, so it counts only as staying. A chip editor's menu
+      // renders outside the list and takes focus before its trigger shows it open, so where focus
+      // went is read a frame later.
+      let pendingLeave = null;
+      function onFocusout(event) {
+        if (!event.relatedTarget || pendingLeave !== null) return;
+        pendingLeave = requestAnimationFrame(() => {
+          pendingLeave = null;
+          const to = document.activeElement;
+          const isOut = to && to !== document.body && !field.value.contains(to);
+          if (isOut && !hasOpenPopup(field.value)) emit('leave');
+        });
+      }
+      onBeforeUnmount(() => cancelAnimationFrame(pendingLeave));
+
       // Closing an editor re-enables the region, and a native click lets that render
       // run before the click bubbles on — unmounting any wrapper that would stop it.
       // So the buttons that close one stop their own click.
@@ -406,6 +429,8 @@
 
       return {
         EditorImageProcessor,
+        field,
+        onFocusout,
         poolBox,
         addButton,
         deleteButtons,
@@ -490,7 +515,7 @@
       },
     },
 
-    emits: ['open', 'close', 'add-chip', 'update-chip', 'remove-chip'],
+    emits: ['open', 'close', 'leave', 'add-chip', 'update-chip', 'remove-chip'],
   };
 
 </script>

@@ -13,7 +13,7 @@
     :aria-label="editorMode === 'edit' ? TipTapEditorLabel$() : TipTapViewerLabel$()"
     :aria-multiline="String(!inlineOnly)"
     @keydown="handleContainerKeydown"
-    @focusin="hasFocusWithin = true"
+    @focusin="handleFocusin"
     @focusout="handleFocusout"
   >
     <div v-if="editorMode === 'edit'">
@@ -164,6 +164,23 @@
         hasFocusWithin.value = editorContainer.value.contains(event.relatedTarget);
       };
 
+      // `blur` is emitted once per visit: a click outside both leaves and minimizes.
+      let hasEmittedBlur = false;
+      const handleFocusin = () => {
+        hasFocusWithin.value = true;
+        hasEmittedBlur = false;
+      };
+
+      /**
+       * `blur`: the author left the editor, as focus left it (content, toolbars and modals) while
+       * open for editing, or as it minimized. Emitted after the `update`.
+       */
+      const emitBlur = () => {
+        if (hasEmittedBlur) return;
+        hasEmittedBlur = true;
+        emit('blur');
+      };
+
       const handleDrop = event => {
         const file = event.dataTransfer.files[0];
         // An inline-only schema has no image node to insert.
@@ -285,16 +302,19 @@
         // close would otherwise read the content as it stood before that edit.
         emitContentUpdate();
         emit('minimize');
+        emitBlur();
       };
 
       // The content is emitted only when the editor loses focus (blur) or closes.
       useClickOutside({
         container: editorContainer,
         isFocused,
+        hasFocusWithin,
         isEditing: () => props.mode === 'edit',
         isInsideBoundary: injectEditorBoundary(),
         syncContent: emitContentUpdate,
         close: minimize,
+        leave: emitBlur,
       });
 
       const handleContainerKeydown = event => {
@@ -310,6 +330,7 @@
         imageUploadModal,
         formulasMenu,
         hasFocusWithin,
+        handleFocusin,
         handleFocusout,
         handleDrop,
         mathHandler,
@@ -400,7 +421,7 @@
         validator: v => ['default', 'small', 'none'].includes(v),
       },
     },
-    emits: ['update', 'minimize', 'open-editor', 'ready'],
+    emits: ['update', 'minimize', 'open-editor', 'ready', 'blur'],
   });
 
 </script>

@@ -76,6 +76,7 @@
         stepHistory: stepPassageHistory,
         isEditable,
         errorResponseIdentifiers,
+        showsProblems,
         showAnswers,
       } = injectPassageChips();
       const responseIdentifier = computed(() => props.node.attrs.responseIdentifier);
@@ -88,6 +89,7 @@
         describeChip(props.node.attrs, {
           hasErrors: hasErrors.value,
           isConcealed: isConcealed.value,
+          showsProblems: showsProblems(responseIdentifier.value),
         }),
       );
       const optionCount = computed(() => description.value.optionCount);

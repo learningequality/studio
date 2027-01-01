@@ -1,8 +1,10 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/vue';
+import userEvent from '@testing-library/user-event';
 import { nextTick } from 'vue';
 import VueRouter from 'vue-router';
 import TextEntryEditor from '../Editor.vue';
 import { renderFocused } from '../../__tests__/renderFocused';
+import { renderExistingQuestion, renderNewQuestion } from '../../__tests__/renderInCard';
 
 import {
   TEXT_ENTRY_BODY_XML,
@@ -15,6 +17,7 @@ import {
 } from '../../../utils/testingFixtures';
 import { QuestionType } from '../../../constants';
 import { qtiEditorStrings as tr } from '../../../qtiEditorStrings';
+import { blankInteraction } from '../../../conversion/__tests__/questions';
 
 jest.mock('shared/views/TipTapEditor/TipTapEditor/TipTapEditor');
 jest.mock('kolibri-design-system/lib/composables/useKResponsiveWindow', () => {
@@ -655,5 +658,53 @@ describe('TextEntryEditor — graceful fallback', () => {
   it('does not crash with empty bodyXml for freeResponse', () => {
     renderEditor({ interaction: block(''), questionType: QuestionType.FREE_RESPONSE });
     expect(screen.queryByRole('button', { name: tr.$tr('addAnswerBtn') })).not.toBeInTheDocument();
+  });
+});
+
+describe('TextEntryEditor — on a new question', () => {
+  it("shows an answer's messages once the author leaves it, and no other answer's", async () => {
+    const user = userEvent.setup();
+    renderNewQuestion(TextEntryEditor, {
+      props: {
+        mode: 'edit',
+        questionType: QuestionType.TEXT_ENTRY,
+        interaction: blankInteraction(QuestionType.TEXT_ENTRY),
+      },
+      routes: new VueRouter(),
+    });
+    const emptyMessages = () => screen.queryAllByText(tr.errorEmptyAnswerContent$());
+
+    // The added answer takes focus.
+    await user.click(screen.getByRole('button', { name: tr.addAnswerBtn$() }));
+    expect(screen.getAllByRole('textbox', { name: tr.answerTextPlaceholder$() })).toHaveLength(2);
+    expect(emptyMessages()).toHaveLength(0);
+
+    await user.tab();
+    expect(emptyMessages()).toHaveLength(1);
+
+    await user.click(screen.getAllByRole('textbox', { name: tr.answerTextPlaceholder$() })[0]);
+    await user.tab();
+    expect(emptyMessages()).toHaveLength(2);
+  });
+});
+
+describe('TextEntryEditor — on a question that is not new', () => {
+  it('shows the messages of an answer the author adds once it is left', async () => {
+    const user = userEvent.setup();
+    renderExistingQuestion(TextEntryEditor, {
+      props: {
+        mode: 'edit',
+        questionType: QuestionType.TEXT_ENTRY,
+        interaction: blockWithDecl(TEXT_ENTRY_BODY_XML, STRING_DECL),
+      },
+      routes: new VueRouter(),
+    });
+
+    // The added answer takes focus.
+    await user.click(screen.getByRole('button', { name: tr.addAnswerBtn$() }));
+    expect(screen.queryByText(tr.errorEmptyAnswerContent$())).not.toBeInTheDocument();
+
+    await user.tab();
+    expect(screen.getByText(tr.errorEmptyAnswerContent$())).toBeInTheDocument();
   });
 });
