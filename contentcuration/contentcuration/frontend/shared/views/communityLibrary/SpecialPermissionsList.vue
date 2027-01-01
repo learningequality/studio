@@ -72,18 +72,15 @@
   import { computed, watch } from 'vue';
   import { useSpecialPermissions } from 'shared/composables/useSpecialPermissions';
   import { communityChannelsStrings } from 'shared/strings/communityChannelsStrings';
+  import { commonStrings } from 'shared/strings/commonStrings';
 
   export default {
     name: 'SpecialPermissionsList',
     components: {},
     setup(props, { emit }) {
-      const {
-        specialPermissionsDetected$,
-        confirmDistributionRights$,
-        previousPageAction$,
-        nextPageAction$,
-        pageIndicator$,
-      } = communityChannelsStrings;
+      const { specialPermissionsDetected$, confirmDistributionRights$, pageIndicator$ } =
+        communityChannelsStrings;
+      const { previousPageAction$, nextPageAction$ } = commonStrings;
 
       const {
         permissions,
