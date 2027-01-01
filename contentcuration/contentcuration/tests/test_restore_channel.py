@@ -34,6 +34,7 @@ from contentcuration.utils.assessment.qti.convert import hex_to_qti_id
 from contentcuration.utils.assessment.qti.imsmanifest import (
     get_assessment_ids_from_manifest,
 )
+from contentcuration.utils.assessment.qti.media import set_qti_item_identifier
 from contentcuration.utils.import_tools import create_assessment_items
 from contentcuration.utils.import_tools import create_channel
 from contentcuration.utils.import_tools import create_files
@@ -214,9 +215,8 @@ class PerseusRestoreTestCase(StudioTestCase):
         deactivate()
 
 
-# Their QTI ids hold both "-" and "_", the urlsafe base64 characters.
+# Its QTI id holds both "-" and "_", the urlsafe base64 characters.
 LEGACY_ID = "28b7bd766a0506a87ffb4bab40cb3e6b"  # KKLe9dmoFBqh_-0urQMs-aw
-ENCODED_ID = "850d3ff45bd6b85f883a5332835ee28f"  # KhQ0_9FvWuF-IOlMyg17ijw
 PERSEUS_ID = "fedcba0987654321fedcba0987654321"
 
 
@@ -229,7 +229,7 @@ def _canonical_xml(data):
 
 class QTIRestoreTestCase(StudioTestCase):
     EDITOR_ITEM_XML = _item_xml(
-        "{identifier}",
+        "item_1",
         "Editor Item",
         '<qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="identifier">'
         "<qti-correct-response><qti-value>choice_0</qti-value></qti-correct-response>"
@@ -264,28 +264,15 @@ class QTIRestoreTestCase(StudioTestCase):
             contentnode=self.source, type=item_type, order=order, **fields
         )
 
-    def _add_editor_item(self, order, identifier="item_1", image=None, **fields):
-        image = image or self.image
+    def _add_editor_item(self, order):
         item = self._add_item(
             exercises.QTI,
             order,
-            raw_data=self.EDITOR_ITEM_XML.format(
-                identifier=identifier,
-                image=image.filename(),
-            ),
-            **fields,
+            raw_data=self.EDITOR_ITEM_XML.format(image=self.image.filename()),
         )
-        image.assessment_item = item
-        image.save()
+        self.image.assessment_item = item
+        self.image.save()
         return item
-
-    def _add_editor_item_with_encoded_id(self, order):
-        return self._add_editor_item(
-            order,
-            identifier=hex_to_qti_id(ENCODED_ID),
-            image=fileobj_exercise_image(color="blue"),
-            assessment_id=ENCODED_ID,
-        )
 
     def _add_legacy_item(self, order, question="Legacy question"):
         return self._add_item(
@@ -317,7 +304,7 @@ class QTIRestoreTestCase(StudioTestCase):
         image.save()
         return item
 
-    def _publish(self, generator_class):
+    def _publish(self, generator_class, **options):
         items = self.source.assessment_items.order_by("order")
         generator_class(
             self.source,
@@ -332,6 +319,7 @@ class QTIRestoreTestCase(StudioTestCase):
             self.channel.id,
             "en-US",
             user_id=self.user.id,
+            **options,
         ).create_exercise_archive()
 
     def _restore(self, *presets, package=None, download_url="http://studio"):
@@ -375,6 +363,21 @@ class QTIRestoreTestCase(StudioTestCase):
         with default_storage.open(package.file_on_disk.name, "rb") as f:
             return BytesIO(f.read())
 
+    def _rewritten_package(self, rewrite):
+        """
+        :param rewrite: maps an entry's name and content to its new content, or
+            None to drop the entry
+        """
+        package = BytesIO()
+        with zipfile.ZipFile(self._stored_package()) as src, zipfile.ZipFile(
+            package, "w"
+        ) as dst:
+            for name in src.namelist():
+                content = rewrite(name, src.read(name))
+                if content is not None:
+                    dst.writestr(name, content)
+        return package.getvalue()
+
     def _package_contents(self, package):
         with zipfile.ZipFile(package) as zf:
             return {
@@ -406,27 +409,24 @@ class QTIRestoreTestCase(StudioTestCase):
     def _file_rows(self, item):
         return sorted(item.files.values_list("checksum", "file_format_id", "preset_id"))
 
-    def _assert_restores_source_rows(self, restored, assessment_ids):
-        """Restored rows match their source items, bar what the package cannot hold.
-        assessment_ids: each item's expected id, None for an editor slug's fresh id.
-        """
+    def _assert_restores_source_rows(self, restored):
+        """Restored rows match their source items, bar what the package cannot hold."""
         source_items = list(self.source.assessment_items.order_by("order"))
-        for source_item, item, assessment_id in zip(
-            source_items, restored, assessment_ids, strict=True
-        ):
+        for source_item, item in zip(source_items, restored, strict=True):
             with self.subTest(order=source_item.order):
                 self.assertEqual(item.order, source_item.order)
                 self.assertEqual(self._file_rows(item), self._file_rows(source_item))
-                if assessment_id:
-                    self.assertEqual(item.assessment_id, assessment_id)
-                else:
-                    # The package names this item only by its editor slug.
-                    self.assertRegex(item.assessment_id, "^[0-9a-f]{32}$")
+                self.assertEqual(item.assessment_id, source_item.assessment_id)
                 if source_item.type == exercises.QTI:
                     self.assertEqual(item.type, source_item.type)
                     self.assertEqual(
                         _canonical_xml(item.raw_data),
-                        _canonical_xml(source_item.raw_data),
+                        _canonical_xml(
+                            set_qti_item_identifier(
+                                source_item.raw_data,
+                                hex_to_qti_id(source_item.assessment_id),
+                            )
+                        ),
                     )
                 elif source_item.type == exercises.PERSEUS_QUESTION:
                     self.assertEqual(item.type, source_item.type)
@@ -438,37 +438,23 @@ class QTIRestoreTestCase(StudioTestCase):
     def test_qti_only_node_restores_editor_and_legacy_items_as_qti(self):
         self._add_editor_item(0)
         self._add_legacy_item(1)
-        self._add_editor_item_with_encoded_id(2)
         self._publish(QTIExerciseGenerator)
 
         items = self._restore(format_presets.QTI_ZIP)
 
-        self._assert_restores_source_rows(items, [None, LEGACY_ID, ENCODED_ID])
+        self._assert_restores_source_rows(items)
         self.assertIn("Legacy question", items[1].raw_data)
         self._assert_republishes_source_package(QTIExerciseGenerator)
-
-    def test_editor_item_with_non_canonical_id_gets_a_new_assessment_id(self):
-        # Matches hex_to_qti_id's shape but sets its padding bits.
-        identifier = "K" + "A" * 21 + "B"
-        self._add_editor_item(0, identifier=identifier)
-        self._publish(QTIExerciseGenerator)
-
-        (restored,) = self._restore(format_presets.QTI_ZIP)
-
-        self.assertIn(identifier, restored.raw_data)
-        self.assertNotEqual(restored.assessment_id, "0" * 32)
-        self.assertRegex(restored.assessment_id, "^[0-9a-f]{32}$")
 
     def test_dual_published_node_restores_each_question_once(self):
         self._add_editor_item(0)
         self._add_legacy_item(1)
-        self._add_editor_item_with_encoded_id(2)
         self._publish(QTIExerciseGenerator)
-        self._publish(PerseusExerciseGenerator)
+        self._publish(PerseusExerciseGenerator, qti_item_ids=True)
 
         items = self._restore(format_presets.QTI_ZIP, format_presets.EXERCISE)
 
-        self._assert_restores_source_rows(items, [None, LEGACY_ID, ENCODED_ID])
+        self._assert_restores_source_rows(items)
         self._assert_republishes_source_package(
             QTIExerciseGenerator, PerseusExerciseGenerator
         )
@@ -532,23 +518,26 @@ class QTIRestoreTestCase(StudioTestCase):
         self._add_legacy_item(0)
         self._add_editor_item(1)
         self._publish(QTIExerciseGenerator)
-        buf = BytesIO()
-        with zipfile.ZipFile(self._stored_package()) as src, zipfile.ZipFile(
-            buf, "w"
-        ) as dst:
-            for name in src.namelist():
-                if "images/" not in name:
-                    dst.writestr(name, src.read(name))
+        package = self._rewritten_package(
+            lambda name, content: None if "images/" in name else content
+        )
 
-        items = self._restore(package=buf.getvalue())
+        items = self._restore(package=package)
 
         self.assertEqual(items, [])
 
     def test_unusable_package_restores_no_items(self):
         # The dual node's exercise archive holds QTI ids, which cannot republish.
-        self._add_editor_item(0)
+        item = self._add_editor_item(0)
         self._publish(QTIExerciseGenerator)
-        self._publish(PerseusExerciseGenerator)
+        self._publish(PerseusExerciseGenerator, qti_item_ids=True)
+
+        qti_id = hex_to_qti_id(item.assessment_id).encode()
+        foreign_id_package = self._rewritten_package(
+            lambda name, content: content.replace(qti_id, b"item_1")
+            if name.startswith("items/") and name.endswith(".xml")
+            else content
+        )
 
         empty_package = BytesIO()
         with zipfile.ZipFile(empty_package, "w") as zf:
@@ -560,6 +549,7 @@ class QTIRestoreTestCase(StudioTestCase):
 
         for package in (
             empty_package.getvalue(),
+            foreign_id_package,
             b"<html>404</html>",
             requests.ConnectionError("gone"),
         ):
@@ -598,7 +588,7 @@ class QTIRestoreTestCase(StudioTestCase):
 
         items = self._restore(format_presets.QTI_ZIP)
 
-        self._assert_restores_source_rows(items, [PERSEUS_ID, None])
+        self._assert_restores_source_rows(items)
         self._assert_republishes_source_package(QTIExerciseGenerator)
 
     def test_graphie_in_perseus_question_restores_and_republishes(self):
@@ -613,7 +603,7 @@ class QTIRestoreTestCase(StudioTestCase):
 
         (restored,) = self._restore(format_presets.QTI_ZIP)
 
-        self._assert_restores_source_rows([restored], [PERSEUS_ID])
+        self._assert_restores_source_rows([restored])
         restored_graphie = restored.files.get(preset_id=format_presets.EXERCISE_GRAPHIE)
         self.assertEqual(restored_graphie.original_filename, "graph1")
         self._assert_republishes_source_package(QTIExerciseGenerator)
@@ -635,8 +625,7 @@ class QTIRestoreTestCase(StudioTestCase):
         os.remove(create_content_database(self.channel, True, self.user.id, False))
         return set(node.files.values_list("preset_id", flat=True))
 
-    def test_restored_legacy_only_node_also_publishes_derived_exercise_archive(self):
-        # Legacy items restore as QTI, which publish can also derive Perseus from.
+    def test_restored_legacy_only_node_publishes_both_archives(self):
         self._add_legacy_item(0)
         self._add_item(
             exercises.MULTIPLE_SELECTION,
@@ -649,11 +638,9 @@ class QTIRestoreTestCase(StudioTestCase):
                 ]
             ),
         )
-        self.assertEqual(self._published_presets(self.source), {format_presets.QTI_ZIP})
+        both_archives = {format_presets.QTI_ZIP, format_presets.EXERCISE}
+        self.assertEqual(self._published_presets(self.source), both_archives)
 
         self._restore(format_presets.QTI_ZIP)
 
-        self.assertEqual(
-            self._published_presets(self.restored),
-            {format_presets.QTI_ZIP, format_presets.EXERCISE},
-        )
+        self.assertEqual(self._published_presets(self.restored), both_archives)

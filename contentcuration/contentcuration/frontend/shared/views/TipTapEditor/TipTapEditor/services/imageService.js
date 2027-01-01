@@ -1,7 +1,7 @@
 import { getTipTapEditorStrings } from '../TipTapEditorStrings';
 import { cleanFile } from 'shared/vuex/file/clean';
 import { getHash, extractMetadata, storageUrl } from 'shared/vuex/file/utils';
-import { hexToBase64 } from 'shared/vuex/file/actions';
+import { hexToBase64 } from 'shared/utils/hexToBase64';
 import { File } from 'shared/data/resources';
 import client from 'shared/client';
 import { fileErrors } from 'shared/constants';

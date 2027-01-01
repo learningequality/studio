@@ -8,7 +8,6 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-import uuid
 import zipfile
 from contextlib import contextmanager
 from io import BytesIO
@@ -578,8 +577,7 @@ def _create_qti_item(zipf, item_xml, resource, order, contentnode):
     identifier = parse_qti_xml(item_xml).getroot().get("identifier")
     assessment_item = models.AssessmentItem.objects.create(
         contentnode=contentnode,
-        # Only a converted legacy item's identifier encodes its assessment_id.
-        assessment_id=qti_id_to_hex(identifier) or uuid.uuid4().hex,
+        assessment_id=qti_id_to_hex(identifier),
         type=exercises.QTI,
         order=order,
         raw_data=rewrite_qti_media_paths(

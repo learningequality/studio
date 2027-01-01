@@ -2,15 +2,14 @@ import json
 import logging
 import os
 import re
-from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Tuple
 
-from django.utils.functional import cached_property
 from le_utils.constants import exercises
 from le_utils.constants import format_presets
 from lxml import etree
@@ -37,8 +36,12 @@ from contentcuration.utils.assessment.qti.imsmanifest import Resources
 from contentcuration.utils.assessment.qti.media import get_qti_media_references
 from contentcuration.utils.assessment.qti.media import rewrite_qti_media_paths
 from contentcuration.utils.assessment.qti.media import rewrite_qti_sized_image_paths
+from contentcuration.utils.assessment.qti.media import set_qti_item_identifier
 from contentcuration.utils.assessment.qti.media import set_qti_item_language
 from contentcuration.utils.assessment.qti.media import strip_studio_attributes
+from contentcuration.utils.assessment.qti.perseus_derive import (
+    declares_unreadable_number,
+)
 from contentcuration.utils.assessment.qti.perseus_derive import (
     is_answerless_numeric_entry,
 )
@@ -50,6 +53,11 @@ _ANSWERLESS_REASON = "has no correct answer"
 
 _HEX_ASSESSMENT_ID = re.compile(r"[0-9a-fA-F]{32}")
 
+# Outside the XML 1.0 Char production: https://www.w3.org/TR/xml/#charsets
+_XML_FORBIDDEN_CHARACTERS = re.compile(
+    r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+)
+
 
 @dataclass
 class QTIResource:
@@ -58,10 +66,7 @@ class QTIResource:
     file_dependencies: List[str]
 
 
-def _native_qti_item_identifier(raw_data):
-    return parse_qti_xml(raw_data).getroot().get("identifier").strip()
-
-
+@lru_cache(maxsize=256)
 def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
     """
     :returns: the log level and reason a native QTI item is left out of the
@@ -73,6 +78,8 @@ def _native_qti_item_exclusion(raw_data) -> Optional[Tuple[int, str]]:
             f"line {e.line}, column {e.column}: {e.message}" for e in result.errors
         )
         return logging.ERROR, f"failed schema validation ({error_messages})"
+    if declares_unreadable_number(raw_data):
+        return logging.WARNING, "has a correct response that is not a number"
     if is_answerless_numeric_entry(raw_data):
         return logging.WARNING, _ANSWERLESS_REASON
     return None
@@ -83,31 +90,13 @@ def qti_package_identifier(assessment_item) -> Optional[str]:
     :returns: the item's identifier in the QTI package, or None when the
         package leaves it out.
     """
-    if assessment_item.type != exercises.QTI:
-        if not _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
-            return None
-        return hex_to_qti_id(assessment_item.assessment_id)
-    if _native_qti_item_exclusion(assessment_item.raw_data):
+    if not _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
         return None
-    return _native_qti_item_identifier(assessment_item.raw_data)
-
-
-def identifier_clashes(assessment_items) -> Dict[str, str]:
-    """
-    :returns: the shared package identifier of each item whose identifier
-        another item also has, keyed by ``assessment_id``.
-    """
-    items_by_identifier = defaultdict(list)
-    for item in assessment_items:
-        identifier = qti_package_identifier(item)
-        if identifier is not None:
-            items_by_identifier[identifier].append(item.assessment_id)
-    return {
-        assessment_id: identifier
-        for identifier, assessment_ids in items_by_identifier.items()
-        if len(assessment_ids) > 1
-        for assessment_id in assessment_ids
-    }
+    if assessment_item.type == exercises.QTI and _native_qti_item_exclusion(
+        assessment_item.raw_data
+    ):
+        return None
+    return hex_to_qti_id(assessment_item.assessment_id)
 
 
 class QTIExerciseGenerator(ExerciseArchiveGenerator):
@@ -148,7 +137,8 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         )
 
     def _next_item_title(self):
-        return f"{self.ccnode.title} {len(self.qti_resources) + 1}"
+        title = _XML_FORBIDDEN_CHARACTERS.sub("", self.ccnode.title)
+        return f"{title} {len(self.qti_resources) + 1}"
 
     def _log_exclusion(self, assessment_item, level, reason):
         logging.log(
@@ -157,18 +147,11 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             f"{reason} and will be excluded from the package",
         )
 
-    @cached_property
-    def _identifier_clashes(self):
-        return identifier_clashes(self.ccnode.assessment_items.all())
-
-    def _skip_identifier_clash(self, assessment_item) -> bool:
-        identifier = self._identifier_clashes.get(assessment_item.assessment_id)
-        if identifier is None:
+    def _skip_unpackageable_id(self, assessment_item) -> bool:
+        if _HEX_ASSESSMENT_ID.fullmatch(assessment_item.assessment_id):
             return False
         self._log_exclusion(
-            assessment_item,
-            logging.ERROR,
-            f"shares identifier '{identifier}' with another item",
+            assessment_item, logging.ERROR, "has an id that is not 32 hex digits"
         )
         return True
 
@@ -186,14 +169,15 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             self._log_exclusion(assessment_item, *exclusion)
             return None
 
-        identifier = _native_qti_item_identifier(assessment_item.raw_data)
-        filepath = f"items/{identifier}.xml"
+        identifier = hex_to_qti_id(assessment_item.assessment_id)
+        filepath = self._qti_item_filepath(identifier)
         item_xml, file_dependencies = self._write_qti_media_files(assessment_item)
         # The other two paths through this generator build their items here and stamp the
         # node's language as they go; this one is handed raw_data, so it stamps it too.
         # Otherwise one package declares a language for some items and not others,
         # depending only on which editor wrote them.
         item_xml = set_qti_item_language(item_xml, self._node_language())
+        item_xml = set_qti_item_identifier(item_xml, identifier)
         item_xml = strip_studio_attributes(item_xml)
 
         self.qti_resources.append(
@@ -263,16 +247,19 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
         return item_xml, sorted(resized_paths | set(path_by_filename.values()))
 
     def process_assessment_item(self, assessment_item):
-        if self._skip_identifier_clash(assessment_item):
+        # Checked before processing, which writes the item's images to the
+        # package, and again after, which can blank an image-only answer.
+        if (
+            assessment_item.type != exercises.PERSEUS_QUESTION
+            and self._skip_answerless_input(
+                assessment_item, json.loads(assessment_item.answers)
+            )
+        ):
+            return None
+        if self._skip_unpackageable_id(assessment_item):
             return None
         if assessment_item.type == exercises.PERSEUS_QUESTION:
             return self._create_perseus_custom_interaction(assessment_item)
-        # Checked before processing, which writes the item's images to the
-        # package, and again after, which can blank an image-only answer.
-        if self._skip_answerless_input(
-            assessment_item, json.loads(assessment_item.answers)
-        ):
-            return None
         return super().process_assessment_item(assessment_item)
 
     def _create_perseus_custom_interaction(self, assessment_item) -> None:
@@ -355,13 +342,13 @@ class QTIExerciseGenerator(ExerciseArchiveGenerator):
             os.path.basename(image["name"]): image["name"] for image in image_entries
         }
         try:
-            item_xml = rewrite_qti_media_paths(result.xml, path_by_filename)
-        except etree.XMLSyntaxError as e:
-            logging.error(
-                f"QTI item {assessment_item.assessment_id} on node {self.ccnode.pk} "
-                f"is not well-formed XML and will be excluded from the package: {e}"
+            parse_qti_xml(result.xml)
+        except (etree.XMLSyntaxError, UnicodeEncodeError) as e:
+            self._log_exclusion(
+                assessment_item, logging.ERROR, f"is not well-formed XML ({e})"
             )
             return None
+        item_xml = rewrite_qti_media_paths(result.xml, path_by_filename)
         file_dependencies = list(
             dict.fromkeys(path_by_filename.get(d, d) for d in result.file_dependencies)
         )

@@ -81,12 +81,15 @@ def hex_to_qti_id(hex_string):
 
 def qti_id_to_hex(qti_id):
     """
-    Reverse of `hex_to_qti_id`, or None for an id it cannot have produced.
+    Reverse of `hex_to_qti_id`.
+
+    :raises ValueError: for an id `hex_to_qti_id` cannot have produced.
     """
-    if not qti_id or not _QTI_ID_PATTERN.fullmatch(qti_id):
-        return None
-    hex_string = base64.urlsafe_b64decode(f"{qti_id[1:]}==").hex()
-    return hex_string if hex_to_qti_id(hex_string) == qti_id else None
+    if qti_id and _QTI_ID_PATTERN.fullmatch(qti_id):
+        hex_string = base64.urlsafe_b64decode(f"{qti_id[1:]}==").hex()
+        if hex_to_qti_id(hex_string) == qti_id:
+            return hex_string
+    raise ValueError(f"'{qti_id}' does not encode an assessment_id")
 
 
 @dataclass(frozen=True)
@@ -292,6 +295,10 @@ def format_number(answer: str) -> Optional[str]:
     return f"{mantissa}e{int(exponent):+d}"
 
 
+def is_finite_double(value: str) -> bool:
+    return bool(_JS_NUMBER.fullmatch(value)) and format_number(value) is not None
+
+
 def _create_choice_interaction_and_response(
     item: LegacyAssessmentItem,
 ) -> Tuple[ChoiceInteraction, ResponseDeclaration]:
@@ -309,7 +316,10 @@ def _create_choice_interaction_and_response(
     correct_values = []
     for i, answer in enumerate(answers):
         choice_id = f"choice_{i}"
-        choice_content = _create_html_content_from_text(answer.get("answer", ""))
+        text = answer.get("answer")
+        choice_content = _create_html_content_from_text(
+            "" if text is None else str(text)
+        )
 
         choice = SimpleChoice(
             identifier=choice_id,

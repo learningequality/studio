@@ -4,6 +4,7 @@ import { File } from 'shared/data/resources';
 import client from 'shared/client';
 import { fileErrors, NOVALUE } from 'shared/constants';
 import FormatPresetsMap from 'shared/leUtils/FormatPresets';
+import { hexToBase64 } from 'shared/utils/hexToBase64';
 
 export function loadFiles(context, params = {}) {
   return File.where(params).then(files => {
@@ -108,19 +109,6 @@ export function deleteFile(context, file) {
   return File.delete(file.id).then(() => {
     context.commit('REMOVE_FILE', file);
   });
-}
-
-export function hexToBase64(str) {
-  return btoa(
-    String.fromCharCode.apply(
-      null,
-      str
-        .replace(/\r|\n/g, '')
-        .replace(/([\da-fA-F]{2}) ?/g, '0x$1 ')
-        .replace(/ +$/, '')
-        .split(' '),
-    ),
-  );
 }
 
 export function uploadFileToStorage(

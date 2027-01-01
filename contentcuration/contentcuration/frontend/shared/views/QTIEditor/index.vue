@@ -80,10 +80,11 @@
 
   /** Creates a blank item with a stable UUID and the default interaction type. */
   function createBlankItem() {
+    const assessmentId = uuid4();
     return {
-      assessment_id: uuid4(),
+      assessment_id: assessmentId,
       type: AssessmentItemTypes.QTI,
-      raw_data: createBlankItemXml(),
+      raw_data: createBlankItemXml(assessmentId),
     };
   }
 
