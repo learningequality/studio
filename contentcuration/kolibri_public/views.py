@@ -5,6 +5,12 @@ and to swap in Kolibri Studio specific code in place
 of Kolibri.
 Copied from:
 https://github.com/learningequality/kolibri/blob/b8ef7212f9ab44660e2c7cabeb0122311e5ae5ed/kolibri/core/content/api.py
+Base language and channel include_coach_content filters ported from:
+https://github.com/learningequality/kolibri/blob/500c65315062b65de91c2af318a63b8774b28d02/kolibri/core/content/viewsets/contentnode/filters.py
+https://github.com/learningequality/kolibri/blob/500c65315062b65de91c2af318a63b8774b28d02/kolibri/core/content/viewsets/channel_metadata.py
+Regional variant ranking ported from learningequality/kolibri#16196 at:
+https://github.com/learningequality/kolibri/blob/bfe73cdbe190cadddc869b8ed050278c6949ef69/kolibri/core/content/viewsets/contentnode/filters.py
+https://github.com/learningequality/kolibri/blob/bfe73cdbe190cadddc869b8ed050278c6949ef69/kolibri/core/content/viewsets/channel_metadata.py
 """
 import logging
 import re
@@ -12,11 +18,17 @@ from collections import OrderedDict
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.db.models import BigIntegerField
+from django.db.models import Case
 from django.db.models import Exists
+from django.db.models import ExpressionWrapper
 from django.db.models import F
 from django.db.models import Max
 from django.db.models import OuterRef
 from django.db.models import Q
+from django.db.models import Value
+from django.db.models import When
+from django.db.models.functions import Lower
 from django.http import Http404
 from django.utils.cache import patch_cache_control
 from django.utils.cache import patch_response_headers
@@ -37,6 +49,8 @@ from kolibri_public import models
 from kolibri_public.search import get_channel_available_metadata_labels
 from kolibri_public.search import get_contentnode_available_metadata_labels
 from kolibri_public.stopwords import stopwords_set
+from kolibri_public.utils.languages import expand_base_language_codes
+from kolibri_public.utils.languages import regional_variant_tiers
 from le_utils.constants import content_kinds
 from le_utils.constants import library as library_constants
 from le_utils.constants import modalities
@@ -52,6 +66,7 @@ from contentcuration.middleware.session import session_exempt
 from contentcuration.models import ChannelVersion
 from contentcuration.models import Country
 from contentcuration.models import generate_storage_url
+from contentcuration.models import Language
 from contentcuration.utils.pagination import CachedListPagination
 from contentcuration.utils.pagination import ValuesViewsetCursorPagination
 from contentcuration.viewsets.base import BaseValuesViewset
@@ -109,6 +124,36 @@ class ChoiceInFilter(BaseInFilter, ChoiceFilter):
     pass
 
 
+def _base_language_ids(base_codes):
+    # A literal id list, not a Language subquery: on 480k nodes (Postgres 16)
+    # the subquery form left kolibri_pub_tree_lang_lft_idx unused on the
+    # channel list (130 ms vs 3 ms) and tripled the topic check's time.
+    return list(
+        Language.objects.filter(
+            lang_code__in=expand_base_language_codes(base_codes)
+        ).values_list("id", flat=True)
+    )
+
+
+def _variant_tier_language_ids(variant, base_codes):
+    # Literal id lists for the same reason as _base_language_ids: on the full
+    # public catalog a lower(id) subquery for the 23-tag es-419 tier seeks the
+    # index on (tree_id, lft) only, making Khan Academy (es) searches ~4x slower.
+    tiers = regional_variant_tiers(variant, base_codes)
+    if not tiers:
+        return []
+    language_ids = list(
+        Language.objects.alias(lower_id=Lower("id"))
+        .filter(lower_id__in=set().union(*tiers))
+        .values_list("id", flat=True)
+    )
+    tier_ids = (
+        [language_id for language_id in language_ids if language_id.lower() in tags]
+        for tags in tiers
+    )
+    return [ids for ids in tier_ids if ids]
+
+
 class ChannelMetadataFilter(FilterSet):
     def __init__(self, data=None, *args, **kwargs):
         # if filterset is bound, use initial values as defaults
@@ -130,6 +175,9 @@ class ChannelMetadataFilter(FilterSet):
     countries = CharInFilter(field_name="countries", label="Countries")
     public = BooleanFilter(field_name="public", label="Public", initial=True)
     languages = CharInFilter(field_name="included_languages__id", label="Languages")
+    base_languages = CharInFilter(method="filter_base_languages")
+    language_variant = CharFilter(method="filter_language_variant")
+    include_coach_content = BooleanFilter(method="filter_include_coach_content")
 
     class Meta:
         model = models.ChannelMetadata
@@ -141,6 +189,9 @@ class ChannelMetadataFilter(FilterSet):
             "countries",
             "public",
             "languages",
+            "base_languages",
+            "language_variant",
+            "include_coach_content",
         )
 
     def filter_has_exercise(self, queryset, name, value):
@@ -158,6 +209,37 @@ class ChannelMetadataFilter(FilterSet):
 
     def filter_available(self, queryset, name, value):
         return queryset.filter(root__available=value)
+
+    def filter_include_coach_content(self, queryset, name, value):
+        return queryset
+
+    def _has_resource_in(self, language_ids):
+        resources = models.ContentNode.objects.filter(
+            available=True,
+            tree_id=OuterRef("root__tree_id"),
+            lang_id__in=language_ids,
+        ).exclude(kind=content_kinds.TOPIC)
+        if self.form.cleaned_data.get("include_coach_content") is False:
+            resources = resources.filter(coach_content=False)
+        return Exists(resources)
+
+    def filter_base_languages(self, queryset, name, value):
+        return queryset.filter(self._has_resource_in(_base_language_ids(value)))
+
+    def filter_language_variant(self, queryset, name, value):
+        tier_ids = _variant_tier_language_ids(
+            value, self.form.cleaned_data.get("base_languages") or ()
+        )
+        if not tier_ids:
+            return queryset
+        rank = Case(
+            *(
+                When(self._has_resource_in(language_ids), then=tier)
+                for tier, language_ids in enumerate(tier_ids)
+            ),
+            default=len(tier_ids),
+        )
+        return queryset.order_by(rank, "name")
 
 
 class ChannelMetadataListPagination(CachedListPagination):
@@ -216,13 +298,16 @@ class ChannelMetadataViewSet(ReadOnlyValuesViewset):
         # Only keep a single item for every channel ID, to get rid of possible
         # duplicates caused by filtering
         items = list(OrderedDict((item["id"], item) for item in items).values())
+        if not items:
+            return items
+        channel_ids = [item["id"] for item in items]
 
         included_languages = {}
         for (
             channel_id,
             language_id,
         ) in models.ChannelMetadata.included_languages.through.objects.filter(
-            channelmetadata__in=queryset
+            channelmetadata_id__in=channel_ids
         ).values_list(
             "channelmetadata_id", "language_id"
         ):
@@ -250,7 +335,7 @@ class ChannelMetadataViewSet(ReadOnlyValuesViewset):
 
         countries = {}
         for (channel_id, country_code) in Country.objects.filter(
-            public_channels__in=queryset
+            public_channels__in=channel_ids
         ).values_list("public_channels", "code"):
             if channel_id not in countries:
                 countries[channel_id] = []
@@ -304,6 +389,8 @@ contentnode_filter_fields = [
     "learner_needs",
     "channels",
     "languages",
+    "base_languages",
+    "language_variant",
     "tree_id",
     "lft__gt",
     "rght__lt",
@@ -332,6 +419,8 @@ class ContentNodeFilter(FilterSet):
     learner_needs = CharFilter(method=bitmask_contains_and)
     channels = UUIDInFilter(field_name="channel_id")
     languages = CharInFilter(field_name="lang_id")
+    base_languages = CharInFilter(method="filter_base_languages")
+    language_variant = CharFilter(method="filter_language_variant")
     categories__isnull = BooleanFilter(field_name="categories", lookup_expr="isnull")
     lft__gt = NumberFilter(field_name="lft", lookup_expr="gt")
     rght__lt = NumberFilter(field_name="rght", lookup_expr="lt")
@@ -418,6 +507,62 @@ class ContentNodeFilter(FilterSet):
             return queryset
         return queryset.filter(coach_content=False)
 
+    def _visible_nodes(self, **filters):
+        nodes = models.ContentNode.objects.filter(available=True, **filters)
+        if self.form.cleaned_data.get("include_coach_content") is False:
+            nodes = nodes.filter(coach_content=False)
+        return nodes
+
+    def _visible_descendants(self):
+        return self._visible_nodes(
+            tree_id=OuterRef("tree_id"),
+            lft__gte=OuterRef("lft"),
+            lft__lt=OuterRef("rght"),
+        )
+
+    def _in_languages(self, language_ids):
+        resources = self._visible_nodes(lang_id__in=language_ids).exclude(
+            kind=content_kinds.TOPIC
+        )
+        # Tree roots with an Exists, not the resources' own tree_ids: on 480k
+        # synthetic nodes (Postgres 16) this took the library-wide es list from
+        # 502 to 235 ms and en from 325 to 301 ms; the plain subquery slowed en
+        # to 481 ms.
+        trees_with_resources = models.ContentNode.objects.filter(
+            Exists(resources.filter(tree_id=OuterRef("tree_id"))), parent=None
+        ).values("tree_id")
+        descendants = (
+            self._visible_descendants()
+            .filter(lang_id__in=language_ids)
+            .exclude(kind=content_kinds.TOPIC)
+        )
+        topic = Q(kind=content_kinds.TOPIC)
+        return (
+            topic & Q(tree_id__in=trees_with_resources) & Q(Exists(descendants))
+        ) | (~topic & Q(lang_id__in=language_ids))
+
+    def filter_base_languages(self, queryset, name, value):
+        return queryset.filter(self._in_languages(_base_language_ids(value)))
+
+    def filter_language_variant(self, queryset, name, value):
+        tier_ids = _variant_tier_language_ids(
+            value, self.form.cleaned_data.get("base_languages") or ()
+        )
+        if not tier_ids:
+            return queryset
+        rank = Case(
+            *(
+                When(self._in_languages(language_ids), then=Value(tier * 2 ** 31))
+                for tier, language_ids in enumerate(tier_ids)
+            ),
+            default=Value(len(tier_ids) * 2 ** 31),
+        )
+        return queryset.alias(
+            _variant_lft=ExpressionWrapper(
+                F("lft") + rank, output_field=BigIntegerField()
+            )
+        )
+
     def filter_exclude_course_ancestry(self, queryset, name, value):
         if not value:
             return queryset
@@ -434,13 +579,7 @@ class ContentNodeFilter(FilterSet):
         if not value:
             return queryset
         # Not get_ancestors() over quizzes: unusably slow (kolibri#13267).
-        quiz_descendants = models.ContentNode.objects.filter(
-            modality=modalities.QUIZ,
-            available=True,
-            tree_id=OuterRef("tree_id"),
-            lft__gte=OuterRef("lft"),
-            rght__lte=OuterRef("rght"),
-        )
+        quiz_descendants = self._visible_descendants().filter(modality=modalities.QUIZ)
         return queryset.filter(Exists(quiz_descendants))
 
 
@@ -565,10 +704,11 @@ class BaseContentNodeMixin(object):
         return models.ContentNode.objects.filter(available=True)
 
     def get_related_data_maps(self, items, queryset):
+        contentnode_ids = [item["id"] for item in items]
         assessmentmetadata_map = {
             a["contentnode"]: a
             for a in models.AssessmentMetaData.objects.filter(
-                contentnode__in=queryset
+                contentnode_id__in=contentnode_ids
             ).values(
                 "assessment_item_ids",
                 "number_of_assessments",
@@ -582,7 +722,7 @@ class BaseContentNodeMixin(object):
         files_map = {}
 
         files = list(
-            models.File.objects.filter(contentnode__in=queryset).values(
+            models.File.objects.filter(contentnode_id__in=contentnode_ids).values(
                 "id",
                 "contentnode",
                 "local_file__id",
@@ -619,7 +759,7 @@ class BaseContentNodeMixin(object):
         tags_map = {}
 
         for t in (
-            models.ContentTag.objects.filter(tagged_content__in=queryset)
+            models.ContentTag.objects.filter(tagged_content__in=contentnode_ids)
             .values(
                 "tag_name",
                 "tagged_content",
@@ -665,9 +805,17 @@ class OptionalContentNodePagination(ValuesViewsetCursorPagination):
     ordering = ("lft", "id")
     page_size_query_param = "max_results"
 
+    def get_ordering(self, request, queryset, view):
+        ordering = super().get_ordering(request, queryset, view)
+        if ordering[0] == "lft" and "variant_lft" in queryset.query.annotations:
+            return ("variant_lft", *ordering[1:])
+        return ordering
+
     def paginate_queryset(self, queryset, request, view=None):
         # Record the queryset for use in returning available filters
         self.queryset = queryset
+        if "_variant_lft" in queryset.query.annotations:
+            queryset = queryset.annotate(variant_lft=F("_variant_lft"))
         return super(OptionalContentNodePagination, self).paginate_queryset(
             queryset, request, view=view
         )

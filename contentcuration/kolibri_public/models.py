@@ -61,7 +61,14 @@ class ContentNode(base_models.ContentNode):
     objects = ContentNodeManager()
 
     class Meta:
-        indexes = [models.Index(fields=["modality"])]
+        indexes = [
+            models.Index(fields=["modality"]),
+            models.Index(
+                fields=["tree_id", "lang", "lft"],
+                name="kolibri_pub_tree_lang_lft_idx",
+                condition=models.Q(available=True),
+            ),
+        ]
 
 
 for field_name in contentnode_bitmask_fieldnames:

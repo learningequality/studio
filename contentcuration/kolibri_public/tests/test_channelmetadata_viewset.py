@@ -376,6 +376,12 @@ class ChannelMetadataLabelsActionTestCase(StudioAPITestCase):
         self.assertIn("US", country_codes)
         self.assertNotIn("MX", country_codes)
 
+    def test_labels_for_base_language_without_match(self):
+        response = self._labels({"public": "false", "base_languages": "zz"})
+        self.assertEqual(response.status_code, 200, response.content)
+        for key in ("languages", "countries", "categories"):
+            self.assertEqual(response.data[key], [], key)
+
     def test_labels_country_objects_have_code_and_name(self):
         response = self._labels({"public": "false"})
         for country in response.data["countries"]:
