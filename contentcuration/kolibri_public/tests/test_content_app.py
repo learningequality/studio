@@ -124,6 +124,8 @@ class ContentNodeAPIBase(object):
                 thumbnail = generate_storage_url(
                     "{}.{}".format(file["checksum"], file["extension"])
                 )
+        files.sort(key=lambda f: f["id"])
+        actual = dict(actual, files=sorted(actual["files"], key=lambda f: f["id"]))
         self.assertEqual(
             actual,
             {
