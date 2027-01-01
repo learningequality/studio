@@ -69,6 +69,48 @@ describe('assembleItemXml', () => {
     const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
     const QTI_NS = 'http://www.imsglobal.org/xsd/imsqtiasi_v3p0';
 
+    // See inNamespace. jsdom lets namespace-less elements inherit the root's namespace, as
+    // Chrome does, so the tree is checked before it is serialized, not only the output.
+    it('puts every element outside a foreign subtree in the QTI namespace', () => {
+      const serialize = jest.spyOn(XMLSerializer.prototype, 'serializeToString');
+
+      const prompt = buildXmlNode({
+        tag: 'qti-prompt',
+        innerHTML: `<p>What is <math xmlns="${MATHML_NS}"><mi>x</mi></math>?</p>`,
+      });
+      const interaction = buildXmlNode({
+        tag: 'qti-choice-interaction',
+        attrs: { 'response-identifier': 'RESPONSE' },
+        children: [prompt],
+      });
+
+      const xml = assembleItemXml({
+        identifier: 'item-ns',
+        title: 'T',
+        language: 'en',
+        bodyXml: serializer.serializeToString(interaction),
+        responseDeclarations: [
+          '<qti-response-declaration identifier="RESPONSE" cardinality="single" base-type="identifier"/>',
+        ],
+        hints: [{ content: '<p>A hint</p>' }],
+      });
+
+      const root = serialize.mock.calls.at(-1)[0];
+      serialize.mockRestore();
+      expect(root.localName).toBe('qti-assessment-item');
+
+      const doc = new DOMParser().parseFromString(xml, 'text/xml');
+      for (const tree of [root, doc.documentElement]) {
+        const elements = [tree, ...tree.querySelectorAll('*')].filter(el => !el.closest('math'));
+        expect(elements.length).toBeGreaterThan(5);
+        for (const el of elements) {
+          expect([el.localName, el.namespaceURI]).toEqual([el.localName, QTI_NS]);
+        }
+        expect(tree.querySelector('mi').namespaceURI).toBe(MATHML_NS);
+      }
+      expect(xml).not.toContain('xmlns=""');
+    });
+
     // buildXmlNode gets this right on its own, but the body is handed here as a string
     // and parsed again, so the declaration has to survive that too. A <math> that ends
     // up inheriting the QTI namespace makes the server reject the whole item.

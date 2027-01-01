@@ -153,6 +153,50 @@ export const QTI_SCHEMA_LOCATION =
 
 export const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 
+export const QTI_NS = 'http://www.imsglobal.org/xsd/imsqtiasi_v3p0';
+
+/**
+ * Re-create a tree with its namespace-less elements in the given namespace, so a serializer
+ * writes that namespace once on the root and never `xmlns=""` below it.
+ *
+ * Everything here builds elements without a namespace, for them to inherit the item's. An
+ * `xmlns` attribute set on the root does not put them in it, though: in the DOM they stay in
+ * no namespace, and WebKit serializes each as `xmlns=""`, taking it out of the QTI namespace,
+ * where Chrome lets it inherit the root's. Elements in another namespace (MathML, SVG) keep
+ * theirs.
+ *
+ * @param {Node} node
+ * @param {string} namespace
+ * @returns {Node} A copy of the node, in xmlDoc
+ */
+export function inNamespace(node, namespace) {
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return xmlDoc.importNode(node, false);
+  }
+
+  const el = node.namespaceURI
+    ? xmlDoc.createElementNS(node.namespaceURI, node.tagName)
+    : xmlDoc.createElementNS(namespace, node.localName);
+
+  for (const attr of node.attributes) {
+    // A default namespace declaration is the serializer's to write, from the element's own.
+    if (attr.name === 'xmlns') {
+      continue;
+    }
+    if (attr.namespaceURI) {
+      el.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+    } else {
+      el.setAttribute(attr.name, attr.value);
+    }
+  }
+
+  for (const child of node.childNodes) {
+    el.appendChild(inNamespace(child, namespace));
+  }
+
+  return el;
+}
+
 /**
  * @param {Element} el
  * @returns {Attr[]} The element's attributes, less namespace declarations
