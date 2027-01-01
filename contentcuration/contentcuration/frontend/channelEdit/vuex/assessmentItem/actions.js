@@ -1,5 +1,6 @@
 import { AssessmentItem } from 'shared/data/resources';
 import { isNodeComplete } from 'shared/utils/validation';
+import { AssessmentItemTypes } from 'shared/constants';
 import db from 'shared/data/db';
 import { TABLE_NAMES } from 'shared/data/constants';
 
@@ -40,13 +41,33 @@ export function loadNodeAssessmentItems(context, nodeId) {
   return loadAssessmentItems(context, { contentnode__in: [nodeId] });
 }
 
-export function loadAssessmentItems(context, params = {}) {
-  return AssessmentItem.where(params).then(assessmentItems => {
-    assessmentItems.forEach(assessmentItem => {
-      context.commit('UPDATE_ASSESSMENTITEM', assessmentItem);
-    });
-    return assessmentItems;
+const nodesLoadedFromServer = new Set();
+const isLegacy = item =>
+  item.type !== AssessmentItemTypes.QTI && item.type !== AssessmentItemTypes.PERSEUS_QUESTION;
+
+export async function loadAssessmentItems(context, params) {
+  const nodeIds = params.contentnode__in;
+  let loadedItems;
+  if (nodeIds.every(id => nodesLoadedFromServer.has(id))) {
+    loadedItems = await AssessmentItem.where(params);
+  }
+  if (!loadedItems || loadedItems.some(isLegacy)) {
+    try {
+      loadedItems = await AssessmentItem.fetchCollection(params);
+      nodeIds.forEach(id => nodesLoadedFromServer.add(id));
+    } catch {
+      nodeIds.forEach(id => nodesLoadedFromServer.delete(id));
+      loadedItems = await AssessmentItem.where(params, false);
+    }
+  }
+  const currentItems = await AssessmentItem.table.bulkGet(
+    loadedItems.map(item => [item.contentnode, item.assessment_id]),
+  );
+  const assessmentItems = currentItems.filter(Boolean);
+  assessmentItems.forEach(assessmentItem => {
+    context.commit('UPDATE_ASSESSMENTITEM', assessmentItem);
   });
+  return assessmentItems;
 }
 
 export function addAssessmentItem(context, assessmentItem) {
