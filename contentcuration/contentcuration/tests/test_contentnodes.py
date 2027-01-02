@@ -42,6 +42,7 @@ from contentcuration.utils.files import create_thumbnail_from_base64
 from contentcuration.utils.nodes import migrate_extra_fields
 from contentcuration.utils.publish import create_content_database
 from contentcuration.utils.publish import set_channel_icon_encoding
+from contentcuration.utils.sync import sync_channel
 from contentcuration.utils.sync import sync_node
 
 
@@ -2282,23 +2283,7 @@ class RicecookerCourseCopyTestCase(StudioTestCase):
             node_id=lesson_node_id,
             extra_fields={"options": {"modality": modalities.LESSON}},
         )
-        self._upload_node(
-            lesson_id,
-            title="Exercise",
-            kind=content_kinds.EXERCISE,
-            node_id=exercise_node_id,
-            license="CC BY",
-            copyright_holder="Someone",
-            questions=[self._question(self.question_id)],
-            extra_fields={
-                "options": {
-                    "completion_criteria": {
-                        "model": completion_criteria.MASTERY,
-                        "threshold": {"mastery_model": exercises.DO_ALL},
-                    }
-                }
-            },
-        )
+        self._upload_exercise(lesson_id, exercise_node_id)
 
     def _create_channel(self, name):
         return Channel.objects.create(
@@ -2340,6 +2325,25 @@ class RicecookerCourseCopyTestCase(StudioTestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["root_ids"][node_data["node_id"]]
+
+    def _upload_exercise(self, parent_id, node_id):
+        return self._upload_node(
+            parent_id,
+            title="Exercise",
+            kind=content_kinds.EXERCISE,
+            node_id=node_id,
+            license="CC BY",
+            copyright_holder="Someone",
+            questions=[self._question(self.question_id)],
+            extra_fields={
+                "options": {
+                    "completion_criteria": {
+                        "model": completion_criteria.MASTERY,
+                        "threshold": {"mastery_model": exercises.DO_ALL},
+                    }
+                }
+            },
+        )
 
     def _copy(self, course_id, channel):
         channel.main_tree.refresh_from_db()
@@ -2385,3 +2389,67 @@ class RicecookerCourseCopyTestCase(StudioTestCase):
                 self.assertEqual(
                     list(unit.options["exercise_objectives"]), [exercise.id]
                 )
+
+    def _sync_target_channel(self):
+        self.target_channel.main_tree.refresh_from_db()
+        sync_channel(self.target_channel, sync_resource_details=True)
+
+    def test_syncing_resource_details_keeps_objectives(self):
+        copy_id = self._copy(self.course_id, self.target_channel)
+        unit = ContentNode.objects.get(pk=self.unit_id)
+        unit.extra_fields["options"]["learning_objectives"][0]["text"] = "Updated"
+        unit.save()
+
+        self._sync_target_channel()
+
+        self._assert_objectives_match_descendants(copy_id)
+        copied_unit = ContentNode.objects.get(parent_id=copy_id)
+        self.assertEqual(
+            copied_unit.extra_fields["options"]["learning_objectives"],
+            [{"id": self.lo_id, "text": "Updated"}],
+        )
+
+    def test_syncing_resource_details_keeps_imported_exercises(self):
+        library_channel = self._create_channel("Library")
+        library_node_id = uuid.uuid4().hex
+        self._upload_exercise(library_channel.main_tree.id, library_node_id)
+
+        unit = ContentNode.objects.get(pk=self.unit_id)
+        lesson = unit.get_children().get()
+        imported_objectives = {
+            uuid.uuid4().hex: {self.question_id: [uuid.uuid4().hex]} for _ in range(2)
+        }
+        for node_id in imported_objectives:
+            self._upload_node(
+                lesson.id,
+                node_id=node_id,
+                source_channel_id=library_channel.id,
+                source_node_id=library_node_id,
+            )
+        unit.refresh_from_db()
+        unit.extra_fields["options"]["exercise_objectives"].update(imported_objectives)
+        unit.save()
+
+        copied_unit = ContentNode.objects.get(
+            parent_id=self._copy(self.course_id, self.target_channel)
+        )
+        copied_options = copied_unit.extra_fields["options"]
+        self.assertEqual(len(copied_options["exercise_objectives"]), 3)
+
+        self._sync_target_channel()
+
+        copied_unit.refresh_from_db()
+        self.assertEqual(copied_unit.extra_fields["options"], copied_options)
+
+    def test_syncing_resource_details_ignores_duplicated_lesson(self):
+        copied_unit = ContentNode.objects.get(
+            parent_id=self._copy(self.course_id, self.target_channel)
+        )
+        copied_options = copied_unit.extra_fields["options"]
+        lesson = copied_unit.get_children().get()
+        lesson.copy_to(lesson, position="right")
+
+        self._sync_target_channel()
+
+        copied_unit.refresh_from_db()
+        self.assertEqual(copied_unit.extra_fields["options"], copied_options)

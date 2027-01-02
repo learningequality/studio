@@ -1,11 +1,13 @@
 import copy
 import logging
+from collections import defaultdict
 
 from django.db.models import Q
 from le_utils.constants import content_kinds
 from le_utils.constants import format_presets
 
 from contentcuration.models import AssessmentItem
+from contentcuration.models import ContentNode
 from contentcuration.models import ContentTag
 from contentcuration.models import File
 
@@ -98,8 +100,37 @@ def sync_node(
 def sync_node_data(node, original, fields):
     for field in fields:
         setattr(node, field, getattr(original, field))
+    if "extra_fields" in fields:
+        remap_unit_objectives(node, original)
     # Set changed if anything has changed
     node.on_update()
+
+
+def _get_descendants_by_origin(node):
+    descendants = defaultdict(list)
+    for node_id, origin in (
+        node.get_descendants()
+        .order_by("lft")
+        .values_list("node_id", "original_source_node_id")
+    ):
+        descendants[origin or node_id].append(node_id)
+    return descendants
+
+
+def remap_unit_objectives(node, original):
+    tree_manager = ContentNode.objects
+    if not tree_manager.is_unit_topic(node.kind_id, node.extra_fields):
+        return
+    copies = _get_descendants_by_origin(node)
+    node_id_map = {}
+    for origin, node_ids in _get_descendants_by_origin(original).items():
+        node_id_map.update(zip(node_ids, copies.get(origin, [])))
+    node.extra_fields = {
+        **node.extra_fields,
+        "options": tree_manager.remap_unit_options(
+            node.extra_fields["options"], node_id_map
+        ),
+    }
 
 
 def sync_node_tags(node, original):
