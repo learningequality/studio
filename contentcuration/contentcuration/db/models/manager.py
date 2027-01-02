@@ -329,6 +329,7 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
         source_channel_id,
         nodes_by_parent,
         source_copy_id_map,
+        source_copy_node_id_map,
         can_edit_source_channel,
         pk,
         mods,
@@ -352,6 +353,7 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
                         source_channel_id,
                         nodes_by_parent,
                         source_copy_id_map,
+                        source_copy_node_id_map,
                         can_edit_source_channel,
                         None,
                         None,
@@ -360,12 +362,13 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
                 )
             )
         source_copy_id_map[source.id] = copy["id"]
+        source_copy_node_id_map[source.node_id] = copy["node_id"]
 
-        if self._is_unit_topic(source.kind_id, copy.get("extra_fields")):
+        if self.is_unit_topic(source.kind_id, copy.get("extra_fields")):
             copy["extra_fields"] = {
                 **copy["extra_fields"],
-                "options": self._remap_unit_options(
-                    copy["extra_fields"]["options"], source_copy_id_map
+                "options": self.remap_unit_options(
+                    copy["extra_fields"]["options"], source_copy_node_id_map
                 ),
             }
 
@@ -462,7 +465,7 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
         children = node.get_children().order_by("lft")
         if excluded_descendants:
             children = children.exclude(node_id__in=excluded_descendants.keys())
-        combined_map = {node.id: node_copy.id}
+        combined_map = {node.node_id: node_copy.node_id}
         for child in children:
             _, child_map = self._copy(
                 child,
@@ -478,10 +481,10 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
             )
             combined_map.update(child_map)
 
-        if self._is_unit_topic(node.kind_id, node.extra_fields):
+        if self.is_unit_topic(node.kind_id, node.extra_fields):
             remapped_extra_fields = {
                 **node_copy.extra_fields,
-                "options": self._remap_unit_options(
+                "options": self.remap_unit_options(
                     node.extra_fields["options"], combined_map
                 ),
             }
@@ -607,7 +610,7 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
         self._copy_tags(source_copy_id_map)
 
     @staticmethod
-    def _is_unit_topic(kind_id, extra_fields):
+    def is_unit_topic(kind_id, extra_fields):
         return (
             kind_id == content_kinds.TOPIC
             and isinstance(extra_fields, dict)
@@ -615,15 +618,22 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
         )
 
     @staticmethod
-    def _remap_unit_options(options, source_copy_id_map):
+    def remap_unit_options(options, node_id_map):
         remapped = dict(options)
 
-        if "lesson_objectives" in remapped:
-            remapped["lesson_objectives"] = {
-                source_copy_id_map[old_id]: objectives
-                for old_id, objectives in remapped["lesson_objectives"].items()
-                if old_id in source_copy_id_map
-            }
+        for key in ("lesson_objectives", "exercise_objectives"):
+            if key in remapped:
+                remapped[key] = {
+                    node_id_map[old_id]: objectives
+                    for old_id, objectives in remapped[key].items()
+                    if old_id in node_id_map
+                }
+
+        # le-utils' learning_objectives schema allows neither mapping to be empty.
+        # It requires lesson_objectives, so {} and a missing key are both invalid.
+        # exercise_objectives is optional, and only exists from le-utils 0.3.0.
+        if not remapped.get("exercise_objectives"):
+            remapped.pop("exercise_objectives", None)
 
         return remapped
 
@@ -677,6 +687,7 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
             nodes_by_parent[copy_node.parent_id].append(copy_node)
 
         source_copy_id_map = {}
+        source_copy_node_id_map = {}
 
         parent_id = None
         # If the position is *-child then parent is target
@@ -693,6 +704,7 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
             source_channel_id,
             nodes_by_parent,
             source_copy_id_map,
+            source_copy_node_id_map,
             can_edit_source_channel,
             pk,
             mods,
@@ -710,4 +722,4 @@ class CustomContentNodeTreeManager(TreeManager.from_queryset(CustomTreeQuerySet)
 
         self._copy_associated_objects(source_copy_id_map)
 
-        return new_nodes, source_copy_id_map
+        return new_nodes, source_copy_node_id_map

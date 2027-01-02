@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import string
 import time
@@ -7,6 +8,10 @@ import uuid
 import pytest
 from django.db import IntegrityError
 from django.db.utils import DataError
+from django.urls import reverse_lazy
+from kolibri_content.models import ContentNode as KolibriContentNode
+from kolibri_content.router import cleanup_content_database_connection
+from kolibri_content.router import using_content_database
 from le_utils.constants import completion_criteria
 from le_utils.constants import content_kinds
 from le_utils.constants import exercises
@@ -35,6 +40,8 @@ from contentcuration.models import License
 from contentcuration.utils.db_tools import TreeBuilder
 from contentcuration.utils.files import create_thumbnail_from_base64
 from contentcuration.utils.nodes import migrate_extra_fields
+from contentcuration.utils.publish import create_content_database
+from contentcuration.utils.publish import set_channel_icon_encoding
 from contentcuration.utils.sync import sync_node
 
 
@@ -1910,9 +1917,12 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
     # helpers
     # ------------------------------------------------------------------ #
 
-    def _make_unit_extra_fields(self, lesson_ids):
+    def _exercise_node_id(self, lesson):
+        return lesson.get_children().get().node_id
+
+    def _make_unit_extra_fields(self, lessons):
         """Return a full extra_fields dict for a UNIT topic."""
-        lo_id = "a" * 32
+        lo_ids = [uuid.uuid4().hex for _ in lessons]
         assessment_id = "b" * 32
         options = {
             "modality": modalities.UNIT,
@@ -1927,17 +1937,26 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
                     },
                 },
             },
-            "learning_objectives": [{"id": lo_id, "text": "Learn something"}],
-            "assessment_objectives": {assessment_id: [lo_id]},
-            "lesson_objectives": {lesson_id: [lo_id] for lesson_id in lesson_ids},
+            "learning_objectives": [
+                {"id": lo_id, "text": "Learn something"} for lo_id in lo_ids
+            ],
+            "assessment_objectives": {assessment_id: lo_ids},
+            "lesson_objectives": {
+                lesson.node_id: [lo_id] for lesson, lo_id in zip(lessons, lo_ids)
+            },
+            "exercise_objectives": {
+                self._exercise_node_id(lesson): {uuid.uuid4().hex: [lo_id]}
+                for lesson, lo_id in zip(lessons, lo_ids)
+            },
         }
         return {"options": options}
 
     def _make_course_unit_lessons(self, num_lessons=2):
         """
-        Build: channel.main_tree > course > unit > [lesson_1, lesson_2, ...]
+        Build: channel.main_tree > course > unit > [lesson_1, lesson_2, ...],
+        with one exercise in each lesson.
         Returns (course, unit, lessons).
-        unit.extra_fields is set after lesson nodes are created so it can reference their PKs.
+        unit.extra_fields is set after its descendants are created so it can reference their node_ids.
         """
         course = ContentNode.objects.create(
             title="Course",
@@ -1958,47 +1977,61 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
                 parent=unit,
                 extra_fields={"options": {"modality": modalities.LESSON}},
             )
+            ContentNode.objects.create(
+                title="Exercise {}".format(i + 1),
+                kind_id=content_kinds.EXERCISE,
+                parent=lesson,
+            )
+            lesson.refresh_from_db()
             lessons.append(lesson)
 
-        unit.extra_fields = self._make_unit_extra_fields(
-            lesson_ids=[lesson.id for lesson in lessons],
-        )
+        unit.extra_fields = self._make_unit_extra_fields(lessons)
         unit.save()
         return course, unit, lessons
+
+    def _copy_course(self, course, **kwargs):
+        course.copy_to(self.target_channel.main_tree, **kwargs)
+        copied_course = self.target_channel.main_tree.get_children().last()
+        copied_unit = copied_course.get_children().get()
+        return copied_unit, list(copied_unit.get_children().order_by("lft"))
+
+    def _assert_lesson_objectives(self, unit, copied_unit, lesson_pairs):
+        source = unit.extra_fields["options"]["lesson_objectives"]
+        self.assertEqual(
+            copied_unit.extra_fields["options"]["lesson_objectives"],
+            {copy.node_id: source[lesson.node_id] for lesson, copy in lesson_pairs},
+        )
+
+    def _assert_exercise_objectives(self, unit, copied_unit, lesson_pairs):
+        source = unit.extra_fields["options"]["exercise_objectives"]
+        self.assertEqual(
+            copied_unit.extra_fields["options"]["exercise_objectives"],
+            {
+                self._exercise_node_id(copy): source[self._exercise_node_id(lesson)]
+                for lesson, copy in lesson_pairs
+            },
+        )
 
     # ------------------------------------------------------------------ #
     # deep-copy integration tests
     # ------------------------------------------------------------------ #
 
-    def test_deep_copy_unit_remaps_lesson_objectives(self):
-        """Deep copy: lesson_objectives keys point at cloned lessons with correct LO values."""
+    def test_deep_copy_unit_remaps_objectives(self):
+        """Deep copy: objective mappings are keyed by the copies' node_ids."""
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=2)
-        source_lesson_objectives = unit.extra_fields["options"]["lesson_objectives"]
-        course.copy_to(self.target_channel.main_tree, batch_size=10000)
+        copied_unit, copied_lessons = self._copy_course(course, batch_size=10000)
 
-        copied_course = self.target_channel.main_tree.get_children().last()
-        copied_unit = copied_course.get_children().first()
-        copied_lessons = list(copied_unit.get_children().order_by("lft"))
+        pairs = list(zip(lessons, copied_lessons))
+        self._assert_lesson_objectives(unit, copied_unit, pairs)
+        self._assert_exercise_objectives(unit, copied_unit, pairs)
 
-        copied_unit.refresh_from_db()
-        lesson_objectives = copied_unit.extra_fields["options"]["lesson_objectives"]
+    def test_copy_unit_without_exercise_objectives(self):
+        course, unit, lessons = self._make_course_unit_lessons(num_lessons=1)
+        del unit.extra_fields["options"]["exercise_objectives"]
+        unit.save()
+        copied_unit, _ = self._copy_course(course)
 
-        for original_lesson, copied_lesson in zip(lessons, copied_lessons):
-            self.assertIn(
-                copied_lesson.id,
-                lesson_objectives,
-                "Cloned lesson PK not found in lesson_objectives",
-            )
-            self.assertEqual(
-                lesson_objectives[copied_lesson.id],
-                source_lesson_objectives[original_lesson.id],
-            )
-        for original_lesson in lessons:
-            self.assertNotIn(
-                original_lesson.id,
-                lesson_objectives,
-                "Original lesson PK still present in lesson_objectives",
-            )
+        self.assertNotIn("exercise_objectives", copied_unit.extra_fields["options"])
 
     def test_deep_copy_non_unit_extra_fields_unchanged(self):
         """Deep copy: extra_fields on Lesson and Course topics is copied verbatim."""
@@ -2018,27 +2051,14 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
     # shallow-copy integration tests
     # ------------------------------------------------------------------ #
 
-    def test_shallow_copy_unit_remaps_lesson_objectives(self):
-        """Shallow copy: lesson_objectives keys point at cloned lessons with correct LO values."""
+    def test_shallow_copy_unit_remaps_objectives(self):
+        """Shallow copy: objective mappings are keyed by the copies' node_ids."""
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=2)
-        source_lesson_objectives = unit.extra_fields["options"]["lesson_objectives"]
-        course.copy_to(self.target_channel.main_tree, batch_size=1)
+        copied_unit, copied_lessons = self._copy_course(course, batch_size=1)
 
-        copied_course = self.target_channel.main_tree.get_children().last()
-        copied_unit = copied_course.get_children().first()
-        copied_lessons = list(copied_unit.get_children().order_by("lft"))
-
-        copied_unit.refresh_from_db()
-        lesson_objectives = copied_unit.extra_fields["options"]["lesson_objectives"]
-
-        for original_lesson, copied_lesson in zip(lessons, copied_lessons):
-            self.assertIn(copied_lesson.id, lesson_objectives)
-            self.assertEqual(
-                lesson_objectives[copied_lesson.id],
-                source_lesson_objectives[original_lesson.id],
-            )
-        for original_lesson in lessons:
-            self.assertNotIn(original_lesson.id, lesson_objectives)
+        pairs = list(zip(lessons, copied_lessons))
+        self._assert_lesson_objectives(unit, copied_unit, pairs)
+        self._assert_exercise_objectives(unit, copied_unit, pairs)
 
     def test_shallow_copy_non_unit_extra_fields_unchanged(self):
         """Shallow copy: extra_fields on Lesson and Course topics is copied verbatim."""
@@ -2058,64 +2078,39 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
     # excluded_descendants masking tests
     # ------------------------------------------------------------------ #
 
-    def test_excluded_lesson_entry_dropped_from_unit_deep(self):
+    def test_excluded_lesson_entries_dropped_from_unit_deep(self):
         """
-        Deep copy: when a lesson is excluded, its entry is dropped from
-        the cloned Unit's lesson_objectives.
+        Deep copy: when a lesson is excluded, its entry and its exercise's
+        entry are dropped from the cloned Unit's objective mappings.
         """
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=2)
-        excluded_lesson = lessons[0]
-        kept_lesson = lessons[1]
-        source_lesson_objectives = unit.extra_fields["options"]["lesson_objectives"]
-
-        course.copy_to(
-            self.target_channel.main_tree,
+        excluded_lesson, kept_lesson = lessons
+        copied_unit, copied_lessons = self._copy_course(
+            course,
             batch_size=10000,
             excluded_descendants={excluded_lesson.node_id: True},
         )
 
-        copied_course = self.target_channel.main_tree.get_children().last()
-        copied_unit = copied_course.get_children().first()
-        copied_unit.refresh_from_db()
-        lesson_objectives = copied_unit.extra_fields["options"]["lesson_objectives"]
+        pairs = [(kept_lesson, copied_lessons[0])]
+        self._assert_lesson_objectives(unit, copied_unit, pairs)
+        self._assert_exercise_objectives(unit, copied_unit, pairs)
 
-        self.assertNotIn(excluded_lesson.id, lesson_objectives)
-        copied_kept = copied_unit.get_children().first()
-        self.assertIn(copied_kept.id, lesson_objectives)
-        self.assertEqual(
-            lesson_objectives[copied_kept.id],
-            source_lesson_objectives[kept_lesson.id],
-        )
-        self.assertEqual(len(lesson_objectives), 1)
-
-    def test_excluded_lesson_entry_dropped_from_unit_shallow(self):
+    def test_excluded_lesson_entries_dropped_from_unit_shallow(self):
         """
-        Shallow copy: same behaviour as deep copy when a lesson is excluded.
+        Shallow copy: when a lesson is excluded, its entry and its exercise's
+        entry are dropped from the cloned Unit's objective mappings.
         """
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=2)
-        excluded_lesson = lessons[0]
-        kept_lesson = lessons[1]
-        source_lesson_objectives = unit.extra_fields["options"]["lesson_objectives"]
-
-        course.copy_to(
-            self.target_channel.main_tree,
+        excluded_lesson, kept_lesson = lessons
+        copied_unit, copied_lessons = self._copy_course(
+            course,
             batch_size=1,
             excluded_descendants={excluded_lesson.node_id: True},
         )
 
-        copied_course = self.target_channel.main_tree.get_children().last()
-        copied_unit = copied_course.get_children().first()
-        copied_unit.refresh_from_db()
-        lesson_objectives = copied_unit.extra_fields["options"]["lesson_objectives"]
-
-        self.assertNotIn(excluded_lesson.id, lesson_objectives)
-        copied_kept = copied_unit.get_children().first()
-        self.assertIn(copied_kept.id, lesson_objectives)
-        self.assertEqual(
-            lesson_objectives[copied_kept.id],
-            source_lesson_objectives[kept_lesson.id],
-        )
-        self.assertEqual(len(lesson_objectives), 1)
+        pairs = [(kept_lesson, copied_lessons[0])]
+        self._assert_lesson_objectives(unit, copied_unit, pairs)
+        self._assert_exercise_objectives(unit, copied_unit, pairs)
 
     def test_excluded_unit_not_remapped(self):
         """
@@ -2133,85 +2128,39 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
         copied_course = self.target_channel.main_tree.get_children().last()
         self.assertEqual(copied_course.get_children().count(), 0)
 
-    def test_excluded_resource_inside_lesson_preserves_lesson_entry(self):
+    def test_excluded_exercise_preserves_lesson_entry_deep(self):
         """
-        Deep copy: when a resource inside a lesson is excluded (not the lesson
-        itself), the lesson's entry in lesson_objectives is preserved with the
-        cloned lesson's PK.
+        Deep copy: when a lesson's only exercise is excluded, the lesson's entry
+        is kept and the emptied exercise_objectives is removed.
         """
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=1)
-        lesson = lessons[0]
-        source_lesson_objectives = unit.extra_fields["options"]["lesson_objectives"]
-
-        license_obj = License.objects.filter(
-            copyright_holder_required=False, is_custom=False
-        ).first()
-        resource = ContentNode.objects.create(
-            title="Video",
-            kind_id=content_kinds.VIDEO,
-            parent=lesson,
-            license=license_obj,
-        )
-
-        course.copy_to(
-            self.target_channel.main_tree,
+        copied_unit, copied_lessons = self._copy_course(
+            course,
             batch_size=10000,
-            excluded_descendants={resource.node_id: True},
+            excluded_descendants={self._exercise_node_id(lessons[0]): True},
         )
 
-        copied_course = self.target_channel.main_tree.get_children().last()
-        copied_unit = copied_course.get_children().first()
-        copied_unit.refresh_from_db()
-        lesson_objectives = copied_unit.extra_fields["options"]["lesson_objectives"]
-
-        copied_lesson = copied_unit.get_children().first()
-        self.assertIn(copied_lesson.id, lesson_objectives)
-        self.assertNotIn(lesson.id, lesson_objectives)
-        self.assertEqual(
-            lesson_objectives[copied_lesson.id],
-            source_lesson_objectives[lesson.id],
+        self._assert_lesson_objectives(
+            unit, copied_unit, [(lessons[0], copied_lessons[0])]
         )
-        self.assertEqual(len(lesson_objectives), 1)
+        self.assertNotIn("exercise_objectives", copied_unit.extra_fields["options"])
 
-    def test_excluded_resource_inside_lesson_preserves_lesson_entry_shallow(self):
+    def test_excluded_exercise_preserves_lesson_entry_shallow(self):
         """
-        Shallow copy: when a resource inside a lesson is excluded (not the lesson
-        itself), the lesson's entry in lesson_objectives is preserved with the
-        cloned lesson's PK.
+        Shallow copy: when a lesson's only exercise is excluded, the lesson's entry
+        is kept and the emptied exercise_objectives is removed.
         """
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=1)
-        lesson = lessons[0]
-        source_lesson_objectives = unit.extra_fields["options"]["lesson_objectives"]
-
-        license_obj = License.objects.filter(
-            copyright_holder_required=False, is_custom=False
-        ).first()
-        resource = ContentNode.objects.create(
-            title="Video",
-            kind_id=content_kinds.VIDEO,
-            parent=lesson,
-            license=license_obj,
-        )
-
-        course.copy_to(
-            self.target_channel.main_tree,
+        copied_unit, copied_lessons = self._copy_course(
+            course,
             batch_size=1,
-            excluded_descendants={resource.node_id: True},
+            excluded_descendants={self._exercise_node_id(lessons[0]): True},
         )
 
-        copied_course = self.target_channel.main_tree.get_children().last()
-        copied_unit = copied_course.get_children().first()
-        copied_unit.refresh_from_db()
-        lesson_objectives = copied_unit.extra_fields["options"]["lesson_objectives"]
-
-        copied_lesson = copied_unit.get_children().first()
-        self.assertIn(copied_lesson.id, lesson_objectives)
-        self.assertNotIn(lesson.id, lesson_objectives)
-        self.assertEqual(
-            lesson_objectives[copied_lesson.id],
-            source_lesson_objectives[lesson.id],
+        self._assert_lesson_objectives(
+            unit, copied_unit, [(lessons[0], copied_lessons[0])]
         )
-        self.assertEqual(len(lesson_objectives), 1)
+        self.assertNotIn("exercise_objectives", copied_unit.extra_fields["options"])
 
     # ------------------------------------------------------------------ #
     # regression and stability tests
@@ -2219,7 +2168,7 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
 
     def test_assessment_objectives_unchanged_after_copy(self):
         """
-        assessment_objectives keys (assessment_ids) are not node PKs and must
+        assessment_objectives keys (assessment_ids) are not node_ids and must
         be preserved verbatim on the cloned Unit.
         """
         course, unit, lessons = self._make_course_unit_lessons(num_lessons=1)
@@ -2275,3 +2224,164 @@ class UnitCopyExtraFieldsTestCase(StudioTestCase):
             copied_unit.extra_fields["options"]["completion_criteria"],
             source_cc,
         )
+
+
+class RicecookerCourseCopyTestCase(StudioTestCase):
+    def setUp(self):
+        super(RicecookerCourseCopyTestCase, self).setUp()
+        self.channel = self._create_channel("Source")
+        self.target_channel = self._create_channel("Target")
+
+        self.lo_id = uuid.uuid4().hex
+        self.question_id = uuid.uuid4().hex
+        pre_test_id = uuid.uuid4().hex
+        post_test_id = uuid.uuid4().hex
+        lesson_node_id = uuid.uuid4().hex
+        exercise_node_id = uuid.uuid4().hex
+
+        self.course_id = self._upload_node(
+            self.channel.main_tree.id,
+            title="Course",
+            extra_fields={"options": {"modality": modalities.COURSE}},
+        )
+        self.unit_id = self._upload_node(
+            self.course_id,
+            title="Unit",
+            questions=[self._question(pre_test_id), self._question(post_test_id)],
+            extra_fields={
+                "options": {
+                    "modality": modalities.UNIT,
+                    "completion_criteria": {
+                        "model": completion_criteria.MASTERY,
+                        "threshold": {
+                            "mastery_model": exercises.PRE_POST_TEST,
+                            "pre_post_test": {
+                                "assessment_item_ids": [pre_test_id, post_test_id],
+                                "version_a_item_ids": [pre_test_id],
+                                "version_b_item_ids": [post_test_id],
+                            },
+                        },
+                    },
+                    "learning_objectives": [
+                        {"id": self.lo_id, "text": "Learn something"}
+                    ],
+                    "assessment_objectives": {
+                        pre_test_id: [self.lo_id],
+                        post_test_id: [self.lo_id],
+                    },
+                    "lesson_objectives": {lesson_node_id: [self.lo_id]},
+                    "exercise_objectives": {
+                        exercise_node_id: {self.question_id: [self.lo_id]}
+                    },
+                }
+            },
+        )
+        lesson_id = self._upload_node(
+            self.unit_id,
+            title="Lesson",
+            node_id=lesson_node_id,
+            extra_fields={"options": {"modality": modalities.LESSON}},
+        )
+        self._upload_node(
+            lesson_id,
+            title="Exercise",
+            kind=content_kinds.EXERCISE,
+            node_id=exercise_node_id,
+            license="CC BY",
+            copyright_holder="Someone",
+            questions=[self._question(self.question_id)],
+            extra_fields={
+                "options": {
+                    "completion_criteria": {
+                        "model": completion_criteria.MASTERY,
+                        "threshold": {"mastery_model": exercises.DO_ALL},
+                    }
+                }
+            },
+        )
+
+    def _create_channel(self, name):
+        return Channel.objects.create(
+            name=name, actor_id=self.admin_user.id, language_id="en"
+        )
+
+    def _question(self, assessment_id):
+        return {
+            "assessment_id": assessment_id,
+            "type": exercises.SINGLE_SELECTION,
+            "question": "What is 2+2?",
+            "hints": "[]",
+            "answers": json.dumps(
+                [
+                    {"answer": "4", "correct": True, "order": 1},
+                    {"answer": "3", "correct": False, "order": 2},
+                ]
+            ),
+            "raw_data": "",
+            "files": [],
+        }
+
+    def _upload_node(self, parent_id, **kwargs):
+        node_data = {
+            "node_id": uuid.uuid4().hex,
+            "content_id": uuid.uuid4().hex,
+            "kind": content_kinds.TOPIC,
+            "description": "",
+            "author": "",
+            "license": None,
+            "files": [],
+            "questions": [],
+            **kwargs,
+        }
+        response = self.admin_client().post(
+            reverse_lazy("api_add_nodes_to_tree"),
+            data={"root_id": parent_id, "content_data": [node_data]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["root_ids"][node_data["node_id"]]
+
+    def _copy(self, course_id, channel):
+        channel.main_tree.refresh_from_db()
+        return ContentNode.objects.get(pk=course_id).copy_to(channel.main_tree).id
+
+    def _assert_objectives_match_descendants(self, course_id):
+        unit = ContentNode.objects.get(parent_id=course_id)
+        lesson = unit.get_children().get()
+        exercise = lesson.get_children().get()
+        options = unit.extra_fields["options"]
+        self.assertEqual(options["lesson_objectives"], {lesson.node_id: [self.lo_id]})
+        self.assertEqual(
+            options["exercise_objectives"],
+            {exercise.node_id: {self.question_id: [self.lo_id]}},
+        )
+
+    def _publish(self, channel):
+        channel.main_tree.refresh_from_db()
+        set_channel_icon_encoding(channel)
+        with patch("contentcuration.utils.publish.save_export_database"):
+            tempdb = create_content_database(channel, True, self.admin_user.id, True)
+        self.addCleanup(os.remove, tempdb)
+        self.addCleanup(cleanup_content_database_connection, tempdb)
+        return tempdb
+
+    def test_copies_keep_objectives(self):
+        copy_id = self._copy(self.course_id, self.channel)
+        copies = [
+            copy_id,
+            self._copy(self.course_id, self.target_channel),
+            self._copy(copy_id, self.target_channel),
+        ]
+        for course_id in copies:
+            self._assert_objectives_match_descendants(course_id)
+
+        with using_content_database(self._publish(self.target_channel)):
+            units = KolibriContentNode.objects.filter(title="Unit")
+            self.assertEqual(units.count(), 2)
+            for unit in units:
+                lesson = KolibriContentNode.objects.get(parent=unit)
+                exercise = KolibriContentNode.objects.get(parent=lesson)
+                self.assertEqual(list(unit.options["lesson_objectives"]), [lesson.id])
+                self.assertEqual(
+                    list(unit.options["exercise_objectives"]), [exercise.id]
+                )
